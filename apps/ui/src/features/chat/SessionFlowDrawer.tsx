@@ -79,12 +79,12 @@ export function SessionFlowDrawer({ items, subagents, title, onClose }: { items:
       if (!cols.has(k)) cols.set(k, [])
       cols.get(k)!.push(n)
     }
-    const maxH = Math.max(0, ...[...cols.values()].map((l) => l.reduce((s, n) => s + H[n.kind] + VGAP, 0)))
+    // 同一轮三阶段顶部对齐、各列从 y=0 起排：不再按最高列垂直居中，
+    // 否则工具多的轮会把整列基线推得很远，看上去像孤岛
     const nodes: Node[] = []
     for (const [k, list] of cols) {
       const [turn, stage] = k.split('-').map(Number)
-      const colH = list.reduce((s, n) => s + H[n.kind] + VGAP, 0) - VGAP
-      let y = (maxH - colH) / 2
+      let y = 0
       for (const n of list) {
         nodes.push({
           id: n.id, type: 'box',
@@ -171,7 +171,6 @@ export function SessionFlowDrawer({ items, subagents, title, onClose }: { items:
             nodes={graph.nodes} edges={graph.edges} nodeTypes={nodeTypes}
             fitView fitViewOptions={{ padding: 0.08, maxZoom: 1 }}
             minZoom={0.2} maxZoom={1.8} nodesConnectable={false}
-            onlyRenderVisibleElements
             proOptions={{ hideAttribution: true }}
             onNodeClick={(e, n) => {
               e.stopPropagation()

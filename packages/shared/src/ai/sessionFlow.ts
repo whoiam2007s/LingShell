@@ -63,7 +63,7 @@ export interface FlowNode {
   match?: string
 }
 
-export type FlowEdgeKind = 'ask' | 'write' | 'weak' | 'chip' | 'next'
+export type FlowEdgeKind = 'ask' | 'write' | 'weak' | 'chip' | 'next' | 'step'
 
 export interface FlowEdge {
   from: string
@@ -146,18 +146,21 @@ const fmtAt = (ms?: number) => {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-/** 按 user_message 切轮；第一条不是提问的内容归到第 0 轮 */
+/** 切轮：优先按 turnId（同一轮里的追问、工具都归一起），没有 turnId 时退回「遇到 user_message 就切」；
+ *  第一条不是提问的内容归到第 0 轮。分叉 / 重新生成带来的多段历史各自带 turnId，不会被揉成一轮。 */
 export function splitTurns(items: FlowInput[]): FlowInput[][] {
   const turns: FlowInput[][] = []
   let cur: FlowInput[] | undefined
+  let curTurn: string | undefined
   for (const it of items) {
-    if (it.kind === 'user_message') {
+    const t = it.turnId
+    // 内联条件（不抽成 boolean）：else 分支里 TS 才能确定 cur 已定义
+    if (!cur || (!!t && curTurn !== undefined && t !== curTurn) || (!t && it.kind === 'user_message')) {
       cur = [it]
       turns.push(cur)
-    } else if (cur) cur.push(it)
-    else {
-      cur = [it]
-      turns.push(cur)
+      curTurn = t
+    } else {
+      cur.push(it)
     }
   }
   return turns
@@ -176,6 +179,8 @@ export function buildSessionFlow(items: FlowInput[], opts: { colMax?: number; fr
   let folded = 0
   // 上一轮的末尾节点：本轮提问从它接上（轮次之间的流转）
   let prevLast: string | undefined
+  // 同一个文件被多轮写过：记上一版产物节点，跨轮时拉一条 weak 边（历史版本关联）
+  const prevFileByPath = new Map<string, string>()
 
   turns.forEach((list, turn) => {
     const ask = list.find((x) => x.kind === 'user_message')
@@ -222,11 +227,15 @@ export function buildSessionFlow(items: FlowInput[], opts: { colMax?: number; fr
           match: it.tool.input ? JSON.stringify(it.tool.input) : undefined,
         })
         if (p && WRITE_TOOLS.has(name)) {
-          const fid = `${turn}-file-${basename(p)}`
+          const fid = `${turn}-file-${fileNodes.length}`
           if (!fileOwner.has(p)) {
             fileNodes.push({ id: fid, turn, stage: 2, kind: 'file', label: basename(p), title: p, detail: p })
             fileOwner.set(p, `${it.id}-tool`)
             edges.push({ from: `${it.id}-tool`, to: fid, kind: 'write' })
+            // 同一文件在更早的轮次写过：上一版产物 → 这一版产物，拉一条 weak 边（灰色虚线）
+            const prev = prevFileByPath.get(p)
+            if (prev) edges.push({ from: prev, to: fid, kind: 'weak' })
+            prevFileByPath.set(p, fid)
           } else {
             // 同一轮重复写同一个文件：连线到已有产物节点
             edges.push({ from: `${it.id}-tool`, to: fileNodes.find((f) => f.title === p)?.id ?? fid, kind: 'write' })
@@ -251,10 +260,13 @@ export function buildSessionFlow(items: FlowInput[], opts: { colMax?: number; fr
       }
     }
 
-    // 提问 → 阶段 1（扇出）
+    // 提问 / chips → 阶段 1 的第一个节点，之后按顺序串成一条链（不是从提问扇形分发）
+    if (mid.length) {
+      edges.push({ from: prevChip, to: mid[0].id, kind: 'chip' })
+      for (let i = 1; i < mid.length; i++) edges.push({ from: mid[i - 1].id, to: mid[i].id, kind: 'step' })
+    }
+    // chip 带 ref 的，连到参数里出现该 ref 的工具上
     for (const n of mid) {
-      edges.push({ from: askId, to: n.id, kind: 'ask' })
-      // chip 带 ref 的，连到参数里出现该 ref 的工具上
       for (const c of chipIds) {
         if (c.ref && n.match?.includes(c.ref)) edges.push({ from: c.id, to: n.id, kind: 'chip' })
       }

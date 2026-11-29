@@ -24,8 +24,6 @@ export interface AgentMeta {
   permission?: AgentPermission
   disableModelInvocation?: boolean
   version?: string
-  /** 关联的 Skill 名 */
-  skills?: string[]
 }
 
 export interface AgentDef extends AgentMeta {
@@ -106,8 +104,6 @@ export function parseAgentMd(text: string): { ok: true; meta: AgentMeta; body: s
   const permission: AgentPermission | undefined = perm === 'read' || perm === 'write' ? perm : undefined
   const model = map.get('model')?.trim()
   const version = map.get('version')?.trim()
-  const skillsRaw = (map.get('skills') ?? (arr.get('skills') ?? []).join(',')).trim()
-  const skills = skillsRaw ? splitList(skillsRaw) : undefined
   const body = lines.slice(end + 1).join('\n').trim().slice(0, AGENT_BODY_MAX)
 
   return {
@@ -118,7 +114,6 @@ export function parseAgentMd(text: string): { ok: true; meta: AgentMeta; body: s
       ...(tools?.length ? { tools } : {}),
       ...(permission ? { permission } : {}),
       ...(version ? { version } : {}),
-      ...(skills?.length ? { skills } : {}),
       ...(map.get('disable-model-invocation')?.trim() === 'true' ? { disableModelInvocation: true } : {}),
     },
     body,
@@ -128,7 +123,6 @@ export function parseAgentMd(text: string): { ok: true; meta: AgentMeta; body: s
 export function buildAgentMd(meta: AgentMeta, body: string): string {
   const lines = ['---', `name: ${meta.name}`, `description: ${meta.description}`]
   if (meta.version) lines.push(`version: ${meta.version}`)
-  if (meta.skills?.length) lines.push(`skills: [${meta.skills.join(', ')}]`)
   if (meta.model) lines.push(`model: ${meta.model}`)
   if (meta.tools?.length) lines.push(`tools: [${meta.tools.join(', ')}]`)
   if (meta.permission) lines.push(`permission: ${meta.permission}`)

@@ -94,6 +94,7 @@ describe('阶段三：SystemSettings', () => {
       uiTheme: 'dark', uiThemeDark: 'dark', uiThemeLight: 'light', uiZoom: 1, iconSize: 'small',
       uiEffects: true,
       updateSkipVersion: '',
+      onboardingDoneVersion: '',
     })
     expect(DEFAULT_SETTINGS.system).toEqual(DEFAULT_SYSTEM_SETTINGS)
   })

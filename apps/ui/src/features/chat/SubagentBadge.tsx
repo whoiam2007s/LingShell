@@ -200,7 +200,11 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
                   )}
                   {!!x.steps?.length && (
                     <div className="rounded border border-[var(--color-border-subtle)] px-2 py-1 text-[11px]">
-                      <div className="text-[var(--color-text-muted)]">{x.steps.length >= 50 ? tr('执行轨迹（最近 {n} 步）：', { n: 50 }) : tr('执行轨迹（{n} 步）：', { n: x.steps.length })}</div>
+                      <div className="text-[var(--color-text-muted)]">
+                        {x.stepsTotal && x.stepsTotal > x.steps.length
+                          ? tr('执行轨迹（共 {total} 步，显示最近 {n} 步）：', { total: x.stepsTotal, n: x.steps.length })
+                          : tr('执行轨迹（{n} 步）：', { n: x.steps.length })}
+                      </div>
                       <div className="mt-0.5 max-h-40 space-y-0.5 overflow-auto">
                         {x.steps.map((s, i) => (
                           <div key={i} className="flex items-start gap-1">
