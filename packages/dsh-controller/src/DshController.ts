@@ -7,7 +7,7 @@
 //   maxLiveSessions LRU 进程池、idle 看门狗 + 僵尸进程硬重启、mcp.json/config.toml 落盘。
 // 一个 Cordis Context 装 N 个 agent，会话切换就是切 agent，没有进程可起可杀。
 // 内存里最多留 MAX_LIVE_SESSIONS 个 agent（LRU 释放空闲的，再用时从磁盘日志恢复）。
-import { randomUUID } from 'node:crypto'
+import { randomUUID, randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join, resolve, dirname, sep } from 'node:path'
 import { readFile, rm, mkdir, writeFile, appendFile } from 'node:fs/promises'
@@ -15,7 +15,7 @@ import { DEFAULT_EXEC_MODE } from '@lingshell/shared'
 import type { SessionInfo, AgentEvent, SessionMeta, ApprovalAnswer, ApprovalTarget, McpCallView, TrustLevel, ModelProtocol, ThinkingLevel, ExecMode } from '@lingshell/shared'
 import { Context } from '@deepseek-ai/cordis'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
-import { BG_MAX_MISS, BgTaskRegistry, NoticeLimiter, noticeOverflowText, noticeText, shouldNotify, type BgEnded } from './bgWatch.js'
+import { BG_MAX_MISS, BgTaskRegistry, NoticeLimiter, noticeOverflowText, noticeText, shouldNotify, agentNoticeText, type BgEnded } from './bgWatch.js'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import SessionStore, { buildForkSeed } from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -42,7 +42,7 @@ import { createRelay, createStreamAdapter, contextTokensOf, requestUsageOf, sear
 import {
   terminalToolDefs, decideFor, commitGrant, neededForCall, describeCall, approvalView, targetTerminalsOf, planWrite, explainOf, EXPLAIN_GUIDANCE, rollbackDeny, hostsTouchedBy, fleetTargetsOf, alwaysAskTool,
   buildBgStatusCommand, parseBgStatusOutput, buildStopBackgroundCommand,
-  type TerminalToolDeps, type UserOverride,
+  type TerminalToolDeps, type UserOverride, type AgentJobView,
 } from './terminalTools.js'
 import { unifiedDiff } from './diff.js'
 import {
@@ -52,8 +52,10 @@ import {
 import { loadSubagentLog, saveSubagentLog, liveLogDir, SUBAGENT_LOG_MAX } from './subagentStore.js'
 import { quarantineFlatSessionArtifacts } from './sessionStoreRepair.js'
 import { PlanBook, planDecision, planToolDef, sanitizeSteps, PLAN_GUIDANCE, type PlanRequest } from './plan.js'
-import { installPromptSection, installTerminalsSection, installWorkDirSection, installMemorySection, installFleetSection, installLanguageSection, installTodayContext, installAgentSection } from './prompt.js'
+import { installPromptSection, installTerminalsSection, installWorkDirSection, installMemorySection, installFleetSection, installLanguageSection, installTodayContext, installAgentSection, installAgentCatalogSection, installPlanSection } from './prompt.js'
 import { agentToolDeny, buildAgentSection, type AgentDef } from './agents.js'
+import { useAgentToolDef, agentCatalogText } from './useAgent.js'
+import { PlanProgressStore, type PlanAction } from './planProgress.js'
 import { compactionConfig, effectiveLimit, clampCompactRatio, DEEPSEEK_WINDOW, type CompactTarget } from './compaction.js'
 import { routeOf, keyEnvOf, usesPiAi, withRoute, deepseekBaseOf, friendlyError, RETRY_POLICY, NO_KEY_PLACEHOLDER, type PiRoute } from './providers.js'
 import { mcpDecision, mcpArgsView, stripExplain, MCP_GUIDANCE, type McpManager, type McpToolRef } from './mcp.js'
@@ -82,6 +84,21 @@ export interface ReviewRequest {
 }
 // 会复核的工具：exec 类命令与写文件（读类、上传下载、MCP 不复核）
 const REVIEW_TOOLS = new Set(['exec_in_terminal', 'exec_on_terminals', 'start_background', 'write_file'])
+
+/** 派子代理的入参（同步 / 后台两个入口共用） */
+export interface SubagentReq {
+  task: string
+  /** 给人看的一句话标题（界面下拉里只显示它）；缺省取 task 首句 */
+  title?: string
+  timeoutSec?: number
+  contextHint?: string
+  tools?: string[]
+  permission: SubagentPermission
+  parentSessionId: string
+}
+
+/** 后台子代理立即返回的信息 */
+export interface SubagentJobInfo { jobId: string; title: string; sessionId: string }
 
 // 分叉出的新 dsh 会话的种子：源日志前缀（到 boundary 含）+ dsh 的继承标记
 interface ForkSeed { seed: unknown[]; inherited: number; parent: string }
@@ -151,6 +168,10 @@ export interface DshControllerConfig extends TerminalToolDeps {
   layeredRules?(hostKeys: string[], workDir?: string): string
   // Agent（角色）定义：按 id 取（项目内目录随会话工作目录变化）；找不到返回 undefined
   agentDef?(id: string, workDir?: string): Promise<AgentDef | undefined>
+  // 某工作目录可见的角色（全局 + 项目内）：模型自主切换（use_agent）与「可切换的角色」清单用
+  agentList?(workDir?: string): Promise<AgentDef[]>
+  // 计划进度落盘目录（缺省 <baseDir>/../plans，即 <数据目录>/sessions/plans）
+  planDir?: string
   // AI 复核：弹授权卡前调（主进程判断是否在范围内、调复核模型、按设置给出处理方式）；undefined = 不复核
   reviewCommand?(req: ReviewRequest): Promise<{ review: AiReviewResult; action: AiReviewAction } | undefined>
 }
@@ -206,9 +227,17 @@ export class DshController {
   private starting = new Map<string, Promise<SessionInfo>>()
   private listeners = new Set<(ev: AgentEvent) => void>()
   private times: TurnTimesStore
+  private planProgress: PlanProgressStore
+  /** 工作目录 → 可见角色（「可切换的角色」清单：同步读缓存，异步刷新） */
+  private agentCatalogByDir = new Map<string, AgentDef[]>()
 
   constructor(private cfg: DshControllerConfig) {
     this.times = new TurnTimesStore(cfg.baseDir ? join(cfg.baseDir, 'chat-times') : undefined)
+    this.planProgress = new PlanProgressStore(
+      cfg.planDir ?? (cfg.baseDir ? join(cfg.baseDir, '..', 'plans') : ''),
+      (sessionId, p) => this.emit({ type: 'agent:planProgress', sessionId, progress: p }),
+      (lv, m, d) => cfg.log?.(lv, m, d),
+    )
     // 执行记录统一补上所属 dsh 会话与轮次（回合末改动汇总 / 按回合撤销据此聚合，见 shared/ai/turnChanges.ts）
     this.cfg = { ...cfg, audit: (rec) => cfg.audit({ ...rec, ...this.turnTag(rec.sessionId) }) }
   }
@@ -286,10 +315,14 @@ export class DshController {
         takeUserOverride: (callId) => { const o = this.overrides.get(callId); this.overrides.delete(callId); return o },
         isPreview: (sid: string) => this.preview.has(sid),   // 预演模式：propose_plan 不弹审批，只出「方案步骤」
         // 子代理：主代理派单一任务出去（工具里已校验 task / 超时，这里只管编排）
-        spawnSubagent: (req) => this.spawnSubagent(req),
+        spawnSubagent: (req) => this.spawnSubagentBg(req),
         // 后台任务观察者：起好 / 被查过都通知一声（见 bgWatch.ts）
         onBgStarted: (i) => this.onBgStarted(i),
         onBgChecked: (i) => this.onBgChecked(i),
+        // 后台子代理：check_background 先在内存表里查（没有终端）
+        checkAgentJob: (jobId) => this.agentJobView(jobId),
+        // 计划进度：模型每完成一步调一次
+        updatePlanProgress: (sid, action, step, note) => this.updatePlanProgress(sid, action, step, note),
       }
       this.toolDeps = deps   // 观察者 / 取消任务要用同一套旁路通道
       // 发给 AI 前脱敏：终端工具在 terminalToolDefs 里已包好；plan / MCP 在这里包（见 redaction.ts）
@@ -313,7 +346,19 @@ export class DshController {
         cwdOf: (tid) => (tid ? this.cfg.terminalCwd?.(tid) : undefined),
         audit: (e) => this.cfg.audit?.(e),
       }) as any, secrets, undefined, mask) as any))
-      ctx.tools.register(defineTool(withRedaction(planToolDef(deps, this.plans), secrets, undefined, mask) as any))
+      ctx.tools.register(defineTool(withRedaction(planToolDef({
+        ...deps,
+        onApproved: (sid: string, title: string, steps: PlanStep[]) => {
+          void this.planProgress.init(sid, title, steps.map((s) => ({ command: s.command, ...(s.purpose ? { purpose: s.purpose } : {}) })))
+            .catch((e) => this.cfg.log?.('warn', 'plan progress init failed', { sessionId: sid, err: String(e).slice(0, 200) }))
+        },
+      }, this.plans), secrets, undefined, mask) as any))
+      // 模型自主切换角色（use_agent）与上报计划进度（update_plan_progress）
+      ctx.tools.register(defineTool(useAgentToolDef({
+        sessionIdOf: (id) => deps.sessionIdOf?.(id) ?? id,
+        listAgents: (sid) => this.agentCatalogByDir.get(this.getWorkDir(sid) ?? '') ?? [],
+        setAgent: (sid, id) => this.setSessionAgent(sid, id),
+      }) as any))
       ;(ctx as any).systemPrompt.section({ name: 'lingshell:plan', order: 150, text: PLAN_GUIDANCE })
       ;(ctx as any).systemPrompt.section({ name: 'lingshell:explain', order: 151, text: EXPLAIN_GUIDANCE })
       // 提问卡：需要用户在几个明确方案里拍板时用（见 askUser.ts）
@@ -341,6 +386,9 @@ export class DshController {
       installWorkDirSection(ctx, (agentId) => this.getWorkDir(this.dshToOurs.get(agentId) ?? agentId))
       // 会话绑定的 Agent 正文（没绑定 = 空段，dsh 会丢掉）
       installAgentSection(ctx, (agentId) => this.sessions.get(this.dshToOurs.get(agentId) ?? agentId)?.agentPrompt ?? '')
+      // 可切换的角色清单（order 895）与当前计划进度（order 999）：都在系统提示末尾，切角色 / 报进度只动尾部
+      installAgentCatalogSection(ctx, (agentId) => this.agentCatalogTextFor(this.dshToOurs.get(agentId) ?? agentId))
+      installPlanSection(ctx, (agentId) => this.planProgress.textFor(this.dshToOurs.get(agentId) ?? agentId))
       // 主机记忆库（按会话：只注入本会话用到过的主机）+ 跨主机提问的用法与主机清单
       installMemorySection(ctx, (agentId) => {
         const keys = this.touched.get(this.dshToOurs.get(agentId) ?? agentId)
@@ -407,7 +455,7 @@ export class DshController {
       if (JSON.stringify(next) !== JSON.stringify(this.piRoutes)) {
         await this.updateFiber(this.piAiFiber, { providers: next })
         this.piRoutes = next
-        this.cfg.log?.('info', 'pi-ai routes updated', { route, model: s.model, baseURL: next[route].baseURL })
+        this.cfg.log?.('info', 'pi-ai routes updated', { route, model: s.model, baseURL: next[route].baseURL, api: next[route].api })
       }
     } else this.deepseekRoute(route, s)
     // 压缩：每个用过的路由+模型一条按其窗口换算的策略；阈值或目标变了就用新 config 重启压缩插件
@@ -852,11 +900,11 @@ export class DshController {
   private bgTicking = false
   private toolDeps?: TerminalToolDeps
 
-  /** 某会话还在跑的后台任务（状态条 / 任务面板用） */
+  /** 某会话还在跑的后台任务（状态条 / 任务面板用）；后台子代理有自己的列表，这里不重复 */
   bgTasksOf(sessionId: string): { jobId: string; command: string; startedAt: number; terminalId: string }[] {
-    return this.bg.of(sessionId).map((t) => ({ jobId: t.jobId, command: t.command, startedAt: t.startedAt, terminalId: t.terminalId }))
+    return this.bg.of(sessionId).filter((t) => t.kind !== 'agent').map((t) => ({ jobId: t.jobId, command: t.command, startedAt: t.startedAt, terminalId: t.terminalId }))
   }
-  bgRunningCount(sessionId: string): number { return this.bg.of(sessionId).length }
+  bgRunningCount(sessionId: string): number { return this.bg.of(sessionId).filter((t) => t.kind !== 'agent').length }
 
   /** 会话当前回合号（判「这个回合是不是在等它」）；没在跑 / 取不到就是 undefined */
   private turnOfSession(sessionId: string): number | undefined {
@@ -891,7 +939,11 @@ export class DshController {
     try {
       const ended: BgEnded[] = []
       const now = Date.now()
-      await Promise.all([...this.bg.byTerminal()].map(async ([terminalId, tasks]) => {
+      // 子代理任务没有终端：不参与远端查询；结束超过 10 分钟的从表里清掉（check_background 回查窗口）
+      for (const t of this.bg.all()) {
+        if (t.kind === 'agent' && t.endedAt && now - t.endedAt > 10 * 60_000) this.bg.remove(t.jobId)
+      }
+      await Promise.all([...this.bg.byTerminal()].filter(([terminalId]) => !!terminalId).map(async ([terminalId, tasks]) => {
         const st = await this.bgQuery(terminalId, tasks.map((t) => t.jobId))
         if (!st) {
           // 整台终端查不到（关了 / 连不上）：累计失败，攒够了就放弃跟踪，别让定时器永远转下去
@@ -972,13 +1024,74 @@ export class DshController {
     }
   }
 
+  /** 「可切换的角色」清单（同步读缓存；sessionId 用来标「← 当前」） */
+  private agentCatalogTextFor(sessionId: string): string {
+    const list = this.agentCatalogByDir.get(this.getWorkDir(sessionId) ?? '') ?? []
+    if (!list.length) return ''
+    const live = this.sessions.get(sessionId)
+    return agentCatalogText(list, live?.agentId || 'dev')
+  }
+
+  /** 发消息前刷新角色清单（LocalAgents 读盘是异步的，系统提示段只能同步读缓存） */
+  private async refreshAgentCatalog(sessionId: string): Promise<void> {
+    if (!this.cfg.agentList) return
+    const wd = this.getWorkDir(sessionId) ?? ''
+    try {
+      this.agentCatalogByDir.set(wd, await this.cfg.agentList(this.getWorkDir(sessionId)))
+    } catch (e) {
+      this.cfg.log?.('debug', 'agent catalog refresh failed', { sessionId, err: String(e).slice(0, 200) })
+    }
+  }
+
+  /** check_background 查后台子代理：从后台表 + 子代理记录拼状态快照 */
+  private agentJobView(jobId: string): AgentJobView | undefined {
+    const t = this.bg.get(jobId)
+    if (!t || t.kind !== 'agent') return undefined
+    const rec = [...this.subagentLog.values()].flat().find((r) => r.subagentId === t.subagentId)
+    const done = t.result
+    return {
+      jobId, kind: 'agent',
+      title: rec?.title ?? t.command.replace(/^子代理：/, ''),
+      status: done?.status ?? rec?.status ?? 'running',
+      runningSec: Math.max(0, Math.round(((t.endedAt ?? Date.now()) - t.startedAt) / 1000)),
+      permission: rec?.permission ?? 'read',
+      ...(rec?.step ? (rec.step.kind === 'tool' ? { lastTool: rec.step.label } : { lastLine: rec.step.label }) : {}),
+      steps: rec?.steps?.length ?? 0,
+      ...(done?.summary ? { summary: done.summary } : rec?.summary ? { summary: rec.summary } : {}),
+      ...(done?.error ? { error: done.error } : {}),
+    }
+  }
+
+  /** 后台子代理结束：更新后台表（保留 10 分钟供 check_background 回查）并把结论送回主会话 */
+  private finishAgentJob(jobId: string, parentSessionId: string, title: string, r: SubagentResult): void {
+    const t = this.bg.get(jobId)
+    const status = r.status === 'done' || r.status === 'blocked' ? r.status : 'failed'
+    if (t) {
+      t.endedAt = Date.now()
+      t.result = { status, summary: r.summary, ...(r.error ? { error: r.error } : {}) }
+    }
+    // 用户主动停的：不叫醒模型
+    if (r.error === 'cancelled') return
+    const task = t ?? { jobId, sessionId: parentSessionId, terminalId: '', kind: 'agent' as const, command: title, startedAt: Date.now() - r.elapsedMs }
+    this.pushNotice(parentSessionId, agentNoticeText({ jobId, title, status, summary: r.summary, elapsedMs: r.elapsedMs }), [{ task, end: 'finished' }])
+  }
+
+  private async updatePlanProgress(sessionId: string, action: PlanAction, step?: number, note?: string): Promise<unknown> {
+    const p = await this.planProgress.update(sessionId, action, step, note)
+    return {
+      ok: true, status: p.status, title: p.title,
+      steps: p.steps.map((s) => ({ index: s.index, status: s.status, ...(s.failed ? { failed: true } : {}) })),
+    }
+  }
+
   /**
    * 用户点停止 / 关会话：把它名下的后台任务真的停掉（先 TERM 后 KILL），并且不叫醒模型。
    * 同步清登记、把杀进程扔到后台 —— 停命令本身要等 TERM→KILL（最多几秒），
    * 在这里 await 的话用户点「停止」要等好几秒回合才真的停（0.1.20 自评审发现）。
    */
   cancelBgOfSession(sessionId: string, jobId?: string): void {
-    const tasks = jobId ? this.bg.of(sessionId).filter((t) => t.jobId === jobId) : this.bg.of(sessionId)
+    // 子代理任务不是进程：由 interruptTurn 结束它的会话，不在这里发 TERM/KILL
+    const tasks = (jobId ? this.bg.of(sessionId).filter((t) => t.jobId === jobId) : this.bg.of(sessionId)).filter((t) => t.kind !== 'agent')
     if (!tasks.length) return
     const deps = this.toolDeps
     for (const t of tasks) this.bg.remove(t.jobId)
@@ -1005,6 +1118,23 @@ export class DshController {
   private subagentLoaded = new Set<string>()
   /** 被主会话「停止」连带取消的子代理：结束时不报「执行失败」，而是写「已随主会话一起停止」 */
   private subagentStopNote = new Map<string, string>()
+
+  /**
+   * 用户手动停止子代理：只停这一条（不传 subagentId = 停该父会话下所有子代理）。
+   * 不碰父会话本身、也不碰后台命令任务 —— 和 interruptTurn（停整轮）区分开。
+   * 状态由子代理自己的 turn 收尾写回（cancelled: true，主代理会收到「已手动停止」的通知）。
+   */
+  cancelSubagents(parentSessionId: string, subagentId?: string): number {
+    const list = [...this.subagents].filter(([sid, s]) =>
+      !sid.startsWith('pending:') && s.parent === parentSessionId && (!subagentId || sid === subagentId))
+    for (const [sid] of list) {
+      this.subagentStopNote.set(sid, tr('已手动停止'))
+      const child = this.sessions.get(sid)
+      if (child) { try { child.handle.agent.cancel({ kind: 'user' }) } catch { /* 没活跃 turn 时是 no-op */ } }
+      this.dropPendingAsks(sid)
+    }
+    return list.length
+  }
 
   /** 某会话派过的子代理（新的在前）：运行中的也在里面；第一次查询时从磁盘补历史记录 */
   subagentsOf(sessionId: string): SubagentRecord[] {
@@ -1053,20 +1183,21 @@ export class DshController {
 
   /**
    * 派一个子代理：建隐藏会话 → 发任务 → 等它结束 → 把结构化总结交回主代理。
+   * 后台版（spawnSubagentBg）只建好会话就返回 jobId，跑完由后台表叫醒主会话。
    *
    * 授权在调用方（spawn_subagent 工具）已经一次性判定过——这里不再弹卡；
    * 子代理运行中越权（只读子代理想写、想删除、想跟用户对话、想再派子代理）由授权网关直接拒。
    */
-  async spawnSubagent(req: {
-    task: string
-    /** 给人看的一句话标题（界面下拉里只显示它）；缺省取 task 首句 */
-    title?: string
-    timeoutSec?: number
-    contextHint?: string
-    tools?: string[]
-    permission: SubagentPermission
-    parentSessionId: string
-  }): Promise<SubagentResult> {
+  async spawnSubagent(req: SubagentReq): Promise<SubagentResult> {
+    return (await this.spawnSubagentRun(req, false)) as SubagentResult
+  }
+
+  /** 后台派子代理：建好会话立即返回 jobId；跑完把结论作为新消息送回主会话 */
+  async spawnSubagentBg(req: SubagentReq): Promise<SubagentJobInfo> {
+    return (await this.spawnSubagentRun(req, true)) as SubagentJobInfo
+  }
+
+  private async spawnSubagentRun(req: SubagentReq, bg: boolean): Promise<SubagentResult | SubagentJobInfo> {
     const t = checkSubagentTask(req.task)
     if (!t.ok) throw new Error(t.error)
     const maxConcurrent = this.cfg.subagentMaxConcurrent?.() ?? SUBAGENT_MAX_CONCURRENT
@@ -1115,6 +1246,8 @@ export class DshController {
       this.persistSubagentLog(req.parentSessionId)
     }
 
+    // 从收集总结开始是「真正跑」的部分：同步派直接 await；后台派只建到这里的会话（毫秒级）就返回 jobId
+    const run = async (): Promise<SubagentResult> => {
     // 收集最后一条完整的助手消息当总结；轮次结束 / 失败即收
     // 同时把「最近一步」写进记录（节流 400ms）：下拉里能看见子代理在干什么，而不是只有一个「运行中」
     let text = ''
@@ -1221,18 +1354,29 @@ export class DshController {
         ? tr('{note}（{t}）', { note: stopNote, t: t.value })
         : tr('子代理执行失败：{err}', { err: turnError })
       const r: SubagentResult = { subagentId: sid, status: 'failed', summary, error: turnError, elapsedMs, logPath }
-      settle({ status: 'failed', elapsedMs, summary: r.summary })
+      settle({ status: 'failed', elapsedMs, summary: r.summary, ...(stopNote ? { cancelled: true } : {}) })
       return r
     }
     const parsed = parseSubagentSummary(text)
     // 被主会话停止的（turn 以完成收尾而不是失败）：同样不要当成正常结论
     if (stopNote) {
       const summary = tr('{note}（{t}）', { note: stopNote, t: t.value })
-      settle({ status: 'failed', elapsedMs, summary })
+      settle({ status: 'failed', elapsedMs, summary, cancelled: true })
       return { subagentId: sid, status: 'failed', summary, error: 'cancelled', elapsedMs, logPath }
     }
     settle({ status: parsed.status, elapsedMs, summary: parsed.summary, ...(parsed.blocked ? { blocked: parsed.blocked } : {}) })
     return { subagentId: sid, status: parsed.status, summary: parsed.summary, ...(parsed.blocked ? { blocked: parsed.blocked } : {}), elapsedMs, logPath }
+    }
+
+    if (!bg) return run()
+    const jobId = randomBytes(8).toString('hex')
+    this.bg.add({ jobId, kind: 'agent', sessionId: req.parentSessionId, terminalId: '', subagentId: sid, command: rec.title, startedAt: t0 })
+    void run()
+      .then((r) => this.finishAgentJob(jobId, req.parentSessionId, rec.title, r))
+      .catch((e) => this.finishAgentJob(jobId, req.parentSessionId, rec.title, {
+        subagentId: sid, status: 'failed', summary: tr('子代理执行失败：{err}', { err: String(e) }), error: String(e), elapsedMs: Date.now() - t0,
+      }))
+    return { jobId, title: rec.title, sessionId: sid }
   }
 
   /**
@@ -1335,7 +1479,8 @@ export class DshController {
     } else handle = await (fork ? forkAs(dshId, fork) : createAs(dshId))
     const info: SessionInfo = { id, title: meta.title, createdAt: meta.createdAt }
     // 会话绑定的 Agent：正文进系统提示、tools 收窄工具集（定义从用户级 / 项目内目录现读）
-    const agentDef = meta.agentId ? await this.cfg.agentDef?.(meta.agentId, meta.workDir) : undefined
+    // 没绑定 = 内置默认角色（dev）：任何时候都恰好有一个角色在生效
+    const agentDef = await this.cfg.agentDef?.(meta.agentId ?? 'dev', meta.workDir)
     const live: Live = {
       info, dshId, window, compactRatio: clampCompactRatio(s.compactRatio), provider: s.provider, model: s.model, profileId: meta.modelProfileId, applied: s.profileId, route: agentOptions,
       handle: handle as any, relay, ctxTokens: 0, steps: 0, compactions: 0, lastUsed: Date.now(), turning: false,
@@ -1394,6 +1539,9 @@ export class DshController {
     // 手动灌进 relay 让前端重建对话。仿 CodeWhale 版 since_seq=0 重放：item.* 正常 relay 重建内容，
     // turn.* 跳过，避免「上次进程被杀留下的孤儿 turn/start」让前端 busy 永久卡死。
     if (restored) this.replayHistory(id, live, true)
+    // 计划进度：**打开会话时不推**（旧计划会在界面上凭空亮起一条进度条）。磁盘上的计划仍会
+    // 由 planProgress.textFor 进系统提示，下次 update_plan_progress 推新状态时进度条才出现
+    void this.planProgress.load(id)
     // 历史恢复不了：对话区出一条系统提示（不是错误页），会话照常可用
     if (notice) this.emit({ type: 'agent:historyUnrecoverable', sessionId: id, ...notice })
     return info
@@ -1597,6 +1745,8 @@ export class DshController {
 
   async sendTurn(sessionId: string, prompt: string, attachments: TurnAttachment[] = []): Promise<void> {
     this.retryBudget.reset(sessionId)   // 用户自己发了消息：自动重试预算清零
+    // 「可切换的角色」清单每轮刷新一次（项目内角色随会话工作目录变化；读盘是异步的，系统提示段只能读缓存）
+    await this.refreshAgentCatalog(sessionId)
     // 分叉会话的第一次发言：把「上一会话摘要」作为上下文附件挂在消息上（只挂一次）。
     // 不直接拼进正文：userContent 会重排 <context> 块，拼在正文里会被丢掉（实测）。
     const dg = this.forkDigestAttachment(sessionId)
@@ -1716,23 +1866,25 @@ export class DshController {
   async setSessionAgent(sessionId: string, agentId?: string): Promise<{ pending: boolean }> {
     const meta = this.cfg.sessionStore?.list().find((x) => x.id === sessionId)
     if (!meta) throw new Error('session_not_found')
-    const def = agentId ? await this.cfg.agentDef?.(agentId, meta.workDir) : undefined
-    if (agentId && !def) throw new Error(tr('找不到这个 Agent（可能已被删除或未启用）：{id}', { id: agentId }))
+    // 不传 = 回到内置默认角色（dev），不是「清空绑定」：任何时候都恰好有一个角色在生效
+    const want = agentId?.trim() || 'dev'
+    const def = await this.cfg.agentDef?.(want, meta.workDir)
+    if (!def) throw new Error(tr('找不到这个 Agent（可能已被删除或未启用）：{id}', { id: want }))
     const { agentId: _old, ...rest } = meta
-    this.cfg.sessionStore?.upsert(agentId ? { ...rest, agentId } : rest)
+    this.cfg.sessionStore?.upsert({ ...rest, agentId: def.id })
     const live = this.sessions.get(sessionId)
     if (!live) return { pending: false }
-    live.agentId = def?.id
-    live.agentPrompt = def ? buildAgentSection(def) : undefined
-    live.agentTools = def?.tools
+    live.agentId = def.id
+    live.agentPrompt = buildAgentSection(def)
+    live.agentTools = def.tools
     return { pending: live.turning }
   }
 
-  /** 会话当前绑定的 Agent：内存优先，否则读会话记录 */
+  /** 会话当前绑定的 Agent：内存优先，否则读会话记录（没绑定 = 内置默认角色 dev） */
   sessionAgent(sessionId: string): { agentId?: string; pending: boolean } {
     const live = this.sessions.get(sessionId)
-    if (live) return { agentId: live.agentId, pending: live.turning }
-    return { agentId: this.cfg.sessionStore?.list().find((x) => x.id === sessionId)?.agentId, pending: false }
+    if (live) return { agentId: live.agentId ?? 'dev', pending: live.turning }
+    return { agentId: this.cfg.sessionStore?.list().find((x) => x.id === sessionId)?.agentId ?? 'dev', pending: false }
   }
 
   /** 会话所选配置 + 是否还没生效（回合进行中切换的） */
@@ -2407,12 +2559,14 @@ export class DshController {
     if (!live) return
     this.sessions.delete(sessionId)
     this.replayPending.delete(sessionId)
+    this.planProgress.clear(sessionId)
     this.dropPendingAsks(sessionId)
     try { await live.handle.dispose() } catch (e) { this.cfg.log?.('warn', 'dispose failed', { sessionId, err: String(e) }) }
   }
 
   async stopAll(): Promise<void> {
     this.stopBgTimer()
+    this.planProgress.dispose()
     for (const id of [...this.sessions.keys()]) await this.closeSession(id)
     for (const env of this.keyEnvs) delete process.env[env]
   }

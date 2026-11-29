@@ -4,21 +4,23 @@
 // 一行只显示「标题」（模型给的一句话，或 task 首句截 40 字）：完整 prompt 收进详情，
 // 下拉与悬停提示都出在按钮正下方居中（与对话区 hover 模型的 tooltip 一致），不再用原生 title。
 import { useEffect, useRef, useState } from 'react'
-import { Bot, ChevronDown, Loader2, Check, X, MessageCircleQuestion, Terminal } from 'lucide-react'
+import { Bot, ChevronDown, Loader2, Check, X, MessageCircleQuestion, Terminal, Square } from 'lucide-react'
 import { fmtMs, tr, type SubagentView } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { cn } from '../../lib/cn.js'
 
-const statusText = (s: SubagentView['status']): string =>
-  s === 'running' ? tr('运行中') : s === 'done' ? tr('完成') : s === 'blocked' ? tr('等你拍板') : tr('失败')
+// 用户手动停的仍是 failed（后端语义不变），但界面要显示「已停止」而不是「失败」
+const statusText = (x: SubagentView): string =>
+  x.cancelled ? tr('已停止') : x.status === 'running' ? tr('运行中') : x.status === 'done' ? tr('完成') : x.status === 'blocked' ? tr('等你拍板') : tr('失败')
 
-const statusTone = (s: SubagentView['status']): string =>
-  s === 'running' ? 'text-[var(--color-warn)]' : s === 'done' ? 'text-[var(--color-success)]' : s === 'blocked' ? 'text-[var(--color-warn)]' : 'text-[var(--color-danger)]'
+const statusTone = (x: SubagentView): string =>
+  x.cancelled ? 'text-[var(--color-text-muted)]' : x.status === 'running' ? 'text-[var(--color-warn)]' : x.status === 'done' ? 'text-[var(--color-success)]' : x.status === 'blocked' ? 'text-[var(--color-warn)]' : 'text-[var(--color-danger)]'
 
-function StatusIcon({ status }: { status: SubagentView['status'] }) {
-  if (status === 'running') return <Loader2 className="h-3 w-3 animate-spin-slow" />
-  if (status === 'done') return <Check className="h-3 w-3" />
-  if (status === 'blocked') return <MessageCircleQuestion className="h-3 w-3" />
+function StatusIcon({ x }: { x: SubagentView }) {
+  if (x.cancelled) return <Square className="h-3 w-3 fill-current" />
+  if (x.status === 'running') return <Loader2 className="h-3 w-3 animate-spin-slow" />
+  if (x.status === 'done') return <Check className="h-3 w-3" />
+  if (x.status === 'blocked') return <MessageCircleQuestion className="h-3 w-3" />
   return <X className="h-3 w-3" />
 }
 
@@ -41,6 +43,8 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
   const [hover, setHover] = useState(false)
   const [detail, setDetail] = useState<string | undefined>()
   const rootRef = useRef<HTMLDivElement>(null)
+  // 刚点过停止、后端还没收尾的那几秒：先本地按「已停止」显示，别被轮询拉回转圈闪一下
+  const stopping = useRef(new Set<string>())
 
   // live（回合进行中）时轮询密一点：子代理跑起来/结束时状态要跟着变。
   // 常驻轮询（忙 3 秒 / 闲 8 秒）：只是读内存表，配合下面的内容比对不会引起重渲染；
@@ -49,12 +53,22 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
   useEffect(() => {
     let alive = true
     // 内容没变就保持原引用，别让轮询把界面每几秒重渲一次
-    type Row = { jobId?: string; id?: string; status?: string; steps?: { at?: string }[]; elapsedMs?: number }
+    type Row = { jobId?: string; id?: string; status?: string; cancelled?: boolean; steps?: { at?: string }[]; elapsedMs?: number }
     // 步骤内容变了也要刷新：文本合并后 steps.length 不变，只按长度比对会一直显示旧的那一行
-    const keyOf = (x: Row) => `${x.jobId ?? x.id ?? ''}|${x.status ?? ''}|${x.steps?.length ?? 0}|${x.steps?.at(-1)?.at ?? ''}|${x.elapsedMs ?? ''}`
+    const keyOf = (x: Row) => `${x.jobId ?? x.id ?? ''}|${x.status ?? ''}|${x.cancelled ? 'x' : ''}|${x.steps?.length ?? 0}|${x.steps?.at(-1)?.at ?? ''}|${x.elapsedMs ?? ''}`
     const same = (a: Row[], b: Row[]) => a.length === b.length && a.every((x, i) => keyOf(x) === keyOf(b[i]))
     const load = () => {
-      void client.subagent.list(sessionId).then((l: SubagentView[]) => { if (alive) setList((cur) => (same(cur, l) ? cur : l)) }).catch(() => {})
+      void client.subagent.list(sessionId).then((l: SubagentView[]) => {
+        if (!alive) return
+        // 刚点过停止、后端还在收尾的这几秒：先按「已停止」显示，别被轮询拉回「运行中」闪一下
+        const next = l.map((x) => {
+          if (!stopping.current.has(x.subagentId)) return x
+          if (x.status === 'running' && !x.cancelled) return { ...x, status: 'failed' as const, cancelled: true }
+          stopping.current.delete(x.subagentId)
+          return x
+        })
+        setList((cur) => (same(cur, next) ? cur : next))
+      }).catch(() => {})
       void client.bg.list(sessionId).then((l) => { if (alive) setBg((cur) => (same(cur, l) ? cur : l)) }).catch(() => {})
     }
     load()
@@ -71,7 +85,26 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
   }, [open])
 
   if (!list.length && !bg.length) return null
-  const running = list.filter((x) => x.status === 'running').length
+  const running = list.filter((x) => x.status === 'running' && !x.cancelled).length
+
+  /** 停止单个子代理：本地先标「已停止」，后端收尾后以真实状态为准（见 stopping） */
+  const stopOne = (id: string) => {
+    stopping.current.add(id)
+    setList((cur) => cur.map((x) => x.subagentId === id ? { ...x, status: 'failed' as const, cancelled: true } : x))
+    void client.subagent.cancel(sessionId, id).catch(() => {})
+  }
+  /** 全部停止：本会话运行中的子代理 + 后台命令任务一起停（主会话本身不动） */
+  const stopAll = () => {
+    for (const x of list) if (x.status === 'running' && !x.cancelled) stopping.current.add(x.subagentId)
+    setList((cur) => cur.map((x) => x.status === 'running' && !x.cancelled ? { ...x, status: 'failed' as const, cancelled: true } : x))
+    setBg([])
+    void client.subagent.cancel(sessionId).catch(() => {})
+    void client.bg.cancel(sessionId).catch(() => {})
+  }
+  const liveParts = [
+    running > 0 ? tr('{n} 个子代理', { n: running }) : '',
+    bg.length > 0 ? tr('{n} 个后台任务', { n: bg.length }) : '',
+  ].filter(Boolean).join(' · ')
   const tip = tr('这个会话派过的子代理（{n} 个）', { n: list.length })
 
   return (
@@ -104,6 +137,15 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
       )}
       {open && (
         <div className={`${BELOW_CENTER} max-h-[min(420px,60vh)] w-[min(500px,calc(100vw-24px))] overflow-y-auto rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] p-1.5 shadow-xl`}>
+          {/* 还在跑的任务汇总：一眼看到「有几个」，给一个全部停止的入口（子代理 + 后台命令一起停） */}
+          {liveParts && (
+            <div data-live-tasks className="mb-1 flex items-center gap-2 rounded-md border-b border-[var(--color-border-subtle)] px-2 py-1.5">
+              <Loader2 className="h-3 w-3 shrink-0 animate-spin-slow text-[var(--color-warn)]" />
+              <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--color-text-muted)]">{tr('正在进行中：')}{liveParts}</span>
+              <button onClick={stopAll} title={tr('停止本会话所有运行中的子代理与后台任务')}
+                className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-danger)] transition-colors hover:bg-[color:color-mix(in_srgb,var(--color-danger)_14%,transparent)]">{tr('全部停止')}</button>
+            </div>
+          )}
           {/* 后台任务：只列还在跑的，跑完自动从列表消失（内存态，不落盘） */}
           {bg.map((t) => (
             <div key={t.jobId} data-bg-task className="flex items-center gap-2 rounded-md border-b border-[var(--color-border-subtle)] px-2 py-1.5 last:border-b-0">
@@ -120,16 +162,27 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
           ))}
           {list.map((x) => (
             <div key={x.subagentId} className="rounded-md border-b border-[var(--color-border-subtle)] px-2 py-1.5 last:border-b-0">
-              <button onClick={() => setDetail(detail === x.subagentId ? undefined : x.subagentId)}
-                className="flex w-full items-center gap-2 text-left">
-                <span className={cn('flex shrink-0 items-center gap-1 text-[11px]', statusTone(x.status))}>
-                  <StatusIcon status={x.status} />{statusText(x.status)}
-                </span>
-                {/* 只看标题：一行放得下，能一眼分清谁是谁 */}
-                <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text-secondary)]">{x.title || x.task}</span>
-                {x.elapsedMs !== undefined && <span className="shrink-0 text-[10.5px] text-[var(--color-text-muted)]">{fmtMs(x.elapsedMs)}</span>}
-                <ChevronDown className={cn('h-3 w-3 shrink-0 text-[var(--color-text-muted)] transition-transform', detail === x.subagentId && 'rotate-180')} />
-              </button>
+              <div className="flex items-center gap-1">
+                <button onClick={() => setDetail(detail === x.subagentId ? undefined : x.subagentId)}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left">
+                  <span className={cn('flex shrink-0 items-center gap-1 text-[11px]', statusTone(x))}>
+                    <StatusIcon x={x} />{statusText(x)}
+                  </span>
+                  {/* 只看标题：一行放得下，能一眼分清谁是谁 */}
+                  <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text-secondary)]">{x.title || x.task}</span>
+                  {(x.elapsedMs !== undefined || x.status === 'running') && (
+                    <span className="shrink-0 text-[10.5px] text-[var(--color-text-muted)]">
+                      {fmtMs(x.elapsedMs ?? Date.now() - Date.parse(x.startedAt))}
+                    </span>
+                  )}
+                  <ChevronDown className={cn('h-3 w-3 shrink-0 text-[var(--color-text-muted)] transition-transform', detail === x.subagentId && 'rotate-180')} />
+                </button>
+                {/* 运行中才给停止：与后台任务行一致，点一下只停这一条（不碰父会话 / 其它子代理） */}
+                {x.status === 'running' && !x.cancelled && (
+                  <button onClick={() => stopOne(x.subagentId)} title={tr('停止这个子代理')}
+                    className="shrink-0 rounded p-1 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-danger)]"><Square className="h-3 w-3 fill-current" /></button>
+                )}
+              </div>
               {/* 最近一步：只知道「运行中」看不出卡在哪，这里显示它正在调什么 / 正在写什么 */}
               {x.status === 'running' && x.step && detail !== x.subagentId && (
                 <div className="mt-0.5 flex items-center gap-1 pl-[52px] text-[11px] text-[var(--color-text-muted)]">

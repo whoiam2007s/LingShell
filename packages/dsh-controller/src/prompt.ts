@@ -18,7 +18,7 @@ const BASE = `## 主机记忆库与规则
 - 排障中发现值得长期记住的事实（服务部署路径、配置/日志位置、启停/重启方式、踩过的坑）时，主动调用 propose_host_memory 提议保存成记忆卡（用户在对话里确认后才保存）。一事一卡、标题简短；「主机记忆库」里已有的不要重复新建，需要更正或补充时带 card_id 更新那张；只记稳定、可复用、非敏感的事实，绝不记录密码、密钥、token、连接串等机密。
 - 用户说「把刚才这套检查存成快速命令」时调用 propose_quick_commands（命令组名 + 若干条 名称 / 命令 / 说明）；说「存成手册 / 运维手册」时调用 propose_runbook（标题、说明、按顺序的步骤、参数，会变的值提成参数）。两者都只出预览卡，用户确认后才保存，不要自己去改配置文件。
 - Skill 自带脚本一律用 run_skill_script 跑（只认 <skill>/scripts/ 下的文件，按 skill 授权一次、本会话内不用重复问）：它只接受「脚本 + 参数数组」，要管道 / 重定向 / 串联再用 exec_in_terminal（那样按普通命令授权）。不确定某个 skill 有哪些脚本时，先 read_file 看它的 SKILL.md 或列目录。
-- 后台任务（start_background）：起好就返回，**不要守着它轮询**。想给它一个镜头就调一次 check_background（wait_seconds ≤ 60）；还没结束就结束这一轮，如实告诉用户「在后台跑，完成会自动通知」——任务结束时会有人把结果推给你。**任务没结束前不许说「已完成 / 已修复」**，也不要用 wait 反复空等（每次轮询都是一次完整的模型请求，历史里还会堆一堆无信息的记录）。`
+- 后台任务（start_background）：起好就返回，**不要守着它轮询**。想给它一个镜头就调一次 check_background（wait_seconds ≤ 60）；还没结束就结束这一轮，如实告诉用户「在后台跑，完成会自动通知」——任务结束时会有人把结果推给你。**任务没结束前不许说「已完成 / 已修复」**，也不要用 wait 反复空等（每次轮询都是一次完整的模型请求，历史里还会堆一堆无信息的记录）。子代理同理：spawn_subagent 立即返回 jobId，主对话继续；它跑完会自动叫醒你，没收到结论前也不要说完成。`
 
 /**
  * dsh 的 renderPrompt 会把 `{{名字}}` 当变量严格插值，未知变量直接抛错、整轮失败，且没有转义语法。
@@ -105,6 +105,14 @@ export function installAgentSection(ctx: any, textFor: (agentId: string) => stri
 export const AGENT_CATALOG = 'lingshell:agent-catalog'
 export function installAgentCatalogSection(ctx: any, textFor: (agentId: string) => string): () => void {
   return ctx.systemPrompt.section({ name: AGENT_CATALOG, order: 895, interpolate: false, text: (c: any) => textFor(String(c?.agent?.id ?? '')) })
+}
+
+// 当前计划进度：propose_plan 批准后注入（order 999 最末尾），只有标题 + 每步状态。
+// 放在最末尾的原因：一次计划约 5 次内容变化（每步一次），只影响尾部一小段，前面的稳定前缀继续命中缓存；
+// 上下文压缩后也能靠这段摘要让模型继续报进度（计划本体落在会话存档之外的 plan.json 里）。
+export const PLAN_SECTION = 'lingshell:plan-progress'
+export function installPlanSection(ctx: any, textFor: (agentId: string) => string): () => void {
+  return ctx.systemPrompt.section({ name: PLAN_SECTION, order: 999, interpolate: false, text: (c: any) => textFor(String(c?.agent?.id ?? '')) })
 }
 
 // 主机记忆库：按会话现求值——本会话用到的主机（见 DshController.touched）的记忆卡，没用到主机时为空（段落消失）。

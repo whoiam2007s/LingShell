@@ -13,6 +13,7 @@ export function createAppIpc(): AppApi {
     },
     system: {
       pickDirectory: (defaultPath?: string) => window.electronAPI.invoke('system:pickDirectory', defaultPath) as Promise<string | undefined>,
+      pickFile: (o) => window.electronAPI.invoke('system:pickFile', o) as Promise<string | undefined>,
       saveTextFile: (name: string, content: string) => window.electronAPI.invoke('system:saveTextFile', name, content) as Promise<string | undefined>,
       exportDiagnostics: () => window.electronAPI.invoke('system:exportDiagnostics') as Promise<string | undefined>,
       getUpdateStatus: () => window.electronAPI.invoke('system:getUpdateStatus') as Promise<{ currentVersion: string; status: UpdateStatus }>,

@@ -1,6 +1,6 @@
 // 后端推给前端的事件（IPC / 未来 WebSocket 同构）
 
-import type { RiskLevel, PromptReason, TerminalInfo, PlanStepView, HostKeyInfo, McpServerStatus, TermOs, SshAuthPromptInfo } from './types.js'
+import type { RiskLevel, PromptReason, TerminalInfo, PlanStepView, HostKeyInfo, McpServerStatus, TermOs, SshAuthPromptInfo, PlanProgress } from './types.js'
 import type { InspectionRun } from '../ops/index.js'
 import type { HostStats } from '../terminal/index.js'
 
@@ -132,6 +132,9 @@ export type TurnStatsEvent = {
   thinkingChars?: number     // 思考过程字符数（provider 不给 token 时用它兜底，界面显示「N 字」）
 }
 
+// 计划进度（propose_plan 批准后）：每次变化推一次；progress=null 表示清除（abandon / 会话关闭）
+export type PlanProgressEvent = { type: 'agent:planProgress'; sessionId: string; progress: PlanProgress | null }
+
 export type AgentEvent =
   | TurnStartedEvent | TurnCompletedEvent | TurnFailedEvent | TurnRetryingEvent | RequestRetryingEvent
   | ItemStartedEvent | ItemDeltaEvent | ItemUpdatedEvent
@@ -139,6 +142,7 @@ export type AgentEvent =
   | HistoryUnrecoverableEvent
   | TurnTimingEvent
   | TurnStatsEvent
+  | PlanProgressEvent
 
 export type AuthRequestEvent = {
   type: 'auth:request'
@@ -208,6 +212,13 @@ export type AppSettingsChangedEvent = {
   type: 'app:settingsChanged'
   patch: Record<string, unknown>
 }
+
+// ── 接口调试：流式响应（见 desktop/main/integrations/apiDebugIpc.ts） ──
+// 逐块推送：kind = sse（原始事件流，由界面自行拆 event: / data:）/ text（逐行或逐块文本）。
+// 内容只在内存里，关掉面板即消失；文件下载走 api:debugProgress。
+export type ApiDebugChunkEvent = { type: 'api:debugChunk'; reqId: string; kind: 'sse' | 'text'; text: string }
+// 文件下载进度：total 未知（没有 content-length）时不给
+export type ApiDebugProgressEvent = { type: 'api:debugProgress'; reqId: string; received: number; total?: number }
 
 // ── 阶段三：资源上传/下载进度 ────────────────────────────
 export type TransferProgressEvent = {
@@ -290,6 +301,7 @@ export type AppEvent =
   | MemoryConsolidatePendingEvent
   | AppSettingsChangedEvent
   | TransferProgressEvent
+  | ApiDebugChunkEvent | ApiDebugProgressEvent
   | PortForwardChangedEvent
   | InspectionRunEvent | InspectionOpenSessionEvent
   | HostKeyUnknownEvent | HostKeyResolvedEvent | HostKeyMismatchEvent

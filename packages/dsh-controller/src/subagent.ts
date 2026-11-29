@@ -44,6 +44,8 @@ export interface SubagentRecord {
   task: string
   permission: SubagentPermission
   status: SubagentStatus
+  /** 用户手动停止 / 随主会话停止：status 仍记 failed，界面显示「已停止」而不是「失败」 */
+  cancelled?: boolean
   startedAt: string
   elapsedMs?: number
   summary?: string
@@ -109,6 +111,7 @@ export function composeSubagentTask(task: string, contextHint?: string): string 
  *  ask_user / propose_plan 会 await 用户；propose_* 是给用户看的整理卡——子代理只执行任务，这些都交回主代理 */
 const ALWAYS_DENY = new Set([
   'ask_user', 'spawn_subagent', 'propose_plan',
+  'use_agent', 'update_plan_progress',
   'propose_host_memory', 'propose_quick_commands', 'propose_runbook',
 ])
 /** 自检测试用：子代理永远不能用的工具（写工具可以靠这张表挡，不必再进 WRITE_TOOLS） */

@@ -191,9 +191,9 @@ export class SshTerminal extends BaseTerminal {
   }
 
   // 日志实时查看：独立 exec channel 流式输出（见 execStream）
-  execStream(command: string, h: ExecStreamHandlers): () => void {
+  execStream(command: string, h: ExecStreamHandlers, stdin?: string): () => void {
     if (this.closed || !this.channel) throw new Error('terminal_disconnected')
-    return execStream(this.client, command, h)
+    return execStream(this.client, command, h, stdin)
   }
 }
 
@@ -202,7 +202,8 @@ export interface ExecStreamHandlers { data(chunk: Buffer): void; end(error?: str
 
 // 独立 exec channel 长跑一条命令（不分配 pty），持续回调输出；返回的函数关闭通道：
 // 先发 TERM 信号（服务器支持就直接结束进程），再送 EOF 并关 channel（命令自己要能在 stdin EOF 时退出，见 shared/ops/logTail.ts）
-export function execStream(client: Client, command: string, h: ExecStreamHandlers): () => void {
+// stdin：写进标准输入后送 EOF（curl -K - 这类「配置从 stdin 读」的命令用，敏感内容不进命令行）
+export function execStream(client: Client, command: string, h: ExecStreamHandlers, stdin?: string): () => void {
   let ch: ClientChannel | undefined, done = false
   const finish = (err?: string) => { if (!done) { done = true; h.end(err) } }
   const kill = (c?: ClientChannel) => {
@@ -219,6 +220,7 @@ export function execStream(client: Client, command: string, h: ExecStreamHandler
       channel.on('data', (d: Buffer) => h.data(d))
       channel.stderr?.on('data', (d: Buffer) => h.data(d))
       channel.on('close', () => finish())
+      if (stdin !== undefined) channel.end(stdin)   // 写完即 EOF：命令读到配置末尾才开始发请求
     })
   } catch (e) { finish((e as Error).message) }   // 连接已断时 ssh2 可能同步抛
   return () => { finish(); kill(ch) }

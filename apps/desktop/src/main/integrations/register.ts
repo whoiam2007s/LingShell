@@ -11,7 +11,7 @@ import type { registerAiIpc } from '../ai/index.js'
 type Deps = Pick<ReturnType<typeof registerAiIpc>, 'controller'>
 
 export function registerIntegrationsIpc(ctx: MainContext, deps: Deps) {
-  const { paths, layoutStore, appLock, terminals, hiddenTerms, termHostKey, vault, webhookStore } = ctx
+  const { paths, layoutStore, appLock, terminals, hiddenTerms, termHostKey, vault, webhookStore, send } = ctx
   const { controller } = deps
 
   // ── 对外调用接口：Claude Code 等 agent 工具往「当前打开的会话」发消息，等这轮跑完拿总结 ──
@@ -29,10 +29,13 @@ export function registerIntegrationsIpc(ctx: MainContext, deps: Deps) {
   // 接口调试面板（见 apiDebugIpc.ts）：集合存数据目录；从主机发送走该 SSH 终端的 exec channel（curl -K -，内容经 stdin）
   registerApiDebug({
     handle: (ch, fn) => ipcMain.handle(ch, fn),
+    send: (ev) => send(ev),
+    // 下载的文件放数据目录（不是 config）：这些是用户要看 / 要删的产物，不进配置目录
+    dir: join(paths.root, 'apidebug'),
     file: join(paths.config, 'api-debug.json'),
     terminal: (id) => terminals.list().find((t) => t.id === id && !hiddenTerms.has(t.id)),
     hostKey: (id) => termHostKey.get(id),   // 映射缺失时不能回退成本机（会放行 scope=local 的密钥）
-    exec: (id, cmd, o) => terminals.execFull(id, cmd, o),
+    execStream: (id, cmd, h, stdin) => terminals.execStream(id, cmd, h, stdin),
     expandSecrets: (hk, text) => vault.expandRaw(hk, text),
     mask: (text) => vault.maskText(text),
   })

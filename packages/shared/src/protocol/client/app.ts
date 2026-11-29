@@ -21,6 +21,8 @@ export interface AppApi {
   system: {
     // 打开原生目录选择器，返回选中的绝对路径（取消则 undefined）
     pickDirectory(defaultPath?: string): Promise<string | undefined>
+    // 打开原生文件选择器（可给标题与扩展名过滤），返回选中的绝对路径（取消则 undefined）
+    pickFile(o?: { title?: string; filters?: { name: string; extensions: string[] }[]; defaultPath?: string }): Promise<string | undefined>
     // 弹保存框写文本文件，返回路径（取消则 undefined）
     saveTextFile(defaultName: string, content: string): Promise<string | undefined>
     // 导出脱敏诊断包（弹保存框，完成后在文件管理器定位），返回路径（取消则 undefined）

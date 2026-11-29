@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Square, Loader2, KeyRound, AlertTriangle, Sparkles, Plus, Terminal, Bug, ListChecks, Server, ChevronUp, Clock, X, ArrowDown, Bot, Info, FlaskConical, CornerDownRight, ShieldCheck, Zap, ShieldAlert, MoreHorizontal, History } from 'lucide-react'
+import { Square, Loader2, KeyRound, AlertTriangle, Sparkles, Plus, Terminal, Bug, Server, ChevronUp, Clock, X, ArrowDown, Bot, Info, FlaskConical, CornerDownRight, ShieldCheck, Zap, ShieldAlert, MoreHorizontal, History, Check, Settings2 } from 'lucide-react'
 import { useConversation, type ContextState, type ConvItem, type SessionPhase, type OutgoingAttachments, type TurnStats } from './useConversation.js'
 import { SessionFlowDrawer } from './SessionFlowDrawer.js'
 import { groupTurns, windowStart, type Turn } from './groupTurns.js'
@@ -37,6 +37,8 @@ import { InputActionsMenu } from './InputActionsMenu.js'
 import { ModelChip } from './ModelPicker.js'
 import type { ModelMenuProps } from './ModelMenu.js'
 import { Composer } from './Composer.js'
+import { PlanStepBar } from './PlanStepBar.js'
+import { WorkDirPicker } from './WorkDirPicker.js'
 import { UsageStrip } from './UsageStrip.js'
 import { compactErrorText } from './compactError.js'
 import { useModelProfiles, profileOf } from '../../lib/modelProfiles.js'
@@ -69,7 +71,7 @@ import { openUsage } from '../usage/index.js'
 const log = logger.scope('chat')
 
 // 受控对话面板：会话生命周期（创建/重连/选择/phase）由 App 管，这里只按 activeSessionId 渲染对话流。
-export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitle, seedDigest, forkPreview, seedDigestFrom, workDir, onPickWorkDir, onRename, onNew, onOpenHistory, onOpenSettings, onRetry, onBack, onFirstUserMessage, onManageTemplates, onManageRunbooks, onManageModels, onManageSkills, onManageAgents, onContinueSession, onOpenSession, onOpenGit }: {
+export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitle, seedDigest, forkPreview, seedDigestFrom, workDir, onPickWorkDir, onRename, onNew, onOpenHistory, onOpenSettings, onRetry, onBack, onFirstUserMessage, onManageTemplates, onManageRunbooks, onManageModels, onManageSkills, onOpenAgentsSettings, onContinueSession, onOpenSession, onOpenGit }: {
   onBack?: () => void          // 错误态「返回上一个会话」（没有可回的会话时不传）
   onOpenSession?: (id: string) => Promise<void>   // 切到某会话（分叉出的新会话：刷新列表并打开）
   onOpenGit?: () => void       // 标题前的分支 tag 点开 Git 面板
@@ -92,10 +94,10 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   onManageRunbooks?: () => void
   onManageModels?: () => void
   onManageSkills?: () => void
-  onManageAgents?: () => void
+  onOpenAgentsSettings?: () => void
   onContinueSession?: (title: string) => Promise<{ id: string; digest: string } | undefined>   // 接续：用摘要开新会话（旧会话原样保留）
 }) {
-  const { items, queued, steering, withdrawSteer, withdrawQueued, busy, context, usage, stats, turnTimes, send, regenerate, fail, interrupt, dismissContextPrompt, takeResetSuggestion } = useConversation(activeSessionId, onFirstUserMessage)
+  const { items, queued, steering, withdrawSteer, withdrawQueued, busy, context, usage, stats, turnTimes, planProgress, send, regenerate, fail, interrupt, dismissContextPrompt, takeResetSuggestion } = useConversation(activeSessionId, onFirstUserMessage)
   const models = useSessionModel(activeSessionId, busy, onManageModels)
   const turnChanges = useTurnChanges(activeSessionId, busy)   // 回合末「本轮改了 N 个文件」
   const hostChanges = useTurnHostChanges(activeSessionId)     // 回合末「本轮主机变化」
@@ -472,14 +474,22 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   // 分叉进行中（正在用模型总结历史）：期间禁用所有消息操作，并在输入框上方显示进度
   const [forking, setForking] = useState<{ startedAt: number } | null>(null)
   const [bgTasks, setBgTasks] = useState<{ jobId: string; command: string; startedAt: number; terminalId: string }[]>([])
-  const bgPolling = busy || bgTasks.length > 0
+  // 还在跑的子代理数（与后台任务一起算「还有任务没结束」：会话空闲时状态条也要显示）
+  const [runningSubs, setRunningSubs] = useState(0)
+  const bgPolling = busy || bgTasks.length > 0 || runningSubs > 0
   useEffect(() => {
     if (!activeSessionId) return
     let alive = true
     // 内容没变就保持同一个数组引用：否则每一轮都会触发一次整块对话重渲染，流式输出时会明显卡顿
     const same = (a: { jobId: string }[], b: { jobId: string }[]) =>
       a.length === b.length && a.every((x, i) => x.jobId === b[i].jobId)
-    const tick = () => { void client.bg.list(activeSessionId).then((l) => { if (alive) setBgTasks((cur) => (same(cur, l) ? cur : l)) }).catch(() => { /* 会话已关：下一轮再试 */ }) }
+    const tick = () => {
+      void client.bg.list(activeSessionId).then((l) => { if (alive) setBgTasks((cur) => (same(cur, l) ? cur : l)) }).catch(() => { /* 会话已关：下一轮再试 */ })
+      // 子代理也在跑时同样算「还有任务没结束」：之前只统计 background，子代理跑着界面上没有任何提示
+      void client.subagent.list(activeSessionId).then((l) => {
+        if (alive) setRunningSubs(l.filter((x) => x.status === 'running' && !x.cancelled).length)
+      }).catch(() => { /* 会话已关：下一轮再试 */ })
+    }
     tick()
     // **常驻轮询**（忙 2.5 秒 / 闲 5 秒）：以前只在「忙或已有任务」时轮询，短回合里起完任务
     // 立刻就结束的话，最后一次轮询可能还没看到它，busy 一变 false 就停了 —— 状态行永远不出现。
@@ -771,11 +781,10 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   // 输入区底栏左侧：「+」菜单 + 模板 / 手册 picker（后两个是 0 宽空壳，经 preset 打开）
   const menusNode = (
     <div className="flex shrink-0">
-      <InputActionsMenu workDir={workDir} canChat={canChat} hasSession={!!activeSessionId} onPickWorkDir={onPickWorkDir}
+      <InputActionsMenu workDir={workDir} canChat={canChat}
         onTemplate={(id) => setTplPreset((p) => ({ id, n: (p?.n ?? 0) + 1 }))} onRunbook={(id) => setRbPreset((p) => ({ id, n: (p?.n ?? 0) + 1 }))}
         onManageTemplates={onManageTemplates} onManageRunbooks={onManageRunbooks}
         skills={{ onPick: (n, body) => pickSkill(n, body), onManage: onManageSkills }}
-        agents={{ onPick: (id) => pickAgent(id || undefined), onManage: onManageAgents }}
         attach={{ multimodal: !!models.current?.multimodal, onFiles: att.pickFiles, onDirs: att.pickDirs }} />
       <TemplatePicker hideTrigger disabled={!canChat} onManage={onManageTemplates} preset={tplPreset}
         onPick={(t) => { setInput(capInput(t).value); requestAnimationFrame(() => taRef.current?.focus()) }} />
@@ -911,11 +920,13 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
           })
         })()}
         </ToolFocusContext.Provider></ToolSessionContext.Provider></MsgActionsContext.Provider>
-        {busy && <WorkingIndicator bg={bgTasks.length} />}
+        {busy && <WorkingIndicator bg={bgTasks.length + runningSubs} />}
         {forking && <ForkProgress startedAt={forking.startedAt} />}
-        {!busy && bgTasks.length > 0 && <BgOnlyIndicator bg={bgTasks.length} onStop={() => {
-          // 先清显示，再让主进程杀进程（它同步清登记、杀进程在后台跑，不会卡）
+        {!busy && bgTasks.length + runningSubs > 0 && <RunningTasksIndicator n={bgTasks.length + runningSubs} onStop={() => {
+          // 先清显示，再让主进程停（登记同步清掉、杀进程 / 取消在后台跑，不会卡）
           setBgTasks([])
+          setRunningSubs(0)
+          void client.subagent.cancel(activeSessionId).catch(() => {})
           void client.bg.cancel(activeSessionId).catch(() => {})
         }} />}
         {/* 待发送：本轮进行中补发的消息，不进时间线（否则本轮后续步骤会被归到它名下），真正发出时才入 items */}
@@ -960,20 +971,19 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
           }} />
       )}
 
-      {/* 输入区：草稿框 + 底部工具栏（+ 菜单 / 模型 / 性能指标 / 执行模式 / 发送） */}
+      {/* 输入区：草稿框 + 底部工具栏（+ 菜单 / 模型 / 性能指标 / 执行模式 / 发送）；计划进度条在输入区顶部（边框线下方） */}
       <Composer
+        topSlot={planProgress ? <PlanStepBar progress={planProgress} /> : null}
         input={input} onInput={setInput} taRef={taRef} onCaret={setCaret}
         canChat={canChat} busy={busy} bang={bang} skill={skill ?? projectSkill?.name ?? null}
         onPickSkill={(name) => pickSkill(name)}
         onClearSkill={() => { setSkill(undefined); setProjectSkill(null) }}
-        agentName={agentId ? (agentList.find((a) => a.id === agentId)?.name ?? agentId) : undefined}
-        onClearAgent={() => pickAgent(undefined)}
         att={att} atMenu={atMenu} preview={preview} noImage={!models.current?.multimodal}
         compactHint={compactHintNode} shellBusy={shellBusy || undefined} inputH={inputH ?? undefined}
         onResizeDown={onResizeDown} resetInputH={resetInputH}
         submit={submit} interrupt={interrupt}
         showSend={!busy || !!input.trim() || !!skill || att.items.length > 0}
-        menus={menusNode}
+        menus={<>{menusNode}<WorkDirPicker workDir={workDir} disabled={!activeSessionId} onPick={() => onPickWorkDir?.()} /><AgentPicker list={agentList} current={agentId} disabled={!canChat} onPick={(id) => pickAgent(id)} onManage={onOpenAgentsSettings} /></>}
         model={canChat && models.current
           ? <ModelChip profile={models.current} pending={models.pending} profiles={models.profiles} defaultId={models.defaultId}
             thinking={thinkLevel} note={models.note} onPick={models.onPick} onPickThinking={pickThinking} onManage={models.onManage}
@@ -993,6 +1003,58 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
         lines={shellAsk?.plan.lines.map(pasteLine) ?? []}
         onCancel={() => { setShellAsk(null); taRef.current?.focus() }}
         onConfirm={() => { const a = shellAsk; setShellAsk(null); if (a) void execBang(a.tid, a.plan.sends[0]?.title ?? '', a.cmd) }} />
+    </div>
+  )
+}
+
+/** 底栏的 Agent（角色）下拉：与 @ 菜单同一份数据、同一个切换动作；顺序在模型之前 */
+function AgentPicker({ list, current, disabled, onPick, onManage }: {
+  list: AgentView[]
+  current?: string
+  disabled?: boolean
+  onPick: (id: string) => void
+  onManage?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [open])
+  const items = list.filter((a) => !a.error && a.enabled)
+  const cur = items.find((a) => a.id === current)
+  const display = (name: string) => (name === 'dev' ? tr('开发') : name === 'ops' ? tr('运维') : name)
+  const label = cur ? display(cur.name) : tr('开发')
+  return (
+    <div ref={ref} className="relative shrink-0">
+      <button disabled={disabled} onClick={() => setOpen((o) => !o)} title={tr('切换 Agent（角色）')} data-agent-picker
+        className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-40">
+        <Bot className="h-3 w-3 text-[var(--color-accent)]" />
+        <span className="max-w-[92px] truncate">{label}</span>
+        <ChevronUp className={`h-3 w-3 text-[var(--color-text-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div className="absolute bottom-full left-0 z-40 mb-1 w-[260px] rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] p-1.5 shadow-2xl">
+          {items.length === 0
+            ? <div className="px-2.5 py-2 text-[12px] text-[var(--color-text-muted)]">{tr('没有可用的 Agent')}</div>
+            : items.map((a) => (
+              <button key={a.id} onClick={() => { onPick(a.id); setOpen(false) }} title={a.description}
+                className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-[var(--color-bg-hover)]">
+                <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-text-primary)]">{display(a.name)}</span>
+                {a.builtin ? <span className="shrink-0 rounded bg-[var(--color-bg-hover)] px-1 py-0.5 text-[10px] text-[var(--color-text-muted)]">{tr('内置')}</span> : null}
+                {a.id === current && <Check className="h-3 w-3 shrink-0 text-[var(--color-accent)]" />}
+              </button>
+            ))}
+          {onManage && (
+            <button onClick={() => { setOpen(false); onManage() }} data-agent-manage
+              className="mt-1 flex w-full items-center gap-1.5 border-t border-[var(--color-border-subtle)] px-2.5 pb-1 pt-2 text-[11.5px] text-[var(--color-text-secondary)] hover:text-[var(--color-accent)]">
+              <Settings2 className="h-3.5 w-3.5" />{tr('管理 Agents…')}
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -1130,11 +1192,12 @@ function TimelineItemBody({ item, active = false, regenFrom, turnUserMsgId }: { 
 // 会话标题显示：默认标题（新会话）存的是中文原文，显示时翻译；空标题显示「会话」
 const titleOf = (t?: string) => (t ? tr(t) : tr('会话'))
 
-// 空会话欢迎区：图标 + 欢迎语 + 能力提示卡片（点击填入输入框引导上手）
+// 空会话欢迎区：图标 + 欢迎语 + 能力提示卡片（点击填入输入框引导上手）。
+// 面向「开发 + 运维」：两边各放两条，别让示例全是运维。
 const SUGGESTIONS = [
   { icon: Terminal, title: tk('执行终端命令'), prompt: tk('在本地终端执行 `git status`，告诉我当前仓库状态') },
+  { icon: FlaskConical, title: tk('补写测试'), prompt: tk('帮我给最近改动的模块补一组单元测试，覆盖边界情况') },
   { icon: Bug, title: tk('排查问题'), prompt: tk('帮我看看这个项目最近的报错日志，定位是什么原因') },
-  { icon: ListChecks, title: tk('规划任务'), prompt: tk('帮我制定一个把这个项目部署到服务器的分步计划') },
   { icon: Server, title: tk('操作远程主机'), prompt: tk('连上我的 SSH 主机，检查磁盘使用情况和运行中的服务') },
 ]
 
@@ -1162,9 +1225,9 @@ function SeedHistoryCard({ digest, from }: { digest: string; from?: 'fork' | 'co
 }
 
 // 分叉带过来的「最近几轮」：只读气泡（不是真实事件、不触发模型——模型看到的是上面那份摘要）。
-// 打开新会话就能看到上一段对话说到哪儿了；嫌长可以收起。
+// 默认收起成一行，点开才看原文（长对话不该一进来就占满屏）。
 function ForkHistoryPreview({ turns }: { turns: ForkTurnPreview[] }) {
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(false)
   return (
     <div data-fork-history className="mx-3 mb-2 rounded-md border border-dashed border-[var(--color-border-subtle)] bg-[var(--color-bg-base)]">
       <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-1.5 text-left">
@@ -1399,7 +1462,6 @@ function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, titl
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-  const showDirTag = barW >= 760
   const showBranchTag = barW >= 480
   useEffect(() => {
     if (!workDir) { setBranch(undefined); return }
@@ -1407,7 +1469,6 @@ function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, titl
     void client.git.branchOf(workDir).then((b) => { if (alive) setBranch(b) }).catch(() => { if (alive) setBranch(undefined) })
     return () => { alive = false }
   }, [workDir])
-  const dirTag = workDir ? (workDir.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || workDir) : ''
   const commit = () => { onRename?.(draft.trim() || title); setEditing(false) }
   return (
     <div ref={barRef} className="relative z-30 flex h-10 shrink-0 items-center gap-1 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-2 pl-3">
@@ -1424,12 +1485,7 @@ function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, titl
       ) : (
         <div className="group flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--color-text-primary)]">
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-          {/* 项目目录 tag（最多 100px，点开资源管理器）+ Git 分支 tag（最多 100px，点开 Git 面板） */}
-          {dirTag && showDirTag && (
-            <button data-dir-tag onClick={() => { if (workDir) void client.fs.openLocal(workDir).catch(() => {}) }}
-              title={tr('工作目录：{path}\n点击在资源管理器中打开', { path: workDir ?? '' })}
-              className="max-w-[100px] shrink-0 truncate rounded bg-[var(--color-bg-raised)] px-1.5 py-0.5 text-left font-mono text-[10.5px] font-normal text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-accent)]">{dirTag}</button>
-          )}
+          {/* Git 分支 tag（最多 100px，点开 Git 面板） */}
           {branch && showBranchTag && (
             <button data-branch-tag onClick={onOpenGit} disabled={!onOpenGit}
               title={tr('当前分支：{branch}\n点击打开 Git 面板', { branch })}
@@ -1562,13 +1618,13 @@ function WorkingIndicator({ bg }: { bg: number }) {
   )
 }
 
-/** 会话空闲但还有后台任务在跑：继续显示一行（否则用户以为任务已经没了），并给一个明确的停止入口 */
-function BgOnlyIndicator({ bg, onStop }: { bg: number; onStop: () => void }) {
+/** 会话空闲但还有子代理 / 后台任务在跑：继续显示一行（否则用户以为任务已经没了），并给一个明确的停止入口 */
+function RunningTasksIndicator({ n, onStop }: { n: number; onStop: () => void }) {
   return (
     <div data-working-indicator className="flex items-center gap-2 px-5 py-1.5 text-[12px] text-[var(--color-text-muted)]">
       <Loader2 className="h-3 w-3 animate-spin-slow text-[var(--color-accent)]" />
-      <span>{tr('{n} 个后台任务在跑（完成会自动继续）', { n: bg })}</span>
-      <button data-bg-stop onClick={onStop} title={tr('停止这个会话的后台任务（进程真的会被杀掉）')}
+      <span>{tr('{n} 个任务在跑（完成会自动继续）', { n })}</span>
+      <button data-bg-stop onClick={onStop} title={tr('停止本会话所有运行中的子代理与后台任务')}
         className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-danger)] transition-colors hover:bg-[color:color-mix(in_srgb,var(--color-danger)_14%,transparent)]">
         <Square className="h-2.5 w-2.5 fill-current" />{tr('停止')}
       </button>

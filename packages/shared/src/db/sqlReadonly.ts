@@ -4,6 +4,8 @@
 import { tr } from '../i18n/i18n.js'
 
 export type SqlDialect = 'mysql' | 'postgres'
+/** SQLite 按标准 SQL 走 postgres 那套规则（双引号标识符、无 DELIMITER 命令） */
+export const dialectOf = (kind: 'mysql' | 'postgres' | 'sqlite'): SqlDialect => (kind === 'mysql' ? 'mysql' : 'postgres')
 export type SqlCheck = { ok: true; sql: string } | { ok: false; reason: string }
 
 // 去掉注释、把字符串字面量换成 ''、引号标识符换成 ""，得到只剩「代码」的文本；遇到没法安全判断的写法直接给出原因

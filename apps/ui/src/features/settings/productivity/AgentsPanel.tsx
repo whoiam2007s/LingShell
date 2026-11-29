@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { AlertTriangle, Bot, FolderOpen, Pencil, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, Bot, FolderOpen, Pencil, Plus, Trash2, RotateCcw } from 'lucide-react'
 import { tk, tr, type AgentInput, type AgentView } from '@lingshell/shared'
 import { client } from '../../../client/index.js'
 import { ConfirmDialog } from '../../common/index.js'
@@ -23,6 +23,7 @@ export function AgentsPanel() {
   const [form, setForm] = useState<Form | null>(null)
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [del, setDel] = useState<AgentView | null>(null)
+  const [restore, setRestore] = useState<AgentView | null>(null)
   const [saving, setSaving] = useState(false)
 
   const load = () => client.agents.list().then(setList).catch(() => setList([]))
@@ -83,6 +84,13 @@ export function AgentsPanel() {
     setDel(null)
   }
 
+  const restoreDefault = () => {
+    const a = restore
+    if (!a) return
+    client.agents.restoreBuiltin(a.id).then(async () => { setMsg({ ok: true, text: tr('已恢复默认') }); setRestore(null); await load() })
+      .catch((e) => setMsg({ ok: false, text: errText(e) }))
+  }
+
   if (form) {
     return (
       <Page>
@@ -92,12 +100,12 @@ export function AgentsPanel() {
           <Row label={tr('名称')} tip={tr('小写字母、数字和连字符，如 shell-reviewer')}>
             <input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="shell-reviewer" className={`w-[260px] font-mono ${INPUT}`} />
           </Row>
+          <Row label={tr('版本号')} tip={tr('可选，写进 md 的 version，列表里显示 v1.0.0')}>
+            <input value={form.version ?? ''} onChange={(e) => set({ version: e.target.value })} placeholder="1.0.0" className={`w-[160px] font-mono ${INPUT}`} />
+          </Row>
           <Row label={tr('描述')} hint={tr('AI 靠它判断什么时候用')} wide tip={tr('会出现在 AI 看到的 Agent 目录里（只有名称和描述）。写清楚做什么、什么情况下用，不超过 200 字。')}>
             <input value={form.description} maxLength={200} onChange={(e) => set({ description: e.target.value })}
               placeholder={tr('做什么、什么时候用')} className={`w-full ${INPUT}`} />
-          </Row>
-          <Row label={tr('版本号')} tip={tr('可选，写进 md 的 version，列表里显示 v1.0.0')}>
-            <input value={form.version ?? ''} onChange={(e) => set({ version: e.target.value })} placeholder="1.0.0" className={`w-[160px] font-mono ${INPUT}`} />
           </Row>
           <Row wide label={tr('系统提示（正文）')} tip={tr('绑定这个 Agent 的会话会把它注入系统提示；写得越具体越稳定')}>
             <textarea value={form.body} onChange={(e) => set({ body: e.target.value })} rows={10} className={taCls}
@@ -130,9 +138,10 @@ export function AgentsPanel() {
               <Bot className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-text-muted)]" />
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate font-mono text-[var(--color-text-primary)]">{a.name || tr('（解析失败）')}</span>
+                  <span className="truncate font-mono text-[var(--color-text-primary)]">{a.name === 'dev' ? tr('开发') : a.name === 'ops' ? tr('运维') : (a.name || tr('（解析失败）'))}</span>
                 {a.version ? <span className="shrink-0 text-[10.5px] text-[var(--color-text-muted)]">v{a.version}</span> : null}
                   <span className="rounded bg-[var(--color-bg-hover)] px-1.5 py-0.5 text-[10.5px] text-[var(--color-text-muted)]">{tr(ORIGIN[a.origin] ?? '')}</span>
+                  {a.modified ? <span className="shrink-0 rounded bg-[color:color-mix(in_srgb,var(--color-warn)_14%,transparent)] px-1.5 py-0.5 text-[10.5px] text-[var(--color-warn)]">{tr('已修改')}</span> : null}
                   {a.external && <AlertTriangle className="h-3 w-3 text-[var(--color-warn)]" />}
                 </div>
                 {a.error ? (
@@ -146,13 +155,17 @@ export function AgentsPanel() {
                 <label className="flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]" title={tr('允许模型自主调用')}>
                   <span className="whitespace-nowrap">{tr('AI 可自动调用')}</span><Switch checked={a.modelInvocable !== false} onCheckedChange={(v) => toggleModel(a, v)} />
                 </label>
-                <label className="flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
-                  <span className="whitespace-nowrap">{tr('启用')}</span><Switch checked={a.enabled} onCheckedChange={(v) => toggle(a, v)} />
-                </label>
+                {!a.builtin && (
+                  <label className="flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
+                    <span className="whitespace-nowrap">{tr('启用')}</span><Switch checked={a.enabled} onCheckedChange={(v) => toggle(a, v)} />
+                  </label>
+                )}
                 {!a.external && !a.error && (
                   <>
                     <button className={ICON_BTN} title={tr('编辑')} onClick={() => { void edit(a) }}><Pencil className="h-3.5 w-3.5" /></button>
-                    <button className={ICON_DEL} title={tr('删除')} onClick={() => setDel(a)}><Trash2 className="h-3.5 w-3.5" /></button>
+                    {a.builtin
+                      ? <button className={ICON_BTN} title={tr('恢复默认（会丢失你的修改）')} onClick={() => setRestore(a)}><RotateCcw className="h-3.5 w-3.5" /></button>
+                      : <button className={ICON_DEL} title={tr('删除')} onClick={() => setDel(a)}><Trash2 className="h-3.5 w-3.5" /></button>}
                   </>
                 )}
               </div>
@@ -168,6 +181,9 @@ export function AgentsPanel() {
       <ConfirmDialog open={!!del} title={tr('删除 Agent')}
         message={tr('确定删除 {name}？只删 agents/{name}.md，不可恢复。', { name: del?.name ?? '' })}
         onConfirm={remove} onCancel={() => setDel(null)} />
+      <ConfirmDialog open={!!restore} title={tr('恢复默认')}
+        message={tr('把 {name} 恢复成随应用内置的版本？你对它的修改会丢失。', { name: restore?.name ?? '' })}
+        onConfirm={restoreDefault} onCancel={() => setRestore(null)} />
     </Page>
   )
 }

@@ -2,12 +2,12 @@ import { it, expect, beforeAll, afterAll } from 'vitest'
 import ssh2 from 'ssh2'
 import { spawn } from 'node:child_process'
 import { createServer, type Server as HttpServer } from 'node:http'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AddressInfo } from 'node:net'
-import { connectSsh, execFull, setHostKeyPolicy, type SshConn } from '@lingshell/terminal-core'
-import { API_BODY_MAX, newApiRequest, type ApiHistoryItem, type ApiRequest, type ApiResponse, type ApiStore, type TerminalInfo } from '@lingshell/shared'
+import { connectSsh, execStream, setHostKeyPolicy, type SshConn } from '@lingshell/terminal-core'
+import { API_BODY_MAX, newApiRequest, type ApiFileInfo, type ApiHistoryItem, type ApiRequest, type ApiResponse, type ApiStore, type AppEvent, type TerminalInfo } from '@lingshell/shared'
 import { loadApiStore, registerApiDebug } from './apiDebugIpc.js'
 import { findBash } from '../core/index.js'
 
@@ -19,6 +19,7 @@ const SECRET = 'S3cr3t-VALUE-42'
 const dir = mkdtempSync(join(tmpdir(), 'lingshell-api-'))
 const seen: { method?: string; url?: string; headers: Record<string, unknown>; body: string }[] = []
 const execCmds: string[] = []
+const events: AppEvent[] = []
 let http: HttpServer, base = ''
 let srv: { port: number; close(): void } | undefined
 let conn: SshConn | undefined
@@ -30,6 +31,8 @@ beforeAll(async () => {
     req.on('end', () => {
       seen.push({ method: req.method, url: req.url, headers: req.headers, body })
       if (req.url === '/redirect') { res.writeHead(302, { Location: '/elsewhere' }); res.end(); return }
+      if (req.url === '/toobig') { res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(500 * 1024 ** 3) }); res.flushHeaders(); setTimeout(() => res.socket?.destroy(), 50); return }
+      if (req.url === '/sse') { res.writeHead(200, { 'Content-Type': 'text/event-stream' }); res.write('data: {"a":1}\n\n'); setTimeout(() => { res.write('data: [DONE]\n\n'); res.end() }, 30); return }
       if (req.url === '/png') { res.writeHead(200, { 'Content-Type': 'image/png' }); res.end(Buffer.from([0x89, 0x50, 0x4e, 0x47])); return }
       if (req.url === '/partial') { res.writeHead(200, { 'Content-Type': 'text/plain', 'Content-Length': '100' }); res.write('partial'); setTimeout(() => res.destroy(), 30); return }
       if (req.url === '/huge') {
@@ -72,10 +75,12 @@ function setup() {
   const file = join(dir, 'api-debug.json')
   registerApiDebug({
     handle: (ch, fn) => { hs.set(ch, fn) },
+    send: (ev) => { events.push(ev) },
+    dir: join(dir, 'apidebug'),
     file,
     terminal: (id) => (id === 'ssh1' ? ({ id, type: 'ssh', os: 'linux', title: 'test-box' } as TerminalInfo) : id === 'win' ? ({ id, type: 'ssh', os: 'windows', title: 'w' } as TerminalInfo) : undefined),
     hostKey: (id) => (id === 'ssh1' ? 'h1' : 'local'),
-    exec: (_id, cmd, o) => execFull(conn!.client, cmd, o),
+    execStream: (id, cmd, h, stdin) => execStream(conn!.client, cmd, h, stdin),
     // 假保险箱：token 只允许本机和 h1 用
     expandSecrets: (hk, t) => {
       if (!t.includes('{{secret:')) return t
@@ -88,7 +93,7 @@ function setup() {
   const call = <T>(ch: string, ...a: unknown[]) => Promise.resolve().then(() => hs.get(ch)!({}, ...a)) as Promise<T>
   return { call, file }
 }
-type Sent = { response: ApiResponse; history: ApiHistoryItem[] }
+type Sent = { response: ApiResponse; history: ApiHistoryItem[]; file?: ApiFileInfo }
 const vars = [{ key: 'base', value: '' }]
 const req = (p: Partial<ApiRequest>): ApiRequest => ({ ...newApiRequest('r1', 't'), ...p })
 
@@ -129,8 +134,12 @@ for (const via of ['local', 'ssh1']) {
     expect([head.response.status, head.response.body]).toEqual([200, ''])
     const rd = await call<Sent>('api:send', { via, vars, request: req({ url: '{{base}}/redirect' }) })
     expect(rd.response.status).toBe(302)
+    // 二进制不再把「二进制内容」当正文显示，改成落盘下载（文件在本机下载目录里，可删可开目录）
     const png = await call<Sent>('api:send', { via, vars, request: req({ url: '{{base}}/png' }) })
-    expect(png.response.body).toContain('二进制内容')
+    expect(png.response.mode).toBe('file')
+    expect(png.file).toMatchObject({ size: 4, contentType: 'image/png' })
+    expect(existsSync(png.file!.path)).toBe(true)
+    expect(png.response.body).toContain('文件已保存')
     // 表单里的密钥：先在服务端解开再编码，不能发出 %7B%7Bsecret...
     const form = await call<Sent>('api:send', {
       via, vars,
@@ -199,3 +208,42 @@ it('api-debug.json：损坏时备份成 .corrupt-*，不静默清空；文件仅
   await call('api:save', { requests: [req({ id: 'mode', name: 'm' })], envs: [], history: [] })
   if (process.platform !== 'win32') expect(statSync(join(dir, 'api-debug.json')).mode & 0o777).toBe(0o600)
 })
+
+for (const via of ['local', 'ssh1']) {
+  it(`流式（${via === 'local' ? '本机 fetch' : '从主机 curl'}）：SSE 逐块推给界面，最终正文完整`, async () => {
+    vars[0].value = base
+    const { call } = setup()
+    events.length = 0
+    const r = await call<Sent>('api:send', { reqId: 'q1', via, vars, request: req({ url: '{{base}}/sse' }) })
+    const chunks = events.flatMap((e) => (e.type === 'api:debugChunk' && e.reqId === 'q1' ? [e.text] : []))
+    const all = chunks.join('')
+    expect(all).toContain('{"a":1}')
+    expect(all).toContain('[DONE]')
+    // 本机是按 read() 到的分块推的：两次写入间隔 30ms，必然不止一块（远端 curl 可能合并，只要有内容即可）
+    expect(chunks.length).toBeGreaterThanOrEqual(via === 'local' ? 2 : 1)
+    expect(r.response.mode).toBe('sse')
+    expect(r.response.body).toContain('[DONE]')
+  }, 60_000)
+}
+
+it('删除下载的文件：只允许删下载目录里的', async () => {
+  const { call } = setup()
+  mkdirSync(join(dir, 'apidebug'), { recursive: true })
+  const p = join(dir, 'apidebug', 'x.txt')
+  writeFileSync(p, 'x')
+  await call('api:deleteFile', p)
+  expect(existsSync(p)).toBe(false)
+  await expect(call('api:deleteFile', join(dir, 'api-debug.json'))).rejects.toThrow('只能删除')
+})
+
+for (const via of ['local', 'ssh1']) {
+  it(`文件过大且空间不足（${via === 'local' ? '本机' : '从主机发'}）：直接拒绝，不落盘`, async () => {
+    vars[0].value = base
+    const { call } = setup()
+    const before = readdirSync(join(dir, 'apidebug')).length
+    // 头里声称 500GB：任何机器的剩余空间都不够，必须在下第一个字节前就拒绝
+    await expect(call('api:send', { via, vars, request: req({ url: '{{base}}/toobig' }) })).rejects.toThrow(/小于|已取消下载/)
+    expect(readdirSync(join(dir, 'apidebug')).length).toBe(before)
+  }, 60_000)
+}
+

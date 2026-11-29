@@ -93,6 +93,8 @@ export function requestUsageOf(ev: DshEvent): { input: number; cacheRead: number
   const thinking = n(
     u.output_tokens_details?.reasoning_tokens
       ?? u.completion_tokens_details?.reasoning_tokens
+      ?? u.outputTokensDetails?.reasoningTokens
+      ?? u.completionTokensDetails?.reasoningTokens
       ?? u.thoughtsTokenCount
       ?? u.thoughts_token_count
       ?? u.reasoning_tokens

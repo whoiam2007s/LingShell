@@ -31,6 +31,25 @@ export function registerAppIpc(ctx: MainContext, deps: Deps) {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], ...(d ? { defaultPath: d } : {}) })
     return r.canceled || !r.filePaths[0] ? undefined : r.filePaths[0]
   })
+  // 选单个文件（可带标题 / 扩展名过滤）：SQLite 连接的文件路径等处用，取消返回 undefined
+  ipcMain.handle('system:pickFile', async (_e, o?: unknown) => {
+    const opt = (o && typeof o === 'object' ? o : {}) as { title?: unknown; filters?: unknown; defaultPath?: unknown }
+    // 过滤项来自渲染层，逐个校验：扩展名只允许字母数字（不让奇怪的值进原生对话框）
+    const filters = Array.isArray(opt.filters)
+      ? opt.filters.flatMap((x) => {
+          const f = (x ?? {}) as { name?: unknown; extensions?: unknown }
+          const exts = Array.isArray(f.extensions) ? f.extensions.filter((e): e is string => typeof e === 'string' && /^[A-Za-z0-9*]+$/.test(e)) : []
+          return exts.length ? [{ name: typeof f.name === 'string' ? f.name : tr('文件'), extensions: exts }] : []
+        })
+      : []
+    const r = await dialog.showOpenDialog(win, {
+      ...(typeof opt.title === 'string' && opt.title ? { title: opt.title } : {}),
+      ...(filters.length ? { filters } : {}),
+      ...(typeof opt.defaultPath === 'string' && opt.defaultPath.trim() ? { defaultPath: opt.defaultPath } : {}),
+      properties: ['openFile'],
+    })
+    return r.canceled || !r.filePaths[0] ? undefined : r.filePaths[0]
+  })
   // 存文本文件（会话导出 Markdown）：弹原生保存框，返回存到的路径，取消则 undefined
   ipcMain.handle('system:saveTextFile', async (_e, defaultName: string, content: string) => {
     // 过滤器跟默认文件名的扩展名走（会话报告 .md / .html、合规检查 .csv 等）；原先只认 .html、其余都当 Markdown，导出 CSV 时对话框显示「Markdown (*.md)」

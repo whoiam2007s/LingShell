@@ -17,11 +17,15 @@ export interface ApiRequest {
   body: string        // json / text 原文；form = 每行 key=value
 }
 export interface ApiEnv { id: string; name: string; vars: ApiKV[] }
-export interface ApiHistoryItem { at: string; method: ApiMethod; url: string; via: string; status?: number; ms?: number; error?: string; request: ApiRequest }
+export interface ApiHistoryItem { at: string; method: ApiMethod; url: string; via: string; status?: number; ms?: number; error?: string; file?: ApiFileInfo; request: ApiRequest }
 export interface ApiStore { requests: ApiRequest[]; envs: ApiEnv[]; activeEnv?: string; history: ApiHistoryItem[] }
-export interface ApiResponse { status: number; statusText: string; ms: number; headers: [string, string][]; body: string; truncated: boolean; via: string; size?: number }
+export interface ApiFileInfo { path: string; name: string; size: number; contentType: string }
+/** mode：本次响应按什么形态展示（见 apiMode），界面据此逐块显示 / 显示进度 / 一次性显示 */
+export interface ApiResponse { status: number; statusText: string; ms: number; headers: [string, string][]; body: string; truncated: boolean; via: string; size?: number; mode?: ApiMode }
 /** 发送：request 是模板（含 {{变量}} / {{secret:x}}），via = 'local' 或 SSH 终端 id */
-export interface ApiSendInput { request: ApiRequest; vars: ApiKV[]; via: string }
+export interface ApiSendInput { request: ApiRequest; vars: ApiKV[]; via: string; reqId?: string; forceStream?: boolean }
+/** 发送结果：file 有值 = 响应被当成文件下载落了盘（其余形态只在内存里，关掉面板即消失） */
+export interface ApiSendResult { response: ApiResponse; file?: ApiFileInfo; history: ApiHistoryItem[] }
 
 export const API_HISTORY_MAX = 50
 export const API_REQUESTS_MAX = 500
@@ -51,6 +55,12 @@ export function sanitizeApiRequest(v: unknown): ApiRequest | undefined {
     bodyType: bt === 'json' || bt === 'form' || bt === 'multipart' || bt === 'text' ? bt : 'none', body: str(o.body, 1_000_000),
   }
 }
+/** 历史里的下载记录（文件名 / 路径 / 大小）：只留能展示的字段，缺关键字段就当没有 */
+const fileOf = (v: unknown): { file?: ApiFileInfo } => {
+  const f = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+  const path = str(f.path, 2000), name = str(f.name, 300)
+  return path && name ? { file: { path, name, size: Number(f.size) || 0, contentType: str(f.contentType, 200) } } : {}
+}
 /** 渲染层传来的整份集合：逐项校验、截长度（存盘前） */
 export function sanitizeApiStore(v: unknown): ApiStore {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
@@ -66,7 +76,8 @@ export function sanitizeApiStore(v: unknown): ApiStore {
     const request = sanitizeApiRequest(x.request)
     if (!request) return []
     return [{ at: str(x.at, 40), method: request.method, url: str(x.url, 8000), via: str(x.via, 200), request,
-      ...(typeof x.status === 'number' ? { status: x.status } : {}), ...(typeof x.ms === 'number' ? { ms: x.ms } : {}), ...(typeof x.error === 'string' ? { error: x.error.slice(0, 500) } : {}) }]
+      ...(typeof x.status === 'number' ? { status: x.status } : {}), ...(typeof x.ms === 'number' ? { ms: x.ms } : {}), ...(typeof x.error === 'string' ? { error: x.error.slice(0, 500) } : {}),
+      ...fileOf(x.file) }]
   })
   const activeEnv = str(o.activeEnv, 64)
   return { requests, envs, history, ...(activeEnv && envs.some((e) => e.id === activeEnv) ? { activeEnv } : {}) }
@@ -273,9 +284,19 @@ export function curlConfig(r: ResolvedRequest): string {
   return `${lines.join('\n')}\n`
 }
 export const API_TIME_MARK = '@@api-time:'
-/** 远端命令：-q 不读 ~/.curlrc、-g 关闭 URL glob、-sS 静默但报错、-i 带响应头、-w 末尾追加耗时；不跟随重定向 */
-export const remoteCurlCommand = (timeoutSec = API_TIMEOUT_MS / 1000) =>
-  `command -v curl >/dev/null 2>&1 || { echo "@@api-nocurl"; exit 0; }; curl -q -g -sS -i --max-time ${timeoutSec} -K - -w '\\n${API_TIME_MARK}%{time_total}' 2>&1`
+/** 远端命令：-q 不读 ~/.curlrc、-g 关闭 URL glob、-sS 静默但报错、-i 带响应头、-w 末尾追加耗时；不跟随重定向。
+ *  stream = 边收边转发（SSE / 下载）：加 -N 关缓冲，去掉 -w（结束标记会混进正文） */
+export const remoteCurlCommand = (timeoutSec = API_TIMEOUT_MS / 1000, o: { stream?: boolean } = {}) =>
+  `command -v curl >/dev/null 2>&1 || { echo "@@api-nocurl"; exit 0; }; curl -q -g -sS -i${o.stream ? ' -N' : ''} --max-time ${timeoutSec} -K -${o.stream ? '' : ` -w '\\n${API_TIME_MARK}%{time_total}'`} 2>&1`
+
+/** 单个响应头块（从状态行开始、到空行结束）→ 状态 / 原因 / 头；不是头块返回 undefined。
+ *  远端流式发送需要边收边判（先拿到头才能决定是 SSE 还是下载），所以单独拿出来 */
+export function parseCurlHead(block: string): { status: number; statusText: string; headers: [string, string][] } | undefined {
+  const m = /^HTTP\/[\d.]+ (\d{3})(?: ([^\r\n]*))?(?:\r?\n|$)/.exec(block)
+  if (!m) return undefined
+  const headers = block.split(/\r?\n/).slice(1).flatMap((l) => { const i = l.indexOf(':'); return i > 0 ? [[l.slice(0, i).trim(), l.slice(i + 1).trim()] as [string, string]] : [] })
+  return { status: Number(m[1]), statusText: (m[2] ?? '').trim(), headers }
+}
 
 /** 解析远端 curl 的输出：可能有多个响应头块（100 Continue / 代理 CONNECT），取最后一个；出错返回 error */
 export function parseCurlOutput(out: string): { status: number; statusText: string; headers: [string, string][]; body: string; ms?: number; after?: string } | { error: string } {
@@ -289,20 +310,67 @@ export function parseCurlOutput(out: string): { status: number; statusText: stri
     if (m) { ms = Math.round(Number.parseFloat(m[1]) * 1000); after = m[2].trim() }
     text = text.slice(0, ti)
   }
-  let status = 0, statusText = '', headers: [string, string][] = []
+  let head: ReturnType<typeof parseCurlHead>
   for (;;) {
-    const m = /^HTTP\/[\d.]+ (\d{3})(?: ([^\r\n]*))?\r?\n/.exec(text)
-    if (!m) break
     const end = /\r?\n\r?\n/.exec(text)
     const block = end ? text.slice(0, end.index) : text
+    const h = parseCurlHead(block)
+    if (!h) break                       // 不是头块（curl 的报错）：原样留在 text 里，最后当错误返回
+    head = h
     text = end ? text.slice(end.index + end[0].length) : ''
-    status = Number(m[1]); statusText = (m[2] ?? '').trim()
-    headers = block.split(/\r?\n/).slice(1).flatMap((l) => { const i = l.indexOf(':'); return i > 0 ? [[l.slice(0, i).trim(), l.slice(i + 1).trim()] as [string, string]] : [] })
-    if (status >= 200 || status < 100) break    // 1xx 后面还有真正的响应
+    if (h.status >= 200 || h.status < 100) break    // 1xx 后面还有真正的响应
   }
-  if (!status) return { error: `${text.trim()}\n${after}`.trim().slice(0, 1000) || tr('curl 没有返回响应') }
+  if (!head) return { error: `${text.trim()}\n${after}`.trim().slice(0, 1000) || tr('curl 没有返回响应') }
+  const { status, statusText, headers } = head
   // after = -w 之后才到达的 curl 错误（服务端中途断流 / 读超时）；调用方必须当成未完成，不能显示成成功
   return { status, statusText, headers, body: text, ...(ms !== undefined ? { ms } : {}), ...(after ? { after } : {}) }
+}
+
+// ── 响应形态 / 文件下载 ──
+
+/** 二进制（不按文本显示，改成落盘下载）：图片 / 音视频 / octet-stream / 常见归档 */
+export const API_BINARY_RE = /^(image|audio|video)\/|octet-stream|application\/(pdf|zip|gzip|x-tar|x-7z)/i
+/** 响应形态：sse（逐事件） / text（逐行或逐块） / file（落盘下载） / one（一次性读完再显示） */
+export type ApiMode = 'sse' | 'text' | 'file' | 'one'
+export const API_DOWNLOAD_FREE_MAX = 500 * 1024 * 1024   // 不超过它就不查剩余空间
+export const API_DOWNLOAD_RESERVE = 1024 * 1024 * 1024   // 大文件下载要给磁盘留的余量
+
+/**
+ * 按响应头判定怎么展示。顺序有讲究：先认明确的流式类型，再看二进制（强制流式不能把图片当文本刷屏），
+ * 最后才是 text 与兜底。没有 content-length 的 text/* 也算流式 —— HTTP/2 没有 transfer-encoding，
+ * 服务端不关连接时按一次性读完会一直转圈。
+ */
+export function apiMode(contentType: string, o: { chunked?: boolean; contentLength?: number; forceStream?: boolean } = {}): ApiMode {
+  const ct = contentType.toLowerCase()
+  if (ct.includes('text/event-stream')) return 'sse'
+  if (/^application\/(x-ndjson|json-seq|stream\+json)/.test(ct)) return 'text'
+  if (API_BINARY_RE.test(ct)) return 'file'
+  if (ct.startsWith('text/') && (o.chunked || o.contentLength === undefined)) return 'text'
+  return o.forceStream ? 'text' : 'one'
+}
+
+/** 下载前的空间判定：没超过上限 / 拿不到文件大小 → 直接下；查不到剩余空间 → 放行但提示；否则算净空够不够 */
+export function apiSpaceVerdict(total: number | undefined, free: number | undefined): 'ok' | 'unknown' | 'refuse' {
+  if (total === undefined || total <= API_DOWNLOAD_FREE_MAX) return 'ok'
+  if (free === undefined) return 'unknown'
+  return free - API_DOWNLOAD_RESERVE > total ? 'ok' : 'refuse'
+}
+
+const CT_EXT: Record<string, string> = {
+  'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp', 'image/svg+xml': '.svg',
+  'application/pdf': '.pdf', 'application/zip': '.zip', 'application/gzip': '.gz', 'application/x-tar': '.tar',
+  'application/json': '.json', 'text/plain': '.txt', 'text/csv': '.csv', 'text/html': '.html', 'application/xml': '.xml',
+  'video/mp4': '.mp4', 'audio/mpeg': '.mp3',
+}
+const pad2 = (n: number) => String(n).padStart(2, '0')
+/** 下载文件名：<年月日-时分秒>-<URL 最后一段>；URL 没有扩展名时按 content-type 补，猜不到补 .bin */
+export function apiFileName(url: string, contentType: string, at = new Date()): string {
+  const ct = contentType.split(';')[0].trim().toLowerCase()
+  let base = ''
+  try { base = decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).at(-1) ?? '') } catch { /* URL 不合法就用缺省名 */ }
+  base = base.replace(/[\\/:*?"<>|]+/g, '_').slice(0, 80) || 'download'
+  if (!/\.[a-z0-9]{1,8}$/i.test(base)) base += CT_EXT[ct] ?? (API_BINARY_RE.test(ct) ? '.bin' : '')
+  return `${at.getFullYear()}${pad2(at.getMonth() + 1)}${pad2(at.getDate())}-${pad2(at.getHours())}${pad2(at.getMinutes())}${pad2(at.getSeconds())}-${base}`
 }
 
 // ── 响应体展示：JSON 美化、HTML / XML 换行缩进（都只影响显示，复制仍用原文）──

@@ -28,5 +28,6 @@ exports[`工具定义 > 工具清单与顺序（加 / 删工具时更新快照�
   "save_model_profile",
   "save_mcp_server",
   "spawn_subagent",
+  "update_plan_progress",
 ]
 `;

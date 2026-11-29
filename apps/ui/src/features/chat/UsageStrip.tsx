@@ -41,37 +41,37 @@ export function UsageStrip({ tokPerSec, stats, totals, costText, cacheRate, ctxT
   const totalTokens = totals ? totals.input + totals.cacheRead + totals.output : undefined
   const line = (...xs: (string | undefined)[]) => xs.filter(Boolean).join('\n')
 
-  // 速率：总输出 / 总请求耗时
+  // 四个 tooltip 按用户定的口径：不写标题行，数字不带单位后缀，输入统一拆成「合计 = 缓存命中 + 未命中」。
   const tipRate = tokPerSec !== undefined
     ? line(
-      tr('速率：{n} tok/s', { n: rate(tokPerSec) }),
-      tr('输出 token：{n}', { n: fmtCount(stats?.outputTokens ?? 0) }),
-      tr('请求耗时：{n} 秒', { n: ((stats?.ms ?? 0) / 1000).toFixed(1) }),
+      tr('本次请求：{n} tok/s', { n: rate(tokPerSec) }),
+      tr('输出：{n}', { n: fmtCount(stats?.outputTokens ?? 0) }),
+      // 思考 token 只有真拿到值才显示（dsh 目前会丢掉 reasoning，等它修好这里自动就有）
+      stats?.thinkingTokens ? tr('思考：{n}', { n: fmtCount(stats.thinkingTokens) }) : undefined,
+      tr('耗时：{n} 秒', { n: ((stats?.ms ?? 0) / 1000).toFixed(1) }),
     )
     : tr('还没有调用记录')
-  // 缓存：缓存 token / 总输入 token
   const tipCache = line(
     tr('缓存率：{n}%', { n: hitRate ?? '--' }),
-    tr('缓存输入：{n}', { n: fmtCount(stats?.cacheReadTokens ?? 0) }),
-    tr('输出：{n}', { n: fmtCount(stats?.outputTokens ?? 0) }),
-    tr('thinking：{n}', { n: stats?.thinkingTokens ? fmtCount(stats.thinkingTokens) : stats?.thinkingChars ? tr('{n} 字', { n: stats.thinkingChars }) : '—' }),
+    tr('输入：{n}', { n: fmtCount((stats?.inputTokens ?? 0) + (stats?.cacheReadTokens ?? 0)) }),
+    tr('缓存命中：{n}', { n: fmtCount(stats?.cacheReadTokens ?? 0) }),
+    tr('未命中：{n}', { n: fmtCount(stats?.inputTokens ?? 0) }),
   )
   const tipTotal = totals
     ? line(
+      tr('请求：{n} 次', { n: totals.requests }),
+      tr('输入：{n}', { n: fmtCount(totals.input + totals.cacheRead) }),
+      tr('缓存命中：{n}', { n: fmtCount(totals.cacheRead) }),
+      tr('未命中：{n}', { n: fmtCount(totals.input) }),
+      tr('输出：{n}', { n: fmtCount(totals.output) }),
       tr('总 token：{n}', { n: fmtCount(totalTokens ?? 0) }),
-      tr('请求数量：{n}', { n: totals.requests }),
-      tr('总输入：{n}', { n: fmtCount(totals.input) }),
-      tr('总缓存：{n}', { n: fmtCount(totals.cacheRead) }),
-      tr('总输出：{n}', { n: fmtCount(totals.output) }),
       tr('总花费：{n}', { n: costText ?? '—' }),
     )
     : tr('本会话还没有用量记录')
   const tipCtx = pct !== undefined
     ? [
-      win ? tr('上下文 {used} / {window}（{pct}%）', { used: fmtCount(ctxTokens ?? 0), window: fmtCount(win), pct }) : tr('上下文 {used}（未设上限）', { used: fmtCount(ctxTokens ?? 0) }),
-      // 自动压缩说明保留（用户要的），但只放在这里
-      compactAt ? tr('达到 {at} 自动压缩（最近一轮原文保留）', { at: fmtCount(compactAt) }) : '',
-      onCompact ? tr('点击压缩（会先弹确认）') : '',
+      win ? tr('上下文：{used} / {window}（{pct}%）', { used: fmtCount(ctxTokens ?? 0), window: fmtCount(win), pct }) : tr('上下文：{used}（未设上限）', { used: fmtCount(ctxTokens ?? 0) }),
+      compactAt ? tr('自动压缩阈值：{at}（{pct}%）', { at: fmtCount(compactAt), pct: win ? Math.round((compactAt / win) * 100) : 0 }) : '',
     ].filter(Boolean).join('\n')
     : ''
 

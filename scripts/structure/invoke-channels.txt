@@ -26,12 +26,15 @@ agents:list
 agents:openDir
 agents:read
 agents:remove
+agents:restoreBuiltin
 agents:save
 agents:setEnabled
 aiLink:predict
 aiLink:summarize
 aiLink:summary
+api:cancelStream
 api:clearHistory
+api:deleteFile
 api:load
 api:save
 api:send
@@ -374,6 +377,7 @@ skills:save
 skills:setFlags
 sshAuth:answer
 sshUrl:takePending
+subagent:cancel
 subagent:list
 system:appInfo
 system:checkUpdate
@@ -384,6 +388,7 @@ system:installUpdate
 system:notify
 system:openDir
 system:pickDirectory
+system:pickFile
 system:relaunch
 system:saveTextFile
 systemd:action

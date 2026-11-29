@@ -22,7 +22,11 @@ export interface IntegrationsApi {
   api: {
     load(): Promise<import('../../ops/index.js').ApiStore>
     save(store: import('../../ops/index.js').ApiStore): Promise<import('../../ops/index.js').ApiStore>
-    send(input: import('../../ops/index.js').ApiSendInput): Promise<{ response: import('../../ops/index.js').ApiResponse; history: import('../../ops/index.js').ApiHistoryItem[] }>
+    send(input: import('../../ops/index.js').ApiSendInput): Promise<import('../../ops/index.js').ApiSendResult>
+    /** 停止本次请求（SSE / 流式文本 / 下载中断）；文件下载时删掉半截文件 */
+    cancelStream(reqId: string): Promise<void>
+    /** 删除已下载的文件（只允许删数据目录 apidebug 下的） */
+    deleteFile(path: string): Promise<void>
     clearHistory(): Promise<void>
   }
 }

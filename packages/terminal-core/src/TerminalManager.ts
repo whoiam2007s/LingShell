@@ -301,11 +301,11 @@ export class TerminalManager {
   }
 
   // 日志实时查看：独立 exec channel 流式输出，返回关闭函数（见 SshTerminal.execStream）
-  execStream(id: string, command: string, h: ExecStreamHandlers): () => void {
+  execStream(id: string, command: string, h: ExecStreamHandlers, stdin?: string): () => void {
     const e = this.get(id)
     if (!(e.term instanceof SshTerminal)) throw new Error('not_ssh_terminal')
     if (e.info.status === 'disconnected') throw new Error('terminal_disconnected')
-    return e.term.execStream(command, h)
+    return e.term.execStream(command, h, stdin)
   }
 
   // opts.wire：实际发进 shell 的命令（含密钥明文），command 是占位符原文（回显 / 历史用）；opts.silent：不回显、不记历史（AI 后台任务的退路）

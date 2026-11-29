@@ -62,10 +62,10 @@ describe('withRoute', () => {
     // 但档位要声明出来，界面才能让用户选（关/低/中/高）
     expect(q.models[0]).toHaveProperty('reasoningEfforts', { off: null, low: 'low', medium: 'medium', high: 'high' })
   })
-  it('不支持思考深度的厂商不声明档位；选了档位就按厂商派发', () => {
-    // ollama：本地端点不认识 reasoningEffort，不声明
+  it('所有模型都声明档位（未登记厂商回退通用词汇）；选了档位就按厂商派发', () => {
+    // ollama：现在也声明四档（不在厂商表里就回退 low/medium/high）
     const o = withRoute({}, { profileId: 'o2', provider: 'ollama', model: 'qwen3:8b', baseUrl: '' })['lingshell-p-o2']
-    expect(o.models[0]).not.toHaveProperty('reasoningEfforts')
+    expect(o.models[0]).toHaveProperty('reasoningEfforts', { off: null, low: 'low', medium: 'medium', high: 'high' })
     // qwen 选了「高」→ 档位名 high
     const hi = withRoute({}, { profileId: 'q2', provider: 'qwen', model: 'qwen-max', baseUrl: '', thinking: 'high' })['lingshell-p-q2']
     expect(hi.reasoning).toBe('high')
@@ -82,10 +82,10 @@ describe('withRoute', () => {
     const offRoute = withRoute({}, { profileId: 'd5', provider: 'deepseek', model: 'deepseek-v4-pro', baseUrl: '', protocol: 'openai', thinking: 'off' })['lingshell-p-d5']
     expect(offRoute.reasoning).toBe('off')
     expect(offRoute.models[0]).toMatchObject({ reasoningEfforts: { off: null } })
-    // 还没核对过官方文档的厂商（火山方舟）：不声明档位、也不发参数，界面整块置灰
+    // 未登记厂商（火山方舟）：同样按通用词汇声明档位并派发
     const volc = withRoute({}, { profileId: 'v1', provider: 'volc', model: 'doubao-seed', baseUrl: '', thinking: 'high' })['lingshell-p-v1']
-    expect(volc).not.toHaveProperty('reasoning')
-    expect(volc.models[0]).not.toHaveProperty('reasoningEfforts')
+    expect(volc.reasoning).toBe('high')
+    expect(volc.models[0]).toHaveProperty('reasoningEfforts', { off: null, low: 'low', medium: 'medium', high: 'high' })
   })
   it('Responses 协议：独立路由 + 本协议白名单内的 compat，声明推理档位并把档位名传下去', () => {
     const r = withRoute({}, { profileId: 'gpt', provider: 'openai', model: 'gpt-5', baseUrl: 'https://api.openai.com/v1', protocol: 'openai-responses', thinking: 'high' })
@@ -103,14 +103,14 @@ describe('withRoute', () => {
     const def = withRoute({}, { profileId: 'g2', provider: 'openai', model: 'gpt-5', baseUrl: '', protocol: 'openai-responses' })['lingshell-r-g2']
     expect(def.reasoning).toBe('off')
     expect(def.models[0].reasoningEfforts).toMatchObject({ off: null })
-    // 非推理模型（gpt-4o）不声明、不发，否则可能被端点 400
+    // 非推理模型（gpt-4o）：现在也声明四档（回退通用词汇），默认「关」= 不发参数
     const g4 = withRoute({}, { profileId: 'g4', provider: 'openai', model: 'gpt-4o', baseUrl: '', protocol: 'openai-responses' })['lingshell-r-g4']
-    expect(g4).not.toHaveProperty('reasoning')
-    expect(g4.models[0]).not.toHaveProperty('reasoningEfforts')
-    // 没有档位表的自定义端点（openai-compatible）：宁可不发也不瞎发
+    expect(g4.reasoning).toBe('off')
+    expect(g4.models[0]).toHaveProperty('reasoningEfforts', { off: null, low: 'low', medium: 'medium', high: 'high' })
+    // 自定义端点（openai-compatible）：同样声明四档，默认「关」不发参数
     const gw = withRoute({}, { profileId: 'gw', provider: 'openai-compatible', model: 'gpt-5', baseUrl: 'https://gw', protocol: 'openai-responses' })['lingshell-r-gw']
-    expect(gw).not.toHaveProperty('reasoning')
-    expect(gw.models[0]).not.toHaveProperty('reasoningEfforts')
+    expect(gw.reasoning).toBe('off')
+    expect(gw.models[0]).toHaveProperty('reasoningEfforts', { off: null, low: 'low', medium: 'medium', high: 'high' })
     // 同一套配置切回 Chat Completions 走另一条路由，互不覆盖
     const back = withRoute(r, { profileId: 'gpt', provider: 'openai', model: 'gpt-5', baseUrl: 'https://api.openai.com/v1', protocol: 'openai' })
     expect(Object.keys(back).sort()).toEqual(['lingshell-p-gpt', 'lingshell-r-gpt'])

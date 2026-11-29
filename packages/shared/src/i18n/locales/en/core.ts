@@ -363,6 +363,7 @@ export const core: Record<string, string> = {
   '子代理超时（{n} 秒）已中止：{t}': 'Subagent timed out after {n} s and was stopped: {t}',
   '子代理执行失败：{err}': 'Subagent failed: {err}',
   '已随主会话一起停止': 'Stopped together with the main conversation',
+  '已手动停止': 'Stopped manually',
   '{note}（{t}）': '{note} ({t})',
   '子代理的这一轮失败了': 'The subagent turn failed',
   '子任务：{t}': 'Subtask: {t}',

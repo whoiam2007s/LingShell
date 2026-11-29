@@ -139,6 +139,16 @@ describe('requestUsageOf：每次请求的 tokens 明细（用量统计）', () 
     expect(requestUsageOf({ type: 'assistant/chunk', seq: 1, time: 0, data: { chunk: { type: 'usage', usage: { inputTokens: 5 } } } })).toBeUndefined()
     expect(requestUsageOf({ type: 'turn/start', seq: 1, time: 0, data: { turn: 1 } })).toBeUndefined()
   })
+  it('思考 token：各家 reasoning 字段都能取到', () => {
+    const ev = (usage: object) => ({ type: 'assistant/message' as const, seq: 1, time: 0, data: { usage } })
+    // DeepSeek Responses：output_tokens_details.reasoning_tokens
+    expect(requestUsageOf(ev({ inputTokens: 10, outputTokens: 50, output_tokens_details: { reasoning_tokens: 30 } }))?.thinking).toBe(30)
+    // dsh 规范化后的 camelCase 形态
+    expect(requestUsageOf(ev({ inputTokens: 10, outputTokens: 50, outputTokensDetails: { reasoningTokens: 20 } }))?.thinking).toBe(20)
+    expect(requestUsageOf(ev({ inputTokens: 10, outputTokens: 50, reasoningTokens: 7 }))?.thinking).toBe(7)
+    // 拿不到就不带这个字段（界面走字符数兜底）
+    expect(requestUsageOf(ev({ inputTokens: 10, outputTokens: 50 }))?.thinking).toBeUndefined()
+  })
 })
 
 describe('relay：异常轮', () => {

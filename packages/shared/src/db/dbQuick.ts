@@ -3,11 +3,11 @@
 // 密码：连接里只存密钥保险箱的名称；执行时主进程取出明文作为 stdin 第一行传入，远端 shell 读进环境变量
 // （MYSQL_PWD / PGPASSWORD / REDISCLI_AUTH）再起客户端——不出现在命令行、进程列表、终端和日志里。
 import { shq } from '../files/explorer.js'
-import { checkExplainSql, checkReadonlySql, sqlPageable } from './sqlReadonly.js'
+import { checkExplainSql, checkReadonlySql, sqlPageable, dialectOf } from './sqlReadonly.js'
 import type { SlowDigest } from '../ops/index.js'
 import { tk, tr } from '../i18n/i18n.js'
 
-export type DbKind = 'mysql' | 'postgres' | 'redis' | 'mongo'
+export type DbKind = 'mysql' | 'postgres' | 'sqlite' | 'redis' | 'mongo'
 export type DbVia = 'client' | 'docker'
 export interface DbConn {
   id: string
@@ -19,7 +19,10 @@ export interface DbConn {
   host?: string                // 数据库地址（空 = 客户端默认：本机 socket / 容器内）
   port?: number
   user?: string
-  database?: string            // MySQL / PG 的库名；Redis 的库序号
+  /** MySQL / PG 的库名；Redis 的库序号 */
+  database?: string
+  /** SQLite：数据库文件路径（在执行主机上，与 hostKey 对应；无地址/端口/账号） */
+  file?: string
   secret?: string              // 密码：密钥保险箱里的名称（只存名称）
 }
 export type DbView = 'sessions' | 'locks' | 'slow' | 'statements' | 'tables' | 'repl' | 'info' | 'clients' | 'slowlog' | 'bigkeys' | 'memory'
@@ -44,12 +47,15 @@ export interface DbSchemaDetail { columns: DbTable; indexes: DbTable; ddl: strin
 export interface DbDatabase { name: string; keys?: number }
 export interface RedisKeyInfo { key: string; type: string; ttl: number; bytes?: number; size?: number; value?: DbTable | string; partial?: boolean }
 
-export const DB_KIND_LABEL: Record<DbKind, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', redis: 'Redis', mongo: 'MongoDB' }
-export const DB_DEFAULT_PORT: Record<DbKind, number> = { mysql: 3306, postgres: 5432, redis: 6379, mongo: 27017 }
-export const DB_CLIENT: Record<DbKind, string> = { mysql: 'mysql', postgres: 'psql', redis: 'redis-cli', mongo: 'mongosh' }
+export const DB_KIND_LABEL: Record<DbKind, string> = { mysql: 'MySQL', postgres: 'PostgreSQL', sqlite: 'SQLite', redis: 'Redis', mongo: 'MongoDB' }
+/** SQLite 没有端口（0 = 不适用），界面上不显示端口输入 */
+export const DB_DEFAULT_PORT: Record<DbKind, number> = { mysql: 3306, postgres: 5432, sqlite: 0, redis: 6379, mongo: 27017 }
+export const DB_CLIENT: Record<DbKind, string> = { mysql: 'mysql', postgres: 'psql', sqlite: 'sqlite3', redis: 'redis-cli', mongo: 'mongosh' }
 export const DB_VIEWS: Record<DbKind, { id: DbView; label: string }[]> = {
   mysql: [{ id: 'sessions', label: tk('db|会话') }, { id: 'locks', label: tk('锁等待') }, { id: 'slow', label: tk('慢查询') }, { id: 'tables', label: tk('表大小') }, { id: 'repl', label: tk('db|复制') }],
   postgres: [{ id: 'sessions', label: tk('db|会话') }, { id: 'locks', label: tk('锁等待') }, { id: 'statements', label: tk('慢查询') }, { id: 'tables', label: tk('表大小') }, { id: 'repl', label: tk('db|复制') }],
+  // SQLite 是单文件库：没有会话 / 锁等待 / 复制这些服务端视图，能看的是「表」
+  sqlite: [{ id: 'tables', label: tk('表') }],
   redis: [{ id: 'info', label: tk('概况') }, { id: 'clients', label: tk('客户端') }, { id: 'slowlog', label: tk('慢日志') }, { id: 'bigkeys', label: tk('大 key') }, { id: 'memory', label: tk('内存') }],
   mongo: [{ id: 'info', label: tk('概况') }, { id: 'sessions', label: tk('当前操作') }, { id: 'slow', label: tk('慢查询') }, { id: 'tables', label: tk('集合大小') }, { id: 'repl', label: tk('db|复制') }],
 }
@@ -71,7 +77,9 @@ const RE = {
   database: /^[A-Za-z0-9_$.-]{1,64}$/,
   secret: /^[a-z0-9_-]{1,64}$/,
 }
-const isKind = (v: unknown): v is DbKind => v === 'mysql' || v === 'postgres' || v === 'redis' || v === 'mongo'
+/** SQLite 文件路径：允许空格和中文（shq 负责 shell 转义），只挡换行 */
+const FILE_RE = /^[^\n\r]{1,500}$/
+const isKind = (v: unknown): v is DbKind => v === 'mysql' || v === 'postgres' || v === 'sqlite' || v === 'redis' || v === 'mongo'
 
 /** 渲染层传来的连接 → 校验后的连接；不合法给原因 */
 export function sanitizeDbConn(v: unknown): DbConn | string {
@@ -86,6 +94,13 @@ export function sanitizeDbConn(v: unknown): DbConn | string {
   if (via === 'docker') {
     if (!RE.container.test(s('container'))) return tr('请填写容器名或 ID（字母数字开头，只含字母数字 _ . -）')
     c.container = s('container')
+  }
+  // SQLite：只要文件路径，没有地址 / 端口 / 账号 / 密码
+  if (o.kind === 'sqlite') {
+    const file = s('file')
+    if (!FILE_RE.test(file)) return tr('请填写 SQLite 数据库文件路径')
+    c.file = file
+    return c
   }
   if (s('host')) { if (!RE.host.test(s('host'))) return tr('数据库地址不合法'); c.host = s('host') }
   if (o.port !== undefined && o.port !== null && o.port !== '') {
@@ -116,7 +131,7 @@ export const isDbSessionId = (v: unknown): v is number => typeof v === 'number' 
 
 // ── 命令拼装 ─────────────────────────────────────────────
 // mongosh 不认环境变量里的密码：我们生成的脚本从 process.env.MONGO_PWD 取来拼连接串（见 mongoQuick.ts），密码不进命令行
-export const PW_ENV: Record<DbKind, string> = { mysql: 'MYSQL_PWD', postgres: 'PGPASSWORD', redis: 'REDISCLI_AUTH', mongo: 'MONGO_PWD' }
+export const PW_ENV: Record<DbKind, string> = { mysql: 'MYSQL_PWD', postgres: 'PGPASSWORD', sqlite: 'SQLITE_PWD', redis: 'REDISCLI_AUTH', mongo: 'MONGO_PWD' }
 export const DB_END = '@@db:end '
 export const DB_TRUNC = '@@db:trunc '
 
@@ -142,6 +157,12 @@ function clientArgv(c: DbConn, extra: string[], script?: { tx: boolean }, csv = 
     if (c.user) a.push('-U', shq(c.user))
     if (c.database) a.push('-d', shq(c.database))
     a.push('-f', '-')
+  } else if (c.kind === 'sqlite') {
+    // sqlite3 CLI：-header 带列名；查询用 -column 对齐、导出用 -csv；脚本模式 -bail 出错即停（与 psql ON_ERROR_STOP 对齐）
+    // 非脚本模式一律加 -readonly：快查页签只读，避免手滑 UPDATE 到生产库文件
+    if (script) a.push('sqlite3', '-bail')
+    else a.push('sqlite3', '-csv', '-header', '-readonly')
+    a.push(shq(c.file ?? ''))
   } else if (c.kind === 'mongo') {
     // --nodb：连接由脚本里的 new Mongo(uri) 建；脚本在 $__js（dbCommand 从 stdin 读进来），经 --eval 交给 mongosh
     a.push('mongosh', '--nodb', '--quiet', '--norc', '--eval', '"$__js"')
@@ -368,6 +389,15 @@ export const MYSQL_SQL = {
   primaryNew: 'SHOW BINARY LOG STATUS',
 }
 const pgQ = (col: string) => `left(regexp_replace(${col}, '\\s+', ' ', 'g'), 500)`
+// SQLite 的版本号函数是 sqlite_version()（没有 version()）
+export const SQLITE_SQL = {
+  version: "SELECT sqlite_version() AS version",
+  // 「表」视图：不逐表 COUNT（大库慢），给类型和列数就够判断
+  tables: (n: number) => one(`SELECT m.name AS name, m.type AS type,
+    (SELECT count(*) FROM pragma_table_info(m.name)) AS columns
+    FROM sqlite_master m WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%'
+    ORDER BY m.name LIMIT ${n}`),
+}
 export const PG_SQL = {
   version: 'SELECT version()',
   sessions: one(`SELECT pid, usename AS user, datname AS db, application_name AS app, client_addr AS client, state,
@@ -439,7 +469,12 @@ export function redisKeyspace(text: string): [string, number][] {
 const pgEsc = (x: string) => `replace(replace(replace(coalesce(${x}, ''), chr(92), chr(92) || chr(92)), chr(10), chr(92) || 'n'), chr(9), chr(92) || 't')`
 const lit = (s: string) => `'${s}'`   // 已经过 isDbIdent（不含引号 / 反斜杠）
 export type DbTableRef = { schema?: string; name: string }
-export function schemaTablesSql(kind: 'mysql' | 'postgres', db: string): string {
+export function schemaTablesSql(kind: 'mysql' | 'postgres' | 'sqlite', db: string): string {
+  if (kind === 'sqlite') {
+    // SQLite 的元数据在 sqlite_master 里；没有 engine / 行数估算 / 表大小（要逐表 COUNT，代价大，这里不查）
+    return one(`SELECT name AS name, CASE type WHEN 'view' THEN 'view' ELSE 'table' END AS type, '' AS engine, NULL AS rows_est, NULL AS mb, '' AS comment
+      FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name LIMIT 5000`)
+  }
   if (kind === 'mysql') {
     if (!isDbIdent(db)) throw new Error(tr('先选择一个库'))
     return one(`SELECT table_name AS name, table_type AS type, engine, table_rows AS rows_est, ROUND((data_length + index_length) / 1048576, 2) AS mb,
@@ -453,8 +488,20 @@ export function schemaTablesSql(kind: 'mysql' | 'postgres', db: string): string 
     ORDER BY 1, 2 LIMIT 5000`)
 }
 /** 一张表的字段 / 索引 / 建表语句（MySQL 用 SHOW CREATE；PG 没有，由字段 + 约束 + 索引拼出来） */
-export function schemaTableSql(kind: 'mysql' | 'postgres', db: string, t: DbTableRef): { columns: string; indexes: string; ddl: string; extra?: string } {
+export function schemaTableSql(kind: 'mysql' | 'postgres' | 'sqlite', db: string, t: DbTableRef): { columns: string; indexes: string; ddl: string; extra?: string } {
   if (!isDbIdent(t.name) || (t.schema !== undefined && !isDbIdent(t.schema))) throw new Error(tr('非法的表名'))
+  if (kind === 'sqlite') {
+    // pragma_table_info / pragma_index_list 是表值函数（SQLite 3.16+），能直接 SELECT
+    const n = lit(t.name)
+    return {
+      columns: one(`SELECT name AS name, type AS type, CASE WHEN "notnull" = 0 THEN 'YES' ELSE 'NO' END AS nullable,
+        coalesce(dflt_value, '') AS "default", CASE WHEN pk > 0 THEN 'PRI' ELSE '' END AS "key", '' AS comment
+        FROM pragma_table_info(${n}) ORDER BY cid`),
+      indexes: one(`SELECT name AS name, CASE WHEN "unique" = 1 THEN 'UNIQUE' ELSE '' END AS uniq, origin AS type, '' AS columns
+        FROM pragma_index_list(${n}) ORDER BY name`),
+      ddl: one(`SELECT coalesce(sql, '') AS ddl FROM sqlite_master WHERE name = ${n} AND type IN ('table', 'view')`),
+    }
+  }
   if (kind === 'mysql') {
     if (!isDbIdent(db)) throw new Error(tr('先选择一个库'))
     const where = `table_schema = ${lit(db)} AND table_name = ${lit(t.name)}`
@@ -495,10 +542,10 @@ export function pgDdl(t: DbTableRef, cols: DbTable, cons: DbTable, idx: DbTable,
 export function queryInput(kind: DbKind, sql: string, page?: DbPage): { sql: string; input: string; body: string; paged: boolean } {
   if (kind === 'redis') throw new Error(tr('Redis 请用「Key」页签'))
   if (kind === 'mongo') throw new Error('MongoDB 的查询走 mongoQuick.parseMongoQuery')   // i18n-ignore 内部错误（调用方不会走到）
-  const r = checkReadonlySql(sql, kind)
+  const r = checkReadonlySql(sql, dialectOf(kind))
   if (!r.ok) throw new Error(r.reason)
   // 分页：查询语句自己没写 LIMIT / OFFSET 时，在后面补 LIMIT (每页 + 1) OFFSET 起点；多取一条用来判断有没有下一页
-  const paged = !!page && sqlPageable(r.sql, kind)
+  const paged = !!page && sqlPageable(r.sql, dialectOf(kind))
   const lim = page ? Math.max(1, Math.min(DB_PAGE_MAX, Math.floor(page.limit))) : 0
   const off = page ? Math.max(0, Math.floor(page.offset)) : 0
   const body = paged ? `${r.sql}\nLIMIT ${lim + 1}${off ? ` OFFSET ${off}` : ''}` : r.sql
@@ -606,13 +653,16 @@ export function dbKillSql(kind: DbKind, id: number): string {
 export function explainInput(kind: DbKind, sql: string): { sql: string; input: string } {
   if (kind === 'redis') throw new Error(tr('Redis 没有 EXPLAIN'))
   if (kind === 'mongo') throw new Error('MongoDB 的 EXPLAIN 走 mongoQuick')   // i18n-ignore 内部错误（调用方不会走到）
-  const r = checkExplainSql(sql, kind)
+  const r = checkExplainSql(sql, dialectOf(kind))
   if (!r.ok) throw new Error(r.reason)
-  return { sql: r.sql, input: `${kind === 'mysql' ? 'SET SESSION TRANSACTION READ ONLY;\n' : ''}EXPLAIN ${r.sql}\n;\n` }
+  return { sql: r.sql, input: `${kind === 'mysql' ? 'SET SESSION TRANSACTION READ ONLY;\n' : ''}${kind === 'sqlite' ? 'EXPLAIN QUERY PLAN' : 'EXPLAIN'} ${r.sql}\n;\n` }
 }
 
 /** EXPLAIN 结果表 → 给人 / AI 看的文本：PG 是一列 QUERY PLAN（逐行拼起来），MySQL 是多列（每行「列=值」） */
 export function explainText(kind: DbKind, t: DbTable): string {
+  // SQLite 的 EXPLAIN QUERY PLAN 是 id/parent/notused/detail 四列，只有 detail 是给人看的
+  const detail = kind === 'sqlite' ? t.columns.indexOf('detail') : -1
+  if (detail >= 0) return t.rows.map((r) => r[detail] ?? '').join('\n')
   if (kind === 'postgres' || t.columns.length === 1) return t.rows.map((r) => r[0] ?? '').join('\n')
   return t.rows.map((r, i) => `#${i + 1} ${t.columns.map((c, k) => `${c}=${r[k] ?? ''}`).filter((x) => !/=(NULL)?$/.test(x)).join('  ')}`).join('\n')
 }

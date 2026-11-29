@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import {
-  DB_BIGKEYS_TIMEOUT_MS, DB_KILL_DECISION, DB_TIMEOUT_MS, MYSQL_SQL, PG_SQL, REDIS_ARGS, REDIS_SUMMARY_KEYS,
+  DB_BIGKEYS_TIMEOUT_MS, DB_KILL_DECISION, DB_TIMEOUT_MS, MYSQL_SQL, PG_SQL, SQLITE_SQL, REDIS_ARGS, REDIS_SUMMARY_KEYS,
   dbAuditCommand, dbCommand, dbErrorText, dbKillSql, digestSlow, explainInput, explainText, isDbSessionId, isDbView, mysqlTimeToSec,
   parseBigkeys, parseDbTable, parseMysqlSlowLog, parseRedisInfo, parseRedisReply, redisSlowlogTable, sanitizeDbConn, sanitizeDbConns,
   slowlogTailCommand, splitDbOutput, tableToKv,
@@ -83,7 +83,8 @@ export function createDbQuery(d: Pick<DbIpcDeps, 'run' | 'password' | 'mask'>) {
   }
   const sql = async (c: DbConn, q: string): Promise<DbTable> => {
     const r = await execT(c, `${q}\n;\n`)
-    const t = parseDbTable(r.out, c.kind === 'postgres' ? 'postgres' : 'mysql')
+    // sqlite3 用 -csv -header 输出（值里的换行/引号按 CSV 规则保留），按 CSV 解析
+    const t = c.kind === 'sqlite' ? parseCsvTable(r.out) : parseDbTable(r.out, c.kind === 'postgres' ? 'postgres' : 'mysql')
     return r.truncated ? { ...t, truncated: true } : t
   }
   const trySql = (c: DbConn, q: string) => sql(c, q).then((t) => ({ t }), (e: Error) => ({ e }))
@@ -98,7 +99,7 @@ export function createDbQuery(d: Pick<DbIpcDeps, 'run' | 'password' | 'mask'>) {
   async function version(c: DbConn): Promise<string> {
     if (c.kind === 'mongo') return String((await mongo(c, MONGO_VIEW_JS.version)).json ?? tr('（未知版本）'))
     if (c.kind === 'redis') return parseRedisInfo(await exec(c, '', REDIS_ARGS.version)).flatMap((s) => s.items).find(([k]) => k === 'redis_version')?.[1] ?? tr('（未知版本）')
-    const t = await sql(c, c.kind === 'mysql' ? MYSQL_SQL.version : PG_SQL.version)
+    const t = await sql(c, c.kind === 'mysql' ? MYSQL_SQL.version : c.kind === 'sqlite' ? SQLITE_SQL.version : PG_SQL.version)
     return t.rows[0]?.[0] ?? tr('（未知版本）')
   }
 
@@ -158,6 +159,9 @@ export function createDbQuery(d: Pick<DbIpcDeps, 'run' | 'password' | 'mask'>) {
         if ('e' in rep && 'e' in pri) throw rep.e
         return { kv, note: rk ? undefined : tr('这个实例不是从库（没有复制通道）。') }
       }
+    } else if (c.kind === 'sqlite') {
+      // 单文件库没有会话 / 锁 / 复制这些服务端视图，只有一个「表」
+      if (v === 'tables') return ret(undefined, await sql(c, SQLITE_SQL.tables(limit)))
     } else if (c.kind === 'postgres') {
       if (v === 'sessions') return ret(undefined, await sql(c, PG_SQL.sessions))
       if (v === 'locks') return ret(undefined, await sql(c, PG_SQL.locks))
@@ -247,6 +251,8 @@ export function createDbQuery(d: Pick<DbIpcDeps, 'run' | 'password' | 'mask'>) {
   }
 
   async function databases(c: DbConn): Promise<DbDatabase[]> {
+    // SQLite 单文件 = 一个库（main），没有库列表
+    if (c.kind === 'sqlite') return [{ name: 'main' }]
     if (c.kind === 'mongo') {
       const l = (await mongo(c, MONGO_VIEW_JS.databases)).json
       return (Array.isArray(l) ? l : []).map((x) => ({ name: String(x) })).filter((x) => x.name)
@@ -264,6 +270,14 @@ export function createDbQuery(d: Pick<DbIpcDeps, 'run' | 'password' | 'mask'>) {
     if (c.kind === 'mongo') {
       if (!isDbIdent(t.name)) throw new Error(tr('非法的集合名'))
       return mongoSchemaDetail(t.name, (await mongo(c, MONGO_VIEW_JS.schemaTable(t.name))).json)
+    }
+    if (c.kind === 'sqlite') {
+      const [columns, indexes, ddl] = await Promise.all([
+        sql(c, schemaTableSql(c.kind, db, t).columns),
+        sql(c, schemaTableSql(c.kind, db, t).indexes),
+        sql(c, schemaTableSql(c.kind, db, t).ddl),
+      ])
+      return { columns, indexes, ddl: ddl.rows[0]?.[0] ?? '' }
     }
     const q = schemaTableSql(c.kind, db, t)
     if (c.kind === 'mysql') {
@@ -390,6 +404,7 @@ export function registerDb(d: DbIpcDeps): {
     const c = connOf(id)
     if (c.kind === 'redis') throw new Error(tr('Redis 没有表结构'))
     if (c.kind === 'mongo') return docsToTable((await q.mongo(withDatabase(c, db), MONGO_VIEW_JS.schemaTables)).docs)
+    if (c.kind === 'sqlite') return parseCsvTable(await q.exec(withDatabase(c, db), `${schemaTablesSql(c.kind, String(db ?? ''))}\n;\n`))
     // PG 的注释列在 SQL 里按 mysql -B 规则转义过（见 pgEsc），两种都按 mysql 规则解析
     return parseDbTable(await q.exec(withDatabase(c, db), `${schemaTablesSql(c.kind, String(db ?? ''))}\n;\n`), 'mysql')
   })

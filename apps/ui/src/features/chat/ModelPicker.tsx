@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Aperture, Asterisk, Boxes, Check, ChevronDown, ChevronRight, Cpu, Settings2, Sparkles } from 'lucide-react'
+import { Aperture, Asterisk, Boxes, Check, ChevronRight, ChevronUp, Cpu, Settings2, Sparkles } from 'lucide-react'
 import { providerMeta, thinkingLevelsOfModel, THINKING_LEVELS, tr, type ModelProfile, type ThinkingLevel } from '@lingshell/shared'
 import { ThinkingBar, thinkingLabel } from './ThinkingBar.js'
 
@@ -121,22 +121,21 @@ export function ModelChip({ profile, pending, profiles, defaultId, thinking, not
   }, [open])
 
   if (!profile) return null
-  const meta = providerMeta(profile.provider)
   const Icon = iconOf(profile.provider)
   const lv = thinking ?? profile.thinking
-  const tip = `${tr('当前模型：{name}（{provider} · {model}）', { name: tr(profile.name), provider: tr(meta.label), model: profile.model })}${pending ? `\n${tr('本回合结束后生效')}` : ''}\n${tr('点击切换模型 / 推理等级')}`
   return (
     <span ref={ref} className="relative shrink-0">
-      <button data-model-chip onClick={() => setOpen((o) => !o)} title={tip} aria-expanded={open}
-        className={`flex h-7 max-w-[210px] items-center gap-1.5 rounded-full border border-[var(--color-border-subtle)] px-2 text-[11.5px] transition-colors hover:bg-[var(--color-bg-hover)] ${pending ? 'text-[var(--color-warn)]' : 'text-[var(--color-text-secondary)]'}`}>
-        <Icon className="h-[15px] w-[15px] shrink-0 text-[var(--color-accent)]" />
+      <button data-model-chip onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={tr(profile.name)}
+        className={`flex h-6 max-w-[210px] items-center gap-1 rounded-md px-1.5 text-[11.5px] transition-colors hover:bg-[var(--color-bg-hover)] ${pending ? 'text-[var(--color-warn)]' : 'text-[var(--color-text-secondary)]'}`}>
+        <Icon className="h-3 w-3 shrink-0 text-[var(--color-accent)]" />
         <span className="truncate">{tr(profile.name)}</span>
         {lv && <span className="shrink-0 text-[11px] text-[var(--color-text-muted)]">{thinkingLabel(lv)}</span>}
-        <ChevronDown className="h-3 w-3 shrink-0" />
+        <ChevronUp className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
-      {note && (
+      {/* 切换失败才提示；成功的「已切换到…」不再显示（用户嫌输入框底下多一行） */}
+      {note && !note.ok && (
         <span data-model-note title={note.text}
-          className={`ml-1 max-w-[140px] shrink-0 truncate text-[11px] ${note.ok ? 'text-[var(--color-text-secondary)]' : 'text-[var(--color-danger)]'}`}>
+          className="ml-1 max-w-[140px] shrink-0 truncate text-[11px] text-[var(--color-danger)]">
           {note.text}
         </span>
       )}

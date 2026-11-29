@@ -920,36 +920,35 @@ describe('spawn_subagent', () => {
     expect(spawn).not.toHaveBeenCalled()
   })
 
-  it('缺省只授只读，并把父会话 id、超时传给控制器', async () => {
-    const spawn = vi.fn(async () => ({ subagentId: 'sess_sub', status: 'done', summary: '关键发现：nginx 1.24', elapsedMs: 1200 }))
+  it('缺省只授只读，立即返回 jobId，并把父会话 id、超时传给控制器', async () => {
+    const spawn = vi.fn(async () => ({ jobId: 'a1b2c3d4e5f60708', title: '查 nginx 版本', sessionId: 'sess_sub' }))
     const d = deps({ spawnSubagent: spawn } as never)
     const out = JSON.parse(await defOf(d, 'spawn_subagent').execute({ task: '查 nginx 版本', context_hint: '生产机' } as never, exec() as never))
     expect(out.ok).toBe(true)
-    expect(out.summary).toContain('nginx 1.24')
+    expect(out.jobId).toBe('a1b2c3d4e5f60708')
+    expect(out.status).toBe('running')
+    expect(out.title).toBe('查 nginx 版本')
+    expect(out.note).toContain('后台')
     expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ task: '查 nginx 版本', permission: 'read', contextHint: '生产机', parentSessionId: 'sess_1' }))
     expect(d.audit.mock.calls[0][0]).toEqual(expect.objectContaining({ decision: 'subagent' }))
   })
 
   it('显式 permission=write 才传出写权限', async () => {
-    const spawn = vi.fn(async () => ({ subagentId: 's', status: 'done', summary: 'x', elapsedMs: 1 }))
+    const spawn = vi.fn(async () => ({ jobId: 'a1b2c3d4e5f60708', title: 'x', sessionId: 's' }))
     const d = deps({ spawnSubagent: spawn } as never)
     await defOf(d, 'spawn_subagent').execute({ task: '改配置', permission: 'write' } as never, exec() as never)
     expect(spawn).toHaveBeenCalledWith(expect.objectContaining({ permission: 'write' }))
   })
 
-  it('blocked / failed 的结果原样带给模型（含问题与上下文）', async () => {
-    const spawn = vi.fn(async () => ({ subagentId: 's2', status: 'blocked', summary: 'BLOCKED…', blocked: { question: '要跳过吗？', context: 'web2 没日志' }, elapsedMs: 900 }))
-    const d = deps({ spawnSubagent: spawn } as never)
-    const out = JSON.parse(await defOf(d, 'spawn_subagent').execute({ task: '看三台机器' } as never, exec() as never))
-    expect(out.status).toBe('blocked')
-    expect(out.blocked.question).toBe('要跳过吗？')
-    expect(out.ok).toBe(true)
-
-    const failed = vi.fn(async () => ({ subagentId: 's3', status: 'failed', summary: '超时', error: 'timeout', elapsedMs: 600000 }))
-    const d2 = deps({ spawnSubagent: failed } as never)
-    const out2 = JSON.parse(await defOf(d2, 'spawn_subagent').execute({ task: '跑很久' } as never, exec() as never))
-    expect(out2.ok).toBe(false)
-    expect(out2.error).toBe('timeout')
+  it('check_background 先查后台子代理（没有终端也能查）', async () => {
+    const agent = { jobId: 'a1b2c3d4e5f60708', kind: 'agent', title: '查 nginx 版本', status: 'running', runningSec: 5, permission: 'read', steps: 2, lastTool: '调用 exec_in_terminal' }
+    const d = deps({ checkAgentJob: vi.fn(() => agent) } as never)
+    const out = JSON.parse(await defOf(d, 'check_background').execute({ job_id: 'a1b2c3d4e5f60708' } as never, exec() as never))
+    expect(out.kind).toBe('agent')
+    expect(out.status).toBe('running')
+    expect(out.lastTool).toContain('exec_in_terminal')
+    // 不是子代理任务时，缺 terminal_id 要明确报错
+    await expect(defOf(deps(), 'check_background').execute({ job_id: 'a1b2c3d4e5f60708' } as never, exec() as never)).rejects.toThrow(/terminal_id/)
   })
 })
 

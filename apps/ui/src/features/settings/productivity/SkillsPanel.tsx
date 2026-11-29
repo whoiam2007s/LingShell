@@ -63,11 +63,11 @@ export function SkillsPanel() {
           <Row label={tr('名称')} hint={tr(NAME_HINT)}>
             <input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="disk-check" className={`w-64 font-mono ${INPUT}`} />
           </Row>
-          <Row label={tr('描述')} hint={tr('AI 靠它判断什么时候用')} wide tip={tr('会出现在 AI 看到的 skill 目录里（只有名称和描述）。写清楚做什么、什么情况下用，例如「排查 Linux 磁盘占用：找出大目录和大文件，给出清理建议」。')}>
-            <input value={form.description} onChange={(e) => set({ description: e.target.value })} placeholder={tr('做什么、什么时候用')} className={`w-full ${INPUT}`} />
-          </Row>
           <Row label={tr('版本')} hint={tr('可选，如 1.0.0；显示在列表里')} tip={tr('写在 SKILL.md 的 frontmatter（version），只是给人看的版本标记，不影响 AI 行为。内置 skill 升版本后用户能一眼看出是不是新版。')}>
             <input value={form.version} onChange={(e) => set({ version: e.target.value })} placeholder="1.0.0" className={`w-40 font-mono ${INPUT}`} />
+          </Row>
+          <Row label={tr('描述')} hint={tr('AI 靠它判断什么时候用')} wide tip={tr('会出现在 AI 看到的 skill 目录里（只有名称和描述）。写清楚做什么、什么情况下用，例如「排查 Linux 磁盘占用：找出大目录和大文件，给出清理建议」。')}>
+            <input value={form.description} onChange={(e) => set({ description: e.target.value })} placeholder={tr('做什么、什么时候用')} className={`w-full ${INPUT}`} />
           </Row>
           <Row label={tr('指令正文')} hint={tr('Markdown，AI 加载后照做')} wide tip={tr('写步骤、注意事项、要用的命令。引用同目录的资源文件时写相对路径（如 scripts/check.sh），AI 会按 skill 目录去找。')}>
             <textarea value={form.body} onChange={(e) => set({ body: e.target.value })} rows={14} className={`${taCls} font-mono`}

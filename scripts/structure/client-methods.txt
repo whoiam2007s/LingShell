@@ -20,6 +20,7 @@ agents.list → agents:list
 agents.openDir → agents:openDir
 agents.read → agents:read
 agents.remove → agents:remove
+agents.restoreBuiltin → agents:restoreBuiltin
 agents.save → agents:save
 agents.sessionAgent → agent:sessionAgent
 agents.setEnabled → agents:setEnabled
@@ -27,7 +28,9 @@ agents.setSessionAgent → agent:setSessionAgent
 aiLink.predictCommand → aiLink:predict
 aiLink.recordingSummary → aiLink:summary
 aiLink.summarizeRecording → aiLink:summarize
+api.cancelStream → api:cancelStream
 api.clearHistory → api:clearHistory
+api.deleteFile → api:deleteFile
 api.load → api:load
 api.save → api:save
 api.send → api:send
@@ -375,6 +378,7 @@ skills.save → skills:save
 skills.setFlags → skills:setFlags
 sshAuth.answer → sshAuth:answer
 sshUrl.takePending → sshUrl:takePending
+subagent.cancel → subagent:cancel
 subagent.list → subagent:list
 system.appInfo → system:appInfo
 system.checkUpdate → system:checkUpdate
@@ -385,6 +389,7 @@ system.installUpdate → system:installUpdate
 system.notify → system:notify
 system.openDir → system:openDir
 system.pickDirectory → system:pickDirectory
+system.pickFile → system:pickFile
 system.relaunch → system:relaunch
 system.saveTextFile → system:saveTextFile
 systemd.action → systemd:action

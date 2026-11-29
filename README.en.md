@@ -9,37 +9,49 @@
 
 English · [简体中文](README.md) · [Feature guide](#feature-guide) · [Docs site](https://whoiam2007s.github.io/LingShell/)
 
-LingShell is an open-source AI terminal workbench built for **developers and operators**: an AI chat on the left, local and SSH terminals on the right. After your approval, the AI can execute commands, read and write files, run tests, read the output, and continue. Every action has approval cards, dangerous-command confirmation, execution plans, rollback plans, and a full audit trail.
+LingShell is an open-source AI terminal workbench built for **two roles: developers and operators**. Pick a role in the session — **Development (default)** works like an engineer (read and change code, run tests, check CI); **Ops** works like an on-call engineer (evidence first, state impact and rollback before any change, read-only investigation by default). The role shapes the system prompt, working habits, and examples; execution modes still govern the safety boundary.
 
 ![LingShell main window: chat and terminals](guide/assets/hero.png)
 
+- **Two roles, one toolset**: built-in Development (default) and Ops agents, switchable from the bottom bar or with `@` in the composer. You can also write your own or import agents from Claude Code / Codex. Roles change how the AI works, never the safety boundary.
+- **Background subagents**: split parallel work (reading code, scanning hosts, running tests) into subagents that run in the background while the main conversation continues. See what each one is doing in the title bar, stop one or all.
 - **Local-first**: configuration, hosts, sessions, audit data, and credentials stay on your machine. Bring your own model API key.
-- **Model-agnostic**: 18 providers (DeepSeek, Qwen, Kimi, GLM, Gemini, Ollama…), with model ids you can type in; three API protocols (Anthropic Messages / OpenAI-compatible / OpenAI Responses) are available for every provider, and a mismatch can be switched and retested in one click.
-- **Built for both coding and ops**: on the dev side — AI reads and writes code, runs tests, code-review agents, a Git panel (diff / stage / commit / branch / merge / rebase / stash / blame), error-to-editor jump, importing agents and skills from Claude Code / Codex; on the ops side — multi-host, file transfer, databases, Docker, Kubernetes, scheduled inspection, certificates, compliance, deployment review, logs, and troubleshooting.
+- **Model-agnostic**: 18 providers (DeepSeek, Qwen, Kimi, GLM, Gemini, Ollama…), with model ids you can type in; three API protocols (Anthropic Messages / OpenAI-compatible / OpenAI Responses) are available for every provider, and a mismatch can be switched and retested in one click. Thinking depth (off / low / medium / high) is available for every model.
+- **Built for both coding and ops**: on the dev side — AI reads and writes code, runs tests, code-review roles, a Git panel (diff / stage / commit / branch / merge / rebase / stash / blame), error-to-editor jump; on the ops side — multi-host, file transfer, databases, Docker, Kubernetes, scheduled inspection, certificates, compliance, deployment review, logs, and troubleshooting.
 - **Controllable by design**: app lock, secret vault, four execution modes (confirm each / confirm once / trust / dry run), command rules, per-host authorization, AI review, time-limited sudo elevation, and local audit.
 
-> Early preview (0.1.x). APIs, configuration formats, and features may change. Try it in a test environment first.
+> Early preview (0.2.0). APIs, configuration formats, and features may change. Try it in a test environment first.
 
 ## Features
 
-### AI and terminals
+### Pick a role first
+
+- **Development (default)**: for repositories and local work. Reads and changes code, runs tests / builds, checks lint and type errors, explains failures, writes commit messages; can still connect to servers when needed.
+- **Ops**: for production and hosts. Read-only investigation first (status, logs, disk, ports, processes), then a change plan with impact, verification, and rollback; writes on production hosts always ask.
+- Both are editable agents (name / description / version / body): change them in Settings, create your own (global or project-only), or import from Claude Code / Codex. Switch from the bottom bar or with `@`; subagents inherit the current role.
+
+### Development workflow
 
 - Local terminals (Git Bash / PowerShell / cmd / WSL on Windows; native shells on macOS / Linux) and SSH terminals.
-- AI chat, tool calls, approval cards, four execution modes, execution plans, rollback plans, audit trail, per-turn file changes and undo.
-- Fork from any message (the new session starts with a model-generated summary of the previous session plus the last 3 turns verbatim; titles auto-number as "Original · 2"), continue in a new session from a summary, thinking depth in four levels (off / low / medium / high, per profile and per session; each level sends the value verified against that vendor's docs, unverified levels stay greyed out).
+- AI chat, tool calls, approval cards, four execution modes, execution plans with a progress bar, rollback plans, audit trail, per-turn file changes and undo.
+- Fork from any message (the new session starts with a model-generated summary of the previous session plus the last 3 turns verbatim; titles auto-number as "Original · 2"), continue in a new session from a summary, thinking depth in four levels (off / low / medium / high, per profile and per session).
+- Git panel: diff, stage / commit, branch / merge / rebase / stash / blame, AI commit messages.
+- Error location (`file:line` / VS Code Remote), config explanation, API debugger (SSE / streaming / file download), local/remote Docker and K8s.
 - Split panes, broadcast input, pinned/colored/renamed tabs, tmux session persistence, command success/failure marks, history, completion, quick commands, composer, keyword highlighting and alerts.
 - Attachments/images, Skills, MCP, memory base, cross-host questions, host dashboard.
 
-### Files and developer tools
+### Operations workflow
 
-- File explorer (local / SFTP), upload/download with resume, dual-pane manager, sudo mode, directory sync, file preview, external editor round-trip.
-- Error location (`file:line` / VS Code Remote), config explanation, key-based config diff, Git panel, API debugger.
-- Local/remote Docker, Compose, Kubernetes, and MySQL / PostgreSQL / Redis / MongoDB quick inspection and backup.
-
-### Operations and security
-
+- Multi-host and groups, jump / proxy / ProxyCommand, port forwarding, OTP, reconnect; file transfer (SFTP, resume, dual pane, sudo, directory sync).
 - Host health check, config drift, change snapshots, listening ports, processes, services, logs (tail / multi-host merge / history search), connectivity probe, disk analysis.
+- Databases: MySQL / PostgreSQL / SQLite / Redis / MongoDB queries, structure, scripts, backup and restore, slow logs.
+- Containers and K8s: local/remote Docker, Compose, Kubernetes.
 - Scheduled inspection, watchdog, certificate checks, baseline compliance, deployment review, webhook alerts, one-click AI troubleshooting.
+- Subagents: run parallel investigation / collection in the background while the main conversation continues; inspect each one, stop one or all.
+
+### Platform and security
+
+- Bottom toolbar: `+` → workspace → Agent → model → usage; hover the four usage metrics (tok/s / cache rate / total / context) for details.
 - App lock, secret vault, command rules, dangerous-command confirmation, AI review, dry-run mode, time-limited sudo elevation, audit trail, terminal recording and session logs.
 - Mobile (LAN) read-only session view and approval handling.
 
@@ -49,12 +61,13 @@ Each area has its own page with usage details and caveats (Chinese and English):
 
 | Topic | What's inside |
 | --- | --- |
-| [AI chat & execution](guide/en/ai-chat.md) | Approval cards, execution plans, rollback, run log, context & attachments, Skills / MCP / memory base |
+| [AI chat & execution](guide/en/ai-chat.md) | Approval cards, execution plans with progress, rollback, run log, context & attachments, Skills / MCP / memory base, usage details |
+| [Agents & subagents](guide/en/agents.md) | Built-in Development / Ops roles, custom and imported agents, background subagents, stop one or all, thinking depth |
 | [Terminal](guide/en/terminal.md) | Local & SSH, split & broadcast, search, quick commands, compose bar, highlight alerts, command marks, instant replay |
 | [Hosts & connections](guide/en/hosts.md) | Hosts & groups, imports, keys & credentials, jump / proxy / ProxyCommand, port forwarding, OTP, reconnect |
 | [Files & transfer](guide/en/files.md) | Explorer, SFTP upload/download, resume, dual pane, sudo mode, external editor, directory sync |
 | [Git](guide/en/git.md) | Changes & diffs, stage & commit, branches / merge / rebase / stash, blame, AI commit messages |
-| [Database](guide/en/database.md) | MySQL / PostgreSQL / Redis / MongoDB queries, exports, backups & restores, slow logs |
+| [Database](guide/en/database.md) | MySQL / PostgreSQL / SQLite / Redis / MongoDB queries, structure, scripts, exports, backups & restores, slow logs |
 | [Containers & K8s](guide/en/containers.md) | Local & remote Docker, Compose, Kubernetes |
 | [Ops & troubleshooting](guide/en/ops.md) | Host checkup, config drift, logs, ports / processes / services, disk, connectivity, deploy review, batch execution |
 | [Automation & inspections](guide/en/automation.md) | Scheduled inspections, watchdog, certificate checks, baseline compliance, chat-bot alerts, quick commands, runbooks |
@@ -76,6 +89,7 @@ Download the installer for your platform from [Releases](https://github.com/whoi
 
 - **Local-first**: application data lives in `~/.lingshell`; browser data and OS-keychain material stay in your user profile. Nothing is uploaded to a LingShell server.
 - **No silent execution**: sessions use one of four execution modes, defaulting to "Confirm each" (every write asks). "Confirm once" remembers by tool + scope, "Trust" allows writes inside the working directory (each outside directory is asked once), and "Dry run" only investigates. Writes on production hosts and dangerous commands always ask, whatever the mode.
+- **Roles only shape behavior**: an Agent (Development / Ops / custom) changes the system prompt, working habits and examples; tool permissions are always governed by the execution mode, host authorization and dangerous-command rules. Subagents inherit the parent session's role, and you can stop one or all at any time.
 - **No plaintext secrets**: API keys, host passwords/private keys, and vault values are encrypted with the OS keychain; outbound AI data can be redacted.
 - **Auditable**: execution records, approvals, rollbacks, and file changes are traceable; session reports can be exported.
 - **No telemetry by default**: no usage data is collected. Third-party services you configure (model providers, webhooks, MCP) are your choice.
@@ -89,7 +103,7 @@ Requirements: Node.js ≥ 22, pnpm 9, Git. On Windows, Git for Windows (Git Bash
 ```bash
 pnpm install
 pnpm dev        # UI dev server + Electron
-pnpm test
+pnpm test:ci    # unit / integration tests (same as CI; pnpm test also runs *.real.test.ts against real Git Bash / SSH / Docker)
 pnpm typecheck
 pnpm lint
 pnpm check:structure   # directory boundaries, IPC protocol consistency, import-cycle checks

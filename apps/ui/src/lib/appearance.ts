@@ -11,7 +11,7 @@ import { saveSystemPatch } from './systemSave.js'
 import { setTermPrefs } from './termPrefs.js'
 import { syncUiLanguage } from './locale.js'
 
-export type Look = { uiTheme: UiTheme; uiThemeDark: ThemeId; uiThemeLight: ThemeId; uiZoom: number; iconSize: IconSize }
+export type Look = { uiTheme: UiTheme; uiThemeDark: ThemeId; uiThemeLight: ThemeId; uiZoom: number; iconSize: IconSize; uiEffects: boolean }
 export const LOOK_CACHE_KEY = 'lingshell.appearance'
 const D = DEFAULT_SYSTEM_SETTINGS
 // 老配置（只有 dark / light / system）原样认；未知值回落 暗黑
@@ -21,6 +21,7 @@ const lookOf = (s: Partial<SystemSettings> | null | undefined, t = s?.uiTheme): 
   uiThemeLight: systemLightTheme(s ?? undefined),
   uiZoom: normalizeZoom(s?.uiZoom ?? D.uiZoom),
   iconSize: s?.iconSize === 'medium' || s?.iconSize === 'large' ? s.iconSize : 'small',
+  uiEffects: s?.uiEffects !== false,
 })
 function readCache(): Look {
   try { return lookOf(JSON.parse(localStorage.getItem(LOOK_CACHE_KEY) ?? 'null')) } catch { return lookOf(null) }

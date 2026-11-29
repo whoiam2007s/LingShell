@@ -349,6 +349,8 @@ export const desktop: Record<string, string> = {
   '选择目录': 'Choose folders',
   '选择图片': 'Choose images',
   '选择文件': 'Choose files',
+  '选择文件…': 'Choose file…',
+  '选择 SQLite 数据库文件': 'Select a SQLite database file',
   '请选择 {min}–{max} 台主机': 'Choose {min}–{max} hosts',
   '已超时': 'Timed out',
   '请填写命令': 'Enter a command',

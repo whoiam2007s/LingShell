@@ -2,7 +2,7 @@
 // 执行时给客户端的输入（整体事务包装）和执行记录摘要。检测只是提示，不拦执行；执行前的确认框里会再列一次高危项。
 import type { DbConn, DbKind } from './dbQuick.js'
 import { DB_KIND_LABEL } from './dbQuick.js'
-import { checkReadonlySql } from './sqlReadonly.js'
+import { checkReadonlySql, dialectOf } from './sqlReadonly.js'
 import { checkMongoScript } from './mongoQuick.js'
 import { tk, tr } from '../i18n/i18n.js'
 
@@ -22,7 +22,7 @@ const lineAt = (s: string, i: number) => { let n = 1; for (let k = 0; k < i; k++
  * 拆语句：code = 去掉注释、字面量换成 '' 后的文本（规则只看它，免得字符串里的 DROP 误报）。
  * 语法问题（引号 / 注释没结束）放进 errors，已拆出的语句照常返回
  */
-export function splitSql(src: string, kind: 'mysql' | 'postgres'): { stmts: SqlStmt[]; errors: ScriptFinding[]; tail?: string } {
+export function splitSql(src: string, kind: 'mysql' | 'postgres' | 'sqlite'): { stmts: SqlStmt[]; errors: ScriptFinding[]; tail?: string } {
   const stmts: SqlStmt[] = [], errors: ScriptFinding[] = []
   let delim = ';', first = 0, text = '', code = '', i = 0
   const n = src.length
@@ -212,7 +212,7 @@ export function parseScriptOutput(kind: DbKind, out: string): ScriptSection[] {
 export function scriptIsReadonly(kind: DbKind, src: string): boolean {
   if (kind === 'redis' || kind === 'mongo') return false
   const { stmts, errors } = splitSql(src.replace(/\r/g, ''), kind)
-  return !errors.length && stmts.length > 0 && stmts.every((s) => checkReadonlySql(s.text, kind).ok)
+  return !errors.length && stmts.length > 0 && stmts.every((s) => checkReadonlySql(s.text, dialectOf(kind)).ok)
 }
 
 export function scriptInput(kind: DbKind, src: string, tx: boolean): string {

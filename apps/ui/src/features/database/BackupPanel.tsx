@@ -13,7 +13,7 @@ import { BTN, DANGER_BOX, MUTED, PRIMARY, errText } from '../../components/ui/dr
 const fmtBytes = (n?: number) => (n === undefined ? '—' : n >= 1 << 30 ? `${(n / (1 << 30)).toFixed(2)} GB` : n >= 1 << 20 ? `${(n / (1 << 20)).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`)
 const fmtDur = (ms: number) => { const s = Math.round(ms / 1000); return s < 60 ? tr('{n} 秒', { n: s }) : tr('{m} 分 {s} 秒', { m: Math.floor(s / 60), s: s % 60 }) }
 const fmtTime = (at: number) => new Date(at).toLocaleString(dateLocale(), { hour12: false })
-const TOOL = { mysql: 'mysqldump', postgres: 'pg_dump', redis: 'redis-cli --rdb', mongo: 'mongodump' } as const
+const TOOL = { mysql: 'mysqldump', postgres: 'pg_dump', sqlite: 'gzip', redis: 'redis-cli --rdb', mongo: 'mongodump' } as const
 
 // 数据库抽屉「备份」页签：预检（目录、剩余空间、估算大小、导出工具）→ 开始备份（在数据库所在机器上后台跑，可取消）→ 目录里的备份文件（下载 / 删除）。
 // 只读数据库，写的是备份文件；开始 / 完成 / 删除都记执行记录。恢复不在这里做（覆盖数据，风险高）

@@ -108,24 +108,37 @@ describe.skipIf(!hasZstd)('子代理真机验收（真实控制器 + 假模型�
   beforeEach(() => { reqs.length = 0; audits.length = 0 })
   afterAll(async () => { await ctrl.stopAll(); server.close(); rmSync(dir, { recursive: true, force: true }) })
 
-  it('派子代理：结论回到主会话，子会话不进会话列表', async () => {
+  // 等后台子代理跑完（真实控制器 + 假模型，通常 1–2 秒）
+  const waitFor = async (f: () => boolean, ms = 20_000): Promise<void> => {
+    const t0 = Date.now()
+    while (!f()) {
+      if (Date.now() - t0 > ms) throw new Error('wait timeout')
+      await new Promise((r) => setTimeout(r, 100))
+    }
+  }
+
+  it('派子代理：立即返回 jobId，跑完叫醒主会话，子会话不进会话列表', async () => {
     const s = await ctrl.createSession()
     const before = store.size
     await runTurn(s.id, '查一下版本 [[spawn]]')
 
+    // 工具结果：后台任务，不是最终结论
     const r = lastToolResult()
-    expect(r.status).toBe('done')
-    expect(r.summary).toContain('nginx 1.24.0')
-    expect(r.subagentId).toMatch(/^sess_/)
+    expect(r.status).toBe('running')
+    expect(r.jobId).toMatch(/^[0-9a-f]{16}$/)
+    expect(r.title).toContain('查一下 nginx 版本')
+
+    // 子代理在后台跑完：下拉列表里有一条已完成记录
+    await waitFor(() => ctrl.subagentsOf(s.id)[0]?.status === 'done')
+    const list = ctrl.subagentsOf(s.id)
+    expect(list).toHaveLength(1)
+    expect(list[0].task).toContain('查一下 nginx 版本')
+    expect(list[0].summary).toContain('nginx 1.24.0')
 
     // 子会话是 hidden：会话列表里没多出来
     expect(store.size).toBe(before)
-    // 主会话的下拉列表里有一条已完成的记录
-    const list = ctrl.subagentsOf(s.id)
-    expect(list).toHaveLength(1)
-    expect(list[0].status).toBe('done')
-    expect(list[0].task).toContain('查一下 nginx 版本')
-    expect(list[0].summary).toContain('nginx 1.24.0')
+    // 叫醒：结论作为一条新消息推回主会话（主会话又跑了一轮，假模型回了「好了」）
+    await waitFor(() => reqs.some((b) => JSON.stringify(b.messages ?? []).includes('后台子代理结束')))
   }, 120_000)
 
   it('子代理想跟用户交互 → 网关直接拒，仍能给出结论', async () => {
@@ -135,8 +148,7 @@ describe.skipIf(!hasZstd)('子代理真机验收（真实控制器 + 假模型�
     // 子代理那次 ask_user 被拒，且记进了执行记录
     expect(audits.some((a) => String(a.decision) === 'deny:subagent')).toBe(true)
     // 被拒之后子代理照样收尾：结论回主会话
-    const r = lastToolResult()
-    expect(r.status).toBe('done')
-    expect(r.summary).toContain('结论：可以继续')
+    await waitFor(() => ctrl.subagentsOf(s.id)[0]?.status === 'done')
+    expect(ctrl.subagentsOf(s.id)[0].summary).toContain('结论：可以继续')
   }, 120_000)
 })

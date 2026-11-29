@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backupFileName, backupListCommand, backupSpaceCheck, backupsToPrune, checkBackupOpts, isBackupDir, isBackupName, parseBackupList, sanitizeBackupSchedule, canRestore, preRestoreFileName, restoreCommand, countObjectsCommand } from './dbBackup.js'
+import { backupFileName, backupListCommand, backupSpaceCheck, backupStartCommand, backupsToPrune, checkBackupOpts, isBackupDir, isBackupName, parseBackupList, sanitizeBackupSchedule, canRestore, preRestoreFileName, restoreCommand, countObjectsCommand } from './dbBackup.js'
 import type { DbConn } from './dbQuick.js'
 
 const my: DbConn = { id: 'm', name: '订单库', hostKey: 'h', kind: 'mysql', via: 'client', database: 'shop' }
@@ -8,6 +8,14 @@ describe('数据库备份（纯逻辑）', () => {
   it('文件名：库名-日期-时间 + 扩展名；中文连接名退回类型', () => {
     expect(backupFileName(my, 'shop', new Date(2026, 9, 18, 3, 4, 5))).toBe('shop-20261018-030405.sql.gz')
     expect(backupFileName({ ...my, kind: 'redis' }, undefined, new Date(2026, 0, 2, 0, 0, 0))).toBe('redis-20260102-000000.rdb.gz')
+  })
+  it('备份命令：SQLite 整库 gzip（不能落到 Redis 分支去导 rdb）', () => {
+    const sq: DbConn = { id: 's', name: '本地 SQLite', hostKey: 'local', kind: 'sqlite', via: 'client', file: '/data/shop.db' }
+    const cmd = backupStartCommand(sq, { dir: '~/bk' }, 'shop-20261128-120000.db.gz')
+    expect(cmd).toContain('gzip -c')                    // 整库 gzip，不需要 sqlite3 .backup
+    expect(cmd).toContain('/data/shop.db')
+    expect(cmd).not.toContain('redis-cli')
+    expect(cmd).toContain('| cat > "$1.part"')          // 已经是压缩流，别再 gzip 一次
   })
   it('目录校验：绝对路径或 ~，不许 ..、空格、分号', () => {
     expect(['~/b', '/data/bk', '~'].every(isBackupDir)).toBe(true)

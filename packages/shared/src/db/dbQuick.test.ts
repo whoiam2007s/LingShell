@@ -127,12 +127,17 @@ describe('kill / EXPLAIN / 执行记录', () => {
   it('EXPLAIN：只放 SELECT；MySQL 先设只读事务', () => {
     expect(explainInput('mysql', 'select * from t;').input).toBe('SET SESSION TRANSACTION READ ONLY;\nEXPLAIN select * from t\n;\n')
     expect(explainInput('postgres', 'select 1').input).toBe('EXPLAIN select 1\n;\n')
+    // SQLite 用 EXPLAIN QUERY PLAN（普通 EXPLAIN 出来的是虚拟机指令，没法看）
+    expect(explainInput('sqlite', 'select 1').input).toBe('EXPLAIN QUERY PLAN select 1\n;\n')
     expect(() => explainInput('mysql', 'delete from t')).toThrow(/只能 EXPLAIN 查询语句/)
     expect(() => explainInput('redis', 'select 1')).toThrow(/Redis/)
   })
   it('计划文本与 AI 提示', () => {
     expect(explainText('postgres', { columns: ['QUERY PLAN'], rows: [['Seq Scan on t'], ['  Filter: (a = 1)']] })).toBe('Seq Scan on t\n  Filter: (a = 1)')
     expect(explainText('mysql', { columns: ['id', 'type', 'key'], rows: [['1', 'ALL', 'NULL']] })).toBe('#1 id=1  type=ALL')
+    // SQLite：EXPLAIN QUERY PLAN 四列里只取 detail
+    expect(explainText('sqlite', { columns: ['id', 'parent', 'notused', 'detail'], rows: [['2', '0', '0', 'SCAN users'], ['3', '0', '0', 'SEARCH orders USING INDEX idx_orders_user (user_id=?)']] }))
+      .toBe('SCAN users\nSEARCH orders USING INDEX idx_orders_user (user_id=?)')
     const p = explainPrompt({ kind: 'mysql', conn: '订单库', version: '8.0.36', sql: 'select 1', plan: '#1 type=ALL' })
     expect(p).toContain('MySQL（8.0.36）')
     expect(p).toContain('```sql\nselect 1\n```')
@@ -171,6 +176,25 @@ describe('输出截断 / 即席查询 / 切库 / 结构', () => {
     expect(() => withDatabase(my, "a';drop")).toThrow(/库名/)
     expect(() => withDatabase({ ...my, kind: 'redis' }, 'x')).toThrow(/库名/)
     expect(redisKeyspace('# Keyspace\r\ndb0:keys=12,expires=0,avg_ttl=0\r\ndb3:keys=1,expires=1\r\n')).toEqual([['0', 12], ['3', 1]])
+  })
+  it('SQLite：单文件库，查询加 -readonly，脚本 -bail；元数据走 sqlite_master / pragma', () => {
+    const c = { id: 's', name: '本地库', hostKey: 'local', kind: 'sqlite' as const, via: 'client' as const, file: '/data/my app.db' }
+    const q = dbCommand(c, [])
+    expect(q).toContain('sqlite3')
+    expect(q).toContain('-csv')
+    expect(q).toContain('-header')
+    expect(q).toContain('-readonly')       // 快查页签只读，不能写库
+    expect(q).toContain('/data/my app.db')
+    const s = dbCommand(c, [], { tx: false })
+    expect(s).toContain('-bail')           // 脚本出错即停
+    expect(s).not.toContain('-readonly')   // 脚本要能写
+    // 元数据
+    expect(schemaTablesSql('sqlite', 'main')).toContain('sqlite_master')
+    const t = schemaTableSql('sqlite', 'main', { name: 'users' })
+    expect(t.columns).toContain('pragma_table_info')
+    expect(t.indexes).toContain('pragma_index_list')
+    expect(t.ddl).toContain('sqlite_master')
+    expect(() => schemaTableSql('sqlite', 'main', { name: 'a`b' })).toThrow(/非法/)
   })
   it('表结构：名字校验后拼进 SQL；PG 由字段 + 约束 + 索引拼建表语句', () => {
     expect(schemaTableSql('mysql', 'shop', { name: 't_order' }).ddl).toBe('SHOW CREATE TABLE `shop`.`t_order`')

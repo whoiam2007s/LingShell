@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Braces, Copy, FileInput, Loader2, Plus, Save, Send, Trash2, X } from 'lucide-react'
+import { Braces, Copy, FileDown, FileInput, FolderOpen, Loader2, Plus, Save, Send, Square, Trash2, X } from 'lucide-react'
 import {
-  API_METHODS, newApiRequest, parseCurl, prettyBody, toCurl, tk, tr,
-  type ApiBodyType, type ApiEnv, type ApiKV, type ApiMethod, type ApiRequest, type ApiResponse, type ApiStore, type TerminalInfo,
+  API_METHODS, fmtBytes, newApiRequest, parseCurl, prettyBody, toCurl, tk, tr,
+  type ApiBodyType, type ApiEnv, type ApiFileInfo, type ApiKV, type ApiMethod, type ApiRequest, type ApiResponse, type ApiStore, type TerminalInfo,
 } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { onPalette, paletteSend } from '../../lib/paletteBus.js'
@@ -26,6 +26,8 @@ const BODY_TYPES: { value: ApiBodyType; label: string }[] = [{ value: 'none', la
 // 请求体页签上只显示短名（去掉括号里的说明）
 const BODY_SHORT: Record<ApiBodyType, string> = { none: tk('无'), json: 'JSON', form: tk('表单'), multipart: tk('文件表单'), text: tk('原文') }
 const uid = () => crypto.randomUUID().slice(0, 12)
+// 流式输出在界面上只留最近这么多字符（主进程那边另有 API_BODY_MAX 的总量上限）
+const STREAM_VIEW_MAX = 200_000
 const statusCls = (s: number) => (s >= 500 ? 'text-[var(--color-danger)]' : s >= 400 ? 'text-[var(--color-warn)]' : s >= 300 ? 'text-[var(--color-accent)]' : 'text-[var(--color-success)]')
 
 export function ApiDebugButton() {
@@ -69,6 +71,14 @@ function ApiBody({ terms, onClose }: { terms: TerminalInfo[]; onClose: () => voi
   const [note, setNote] = useState('')
   const [curlIn, setCurlIn] = useState<string | null>(null)   // 「从 curl 导入」输入框
   const [envEdit, setEnvEdit] = useState('')                    // 环境页正在编辑的环境
+  const [forceStream, setForceStream] = useState(false)         // 网关把 SSE 标成 text/plain 时的兜底
+  const [streamText, setStreamText] = useState('')              // SSE / 流式文本（只在内存，关掉面板就没了）
+  const [progress, setProgress] = useState<{ received: number; total?: number }>()
+  const [file, setFile] = useState<ApiFileInfo>()               // 本次响应落盘的文件（二进制）
+  const liveReq = useRef('')                                    // 正在订阅的 reqId
+  const cancelled = useRef('')                                  // 用户点了停止的那次（报错时显示「已停止」而不是红字）
+  const buf = useRef('')                                        // 流式输出缓冲（按 100ms 刷到界面，长流不卡）
+  const flushT = useRef<ReturnType<typeof setTimeout>>(undefined)
   const sendSeq = useRef(0)                                     // 每次发送 / 切请求递增：迟到的旧响应不能盖到新请求上
 
   useEffect(() => { client.api.load().then(setStore).catch((e) => setErr(errText(e))) }, [])
@@ -98,8 +108,27 @@ function ApiBody({ terms, onClose }: { terms: TerminalInfo[]; onClose: () => voi
     saveTimer.current = setTimeout(flush, 400)
   }
   useEffect(() => () => flush(), [])   // 关弹窗时没落盘的立即保存
-
+  // 流式分块 / 下载进度（主进程按 reqId 推）：按 100ms 合批刷界面，长流也不会把渲染卡死
+  useEffect(() => client.on((ev) => {
+    if (ev.type === 'api:debugChunk') {
+      if (ev.reqId !== liveReq.current) return
+      buf.current = (buf.current + ev.text).slice(-STREAM_VIEW_MAX)   // 只留最近一段：几百 MB 的流不该把内存吃满
+      if (!flushT.current) flushT.current = setTimeout(() => { flushT.current = undefined; setStreamText(buf.current) }, 100)
+    } else if (ev.type === 'api:debugProgress') {
+      if (ev.reqId === liveReq.current) setProgress({ received: ev.received, ...(ev.total !== undefined ? { total: ev.total } : {}) })
+    }
+  }), [])
+  // 关掉面板 = 丢弃内存里的流式结果，请求也没必要继续跑（下载中的半截文件由主进程删掉）
+  useEffect(() => () => {
+    if (liveReq.current) client.api.cancelStream(liveReq.current).catch(() => {})
+    if (flushT.current) clearTimeout(flushT.current)
+  }, [])
   const flash = (t: string) => { setNote(t); setTimeout(() => setNote((n) => (n === t ? '' : n)), 2000) }
+  // 删除已下载的文件（主进程只允许删下载目录里的）；历史里那条的文件信息一起清掉
+  const removeFile = (f: ApiFileInfo) => client.api.deleteFile(f.path)
+    .then(() => { setFile((cur) => (cur?.path === f.path ? undefined : cur)); client.api.load().then(setStore).catch(() => {}); flash(tr('已删除')) })
+    .catch((e) => setErr(errText(e)))
+  const openFolder = (f: ApiFileInfo) => client.fs.showInFolder(f.path).catch((e: unknown) => setErr(errText(e)))
   const env = store?.envs.find((e) => e.id === store.activeEnv)
   const sshTerms = terms.filter((t) => t.type === 'ssh' && t.os !== 'windows' && t.status !== 'disconnected')
   const viaTerm = sshTerms.find((t) => t.id === via)
@@ -108,15 +137,33 @@ function ApiBody({ terms, onClose }: { terms: TerminalInfo[]; onClose: () => voi
   const patch = (p: Partial<ApiRequest>) => setReq((r) => ({ ...r, ...p }))
 
   // 切换请求 / 新建 / 导入历史时让仍在途的响应作废（主进程请求仍会跑完，但结果不再显示）
-  const cancelPending = () => { sendSeq.current++; setBusy(false) }
+  const cancelPending = () => { sendSeq.current++; liveReq.current = ''; setBusy(false) }
+  // 停止：主进程掐断连接（下载中的半截文件由主进程删掉）
+  const stop = () => {
+    const rid = liveReq.current
+    if (!rid) return
+    cancelled.current = rid
+    client.api.cancelStream(rid).catch(() => {})
+  }
   const send = () => {
     if (!req.url.trim()) return
     const id = ++sendSeq.current
+    const rid = `api-${id}-${Date.now()}`
+    liveReq.current = rid; cancelled.current = ''
+    buf.current = ''
+    setStreamText(''); setProgress(undefined); setFile(undefined)
     setBusy(true); setErr(''); setRes(undefined)
-    client.api.send({ request: req, vars: env?.vars ?? [], via })
-      .then(({ response, history }) => { if (id !== sendSeq.current) return; setRes(response); setStore((s) => (s ? { ...s, history } : s)) })
-      .catch((e) => { if (id === sendSeq.current) setErr(errText(e)); client.api.load().then((s) => setStore((x) => (x ? { ...x, history: s.history } : s))).catch(() => {}) })
-      .finally(() => { if (id === sendSeq.current) setBusy(false) })
+    client.api.send({ request: req, vars: env?.vars ?? [], via, reqId: rid, forceStream })
+      .then(({ response, history, file }) => {
+        if (id !== sendSeq.current) return
+        setRes(response); setFile(file); setStore((s) => (s ? { ...s, history } : s))
+      })
+      .catch((e) => {
+        if (id !== sendSeq.current) return
+        if (cancelled.current === rid) flash(tr('已停止')); else setErr(errText(e))
+        client.api.load().then((s) => setStore((x) => (x ? { ...x, history: s.history } : s))).catch(() => {})
+      })
+      .finally(() => { if (id === sendSeq.current) { setBusy(false); setProgress(undefined) } })
   }
   const saveReq = () => {
     if (!store) return
@@ -134,6 +181,8 @@ function ApiBody({ terms, onClose }: { terms: TerminalInfo[]; onClose: () => voi
   const pretty = useMemo(() => (res ? prettyBody(res.body, res.headers.find(([k]) => k.toLowerCase() === 'content-type')?.[1]) : undefined), [res])
 
   const envs = store?.envs ?? []
+  // 下载过的文件（历史里的文件元数据）：只落盘过二进制响应，其余形态关掉面板就没了
+  const downloads = (store?.history ?? []).flatMap((h) => (h.file ? [h.file] : []))
   const editing = envs.find((e) => e.id === envEdit) ?? envs[0]
   const setEnv = (id: string, p: Partial<ApiEnv>) => store && persist({ ...store, envs: store.envs.map((e) => (e.id === id ? { ...e, ...p } : e)) })
 
@@ -180,6 +229,18 @@ function ApiBody({ terms, onClose }: { terms: TerminalInfo[]; onClose: () => voi
                 ))}
               </>}
               {side === 'history' && <>
+                {!!downloads.length && <div className="mb-2 space-y-0.5 border-b border-[var(--color-border-subtle)] pb-1.5">
+                  <div className="px-1 text-[10px] uppercase tracking-wide text-[var(--color-text-muted)]">{tr('最近下载')}</div>
+                  {downloads.map((f) => (
+                    <div key={f.path} data-api-download={f.name} className="group flex items-center gap-1 rounded px-1.5 py-1 hover:bg-[var(--color-bg-hover)]">
+                      <FileDown className="h-3 w-3 shrink-0 text-[var(--color-accent)]" />
+                      <span className="min-w-0 flex-1 truncate text-[var(--color-text-primary)]" title={f.path}>{f.name}</span>
+                      <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{fmtBytes(f.size)}</span>
+                      <button title={tr('打开所在文件夹')} onClick={() => openFolder(f)} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-accent)]"><FolderOpen className="h-3 w-3" /></button>
+                      <button title={tr('删除')} onClick={() => removeFile(f)} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"><Trash2 className="h-3 w-3" /></button>
+                    </div>
+                  ))}
+                </div>}
                 {!!store?.history.length && <button onClick={() => client.api.clearHistory().then(() => setStore((s) => (s ? { ...s, history: [] } : s))).catch(() => {})} className={cn(BTN, 'mb-1')}><Trash2 className="h-3.5 w-3.5" />{tr('清空历史')}</button>}
                 {!store?.history.length && <div className="px-1 py-2 text-[var(--color-text-muted)]">{tr('还没有发送过请求')}</div>}
                 {store?.history.map((h, i) => (
@@ -228,10 +289,16 @@ function ApiBody({ terms, onClose }: { terms: TerminalInfo[]; onClose: () => voi
                 <button data-api-send disabled={busy || !req.url.trim()} onClick={send}
                   className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-transparent bg-[var(--color-accent)] px-4 text-[12.5px] font-medium text-[var(--color-bg-base)] hover:opacity-90 disabled:opacity-40">
                   {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}{tr('发送')}</button>
+                {busy && <button data-api-stop onClick={stop} title={tr('停止本次请求（下载中的半截文件会删掉）')}
+                  className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-border-default)] px-3 text-[12.5px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]"><Square className="h-3 w-3" />{tr('停止')}</button>}
               </div>
               <div className="flex items-center gap-1">
                 <button className={tabCls(reqTab === 'headers')} onClick={() => setReqTab('headers')}>{req.headers.filter((h) => !h.off && h.key).length ? tr('请求头（{n}）', { n: req.headers.filter((h) => !h.off && h.key).length }) : tr('请求头')}</button>
                 <button data-api-tab-body className={tabCls(reqTab === 'body')} onClick={() => setReqTab('body')}>{tr('请求体')}{req.bodyType !== 'none' ? ` · ${tr(BODY_SHORT[req.bodyType])}` : ''}</button>
+                <label data-api-force-stream className="ml-auto flex cursor-pointer items-center gap-1.5 text-[11px] text-[var(--color-text-muted)]" title={tr('有些网关把 SSE 标成 text/plain，自动判定不出来时勾上这个（二进制仍按文件下载）')}>
+                  <Checkbox checked={forceStream} onCheckedChange={(v) => setForceStream(!!v)} />
+                  {tr('强制按流式显示')}
+                </label>
               </div>
               <div className="max-h-[30vh] overflow-y-auto">
                 {reqTab === 'headers' && <KvRows rows={req.headers} onChange={(headers) => patch({ headers })} keyPh={tr('Header 名（如 Authorization）')} valPh={tr('值（如 Bearer {{secret:token}}）')} />}
@@ -247,7 +314,19 @@ function ApiBody({ terms, onClose }: { terms: TerminalInfo[]; onClose: () => voi
             {/* 响应 */}
             <div className="flex min-h-0 flex-1 flex-col" data-api-response>
               {err && <div data-api-error className="shrink-0 whitespace-pre-wrap break-all border-b border-[var(--color-border-subtle)] px-3 py-2 text-[12px] text-[var(--color-danger)]">{err}</div>}
-              {!res && !err && <div className="px-3 py-4 text-[12px] text-[var(--color-text-muted)]">{busy ? tr('请求中…') : tr('点「发送」后在这里看响应（状态码、耗时、响应头、响应体）。')}</div>}
+              {!res && !err && !busy && <div className="px-3 py-4 text-[12px] text-[var(--color-text-muted)]">{tr('点「发送」后在这里看响应（状态码、耗时、响应头、响应体）。')}</div>}
+              {busy && (streamText !== '' || !!progress) && (
+                <div data-api-stream className="flex min-h-0 flex-1 flex-col">
+                  <div className="flex shrink-0 items-center gap-2 border-b border-[var(--color-border-subtle)] px-3 py-1.5 text-[11.5px] text-[var(--color-text-muted)]">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                    <span>{progress ? (progress.total ? tr('下载中：{done} / {total}', { done: fmtBytes(progress.received), total: fmtBytes(progress.total) }) : tr('下载中：{done}', { done: fmtBytes(progress.received) })) : tr('接收中…（只留在内存，关掉面板即消失）')}</span>
+                    <span className="ml-auto shrink-0">{progress?.total ? `${Math.round((progress.received / progress.total) * 100)}%` : ''}</span>
+                  </div>
+                  {!!progress?.total && <div className="h-[3px] shrink-0 bg-[var(--color-bg-raised)]"><div className="h-full bg-[var(--color-accent)]" style={{ width: `${Math.min(100, (progress.received / progress.total) * 100)}%` }} /></div>}
+                  <pre data-api-stream-text className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap break-all p-3 font-mono text-[11.5px] leading-relaxed text-[var(--color-text-primary)]">{streamText}</pre>
+                </div>
+              )}
+              {!res && !err && busy && !streamText && !progress && <div className="px-3 py-4 text-[12px] text-[var(--color-text-muted)]">{tr('请求中…')}</div>}
               {res && <>
                 <div className="flex shrink-0 items-center gap-3 border-b border-[var(--color-border-subtle)] px-3 py-1.5 text-[12px]">
                   <span data-api-status className={cn('font-mono font-semibold', statusCls(res.status))}>{res.status} {res.statusText}</span>
@@ -261,9 +340,22 @@ function ApiBody({ terms, onClose }: { terms: TerminalInfo[]; onClose: () => voi
                   <button onClick={() => copy(resTab === 'body' ? res.body : res.headers.map(([k, v]) => `${k}: ${v}`).join('\n'), resTab === 'body' ? tr('已复制响应体（原始内容）') : tr('已复制响应头'))} className={BTN}><Copy className="h-3.5 w-3.5" />{tr('复制')}</button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-auto p-3 font-mono text-[11.5px] leading-relaxed">
-                  {resTab === 'body'
-                    ? <pre data-api-body-view className="whitespace-pre-wrap break-all text-[var(--color-text-primary)]">{pretty?.text || tr('（空）')}</pre>
-                    : res.headers.map(([k, v], i) => <div key={i} className="break-all"><span className="text-[var(--color-accent)]">{k}</span><span className="text-[var(--color-text-muted)]">: </span><span className="text-[var(--color-text-primary)]">{v}</span></div>)}
+                  {resTab !== 'body'
+                    ? res.headers.map(([k, v], i) => <div key={i} className="break-all"><span className="text-[var(--color-accent)]">{k}</span><span className="text-[var(--color-text-muted)]">: </span><span className="text-[var(--color-text-primary)]">{v}</span></div>)
+                    : file
+                      ? <div data-api-file className="space-y-2 font-sans text-[12px]">
+                          <div className="flex items-center gap-2">
+                            <FileDown className="h-4 w-4 shrink-0 text-[var(--color-accent)]" />
+                            <span className="min-w-0 flex-1 truncate font-medium text-[var(--color-text-primary)]" title={file.path}>{file.name}</span>
+                            <span className="shrink-0 text-[var(--color-text-muted)]">{fmtBytes(file.size)} · {file.contentType || tr('未知类型')}</span>
+                          </div>
+                          <div className="break-all text-[11px] text-[var(--color-text-muted)]">{file.path}</div>
+                          <div className="flex gap-1.5">
+                            <button data-api-open-folder onClick={() => openFolder(file)} className={BTN}><FolderOpen className="h-3.5 w-3.5" />{tr('打开所在文件夹')}</button>
+                            <button data-api-delete-file onClick={() => removeFile(file)} className={BTN}><Trash2 className="h-3.5 w-3.5" />{tr('删除')}</button>
+                          </div>
+                        </div>
+                      : <pre data-api-body-view className="whitespace-pre-wrap break-all text-[var(--color-text-primary)]">{pretty?.text || tr('（空）')}</pre>}
                 </div>
               </>}
             </div>

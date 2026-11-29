@@ -16,6 +16,8 @@ import { withRedaction } from './redaction.js'
 const NO_AUTH = new Set([
   'list_terminals', 'create_terminal', 'wait',
   'propose_host_memory', 'propose_quick_commands', 'propose_runbook',
+  // 只改会话内的计划进度状态（内存 + 本地文件），不碰终端 / 主机，不需要授权
+  'update_plan_progress',
 ])
 
 function deps(over: Partial<TerminalToolDeps> = {}): TerminalToolDeps {

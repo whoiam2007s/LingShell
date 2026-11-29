@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import {
+  apiFileName, apiMode, apiSpaceVerdict, API_DOWNLOAD_FREE_MAX,
   checkApiUrl, curlConfig, newApiRequest, parseCurl, parseCurlOutput, prettyBody, remoteCurlCommand, resolveApiRequest, sanitizeApiStore,
   shellWords, substituteVars, toCurl, type ApiRequest,
 } from './apiDebug.js'
@@ -161,6 +162,54 @@ describe('远程发送（curl -K -）', () => {
     ].join('\n'))
     expect(prettyBody('<?xml version="1.0"?><a><b/></a>', 'application/xml').text).toBe('<?xml version="1.0"?>\n<a>\n  <b/>\n</a>')
     expect(prettyBody('plain text', 'text/plain')).toEqual({ text: 'plain text', json: false })
+  })
+})
+
+describe('响应形态 / 下载', () => {
+  it('按响应头判定：SSE / 逐行 JSON / 流式 text / 二进制文件 / 一次性', () => {
+    expect(apiMode('text/event-stream')).toBe('sse')
+    expect(apiMode('text/event-stream; charset=utf-8')).toBe('sse')
+    expect(apiMode('application/x-ndjson')).toBe('text')
+    expect(apiMode('application/stream+json')).toBe('text')
+    expect(apiMode('text/plain', { chunked: true })).toBe('text')
+    expect(apiMode('text/plain')).toBe('text')                     // 没有 content-length：可能一直不关连接
+    expect(apiMode('text/plain', { contentLength: 12 })).toBe('one')
+    expect(apiMode('application/json', { contentLength: 12 })).toBe('one')
+    expect(apiMode('image/png')).toBe('file')
+    expect(apiMode('application/octet-stream')).toBe('file')
+    expect(apiMode('')).toBe('one')
+    // 强制流式只兜底「本来会一次性」的文本；二进制仍按文件下载（否则会把图片当文本刷屏）
+    expect(apiMode('application/json', { contentLength: 12, forceStream: true })).toBe('text')
+    expect(apiMode('image/png', { forceStream: true })).toBe('file')
+  })
+
+  it('空间判定：≤500MB 直接下；拿不到大小直接下；查不到剩余空间放行；否则算净空', () => {
+    expect(apiSpaceVerdict(undefined, 1)).toBe('ok')
+    expect(apiSpaceVerdict(API_DOWNLOAD_FREE_MAX, 1)).toBe('ok')
+    expect(apiSpaceVerdict(API_DOWNLOAD_FREE_MAX + 1, undefined)).toBe('unknown')
+    expect(apiSpaceVerdict(12e9, 20e9)).toBe('ok')                 // 20G - 1G 预留 > 12G
+    expect(apiSpaceVerdict(20e9, 20e9)).toBe('refuse')             // 扣掉预留就不够了
+    expect(apiSpaceVerdict(12e9, 8.2e9)).toBe('refuse')
+  })
+
+  it('文件名：时间戳 + URL 最后一段，缺扩展名按 content-type 补，非法字符换掉', () => {
+    const at = new Date(2026, 10, 28, 9, 5, 3)
+    expect(apiFileName('https://x.com/a/report.pdf', 'application/pdf', at)).toBe('20261128-090503-report.pdf')
+    expect(apiFileName('https://x.com/dl', 'image/png', at)).toBe('20261128-090503-dl.png')
+    expect(apiFileName('https://x.com/dl', 'application/octet-stream', at)).toBe('20261128-090503-dl.bin')
+    expect(apiFileName('https://x.com/%E6%96%87%E4%BB%B6.csv', 'text/csv', at)).toBe('20261128-090503-文件.csv')
+    expect(apiFileName('https://x.com/', '', at)).toBe('20261128-090503-download')
+    expect(apiFileName('not a url', 'text/plain', at)).toBe('20261128-090503-download.txt')
+    expect(apiFileName('https://x.com/a/b:c', 'application/zip', at)).toBe('20261128-090503-b_c.zip')
+  })
+})
+
+describe('sanitizeApiStore 的下载记录', () => {
+  it('保留完整文件信息；缺路径或名字就丢掉', () => {
+    const f = { path: 'C:/x/.lingshell/apidebug/a.png', name: 'a.png', size: 12, contentType: 'image/png' }
+    const s = sanitizeApiStore({ history: [{ request: { id: 'h' }, status: 200, file: f }, { request: { id: 'h2' }, file: { name: 'b' } }] })
+    expect(s.history[0].file).toEqual(f)
+    expect(s.history[1].file).toBeUndefined()
   })
 })
 

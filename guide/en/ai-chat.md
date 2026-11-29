@@ -6,15 +6,19 @@ The left pane is the AI chat, the right pane is your terminals and hosts. The AI
 
 ## What you get
 
-- **Ops through conversation**: the AI can run commands, read logs, edit files, query databases and drive containers; results flow back into the conversation.
+- **Pick a role first**: the Agent button in the bottom bar, or `@` in the composer, switches between Development (default) and Ops. The role shapes the system prompt and working habits — see [Agents & subagents](agents.md).
+- **Work through conversation**: the AI can run commands, read logs, edit files, query databases and drive containers; results flow back into the conversation.
 - **Approval cards**: before executing, the AI shows the command, its impact and the risk. You approve, reject, or narrow it down to a read-only command.
-- **Execution plans**: multi-step work can be laid out as a plan you approve; you may also delete individual steps.
+- **Execution plans with progress**: multi-step work can be laid out as a plan you approve; you may also delete individual steps. A progress bar above the composer shows which step is running and which are done.
+- **Subagents**: parallel work runs in the background while the main chat continues; inspect them in the title bar, stop one or all.
 - **Rollback**: write operations must come with an undo command; the run log can replay it in one click.
 - **Run log**: time, host, command, exit code, duration and whether it was rejected — all recorded and exportable.
-- **Context management**: long sessions are compacted automatically; click the usage chip in the chat header to compact on demand; you can also reset or fork a session.
+- **Context management**: long sessions are compacted automatically; hover the context ring in the bottom bar for used / window / auto-compaction threshold; you can also reset or fork a session.
+- **Thinking depth**: every model offers off / low / medium / high, default per profile and overridable per session; "Off" sends no thinking parameter.
+- **Usage details**: the four bottom-bar metrics (tok/s, cache rate, total tokens, context) each explain themselves on hover — this request, cache hit / miss, request count and cost, context usage.
 - **Attachments**: drag in screenshots, paste images or attach log files.
 - **Skills / MCP / memory**: turn team conventions into Skills, wire external tools via MCP, save host facts as memory cards — the AI pulls them in when relevant.
-- **`@` references**: point the AI at a specific terminal, host or past session.
+- **Context references**: `#` points the AI at a specific terminal, host, past session or file; `@` switches roles.
 - **`!` prefix**: a line starting with `!` runs directly in the current terminal, bypassing the AI.
 - **Ask cards**: when the AI needs a decision it shows options (single or multi select) and continues after you choose.
 - **Send terminal output to the AI**: select output in the terminal and hand it over as context.
@@ -25,18 +29,19 @@ The left pane is the AI chat, the right pane is your terminals and hosts. The AI
 ## How to use it
 
 1. **Configure a model**: Settings → Model → enter your own API key (BYO Key), pick provider and model. Without a key no model request is ever sent.
-2. **Start a conversation**: type in the left pane; use `@` first so the AI knows which terminal or host to work on.
-3. **Read the approval card** before clicking allow. Write commands on production hosts require per-command confirmation.
-4. **Watch the run log**: check each command's result; on failure just ask the AI to dig in.
-5. **Wrap up**: revert the files changed this turn if needed, or export the session as a report.
+2. **Pick a role**: click the Agent button in the bottom bar and choose Development (default) or Ops; you can also switch with `@` later.
+3. **Start a conversation**: type in the left pane; switch to the target terminal or host first so the AI knows where to work.
+4. **Read the approval card** before clicking allow. Write commands on production hosts require per-command confirmation.
+5. **Watch the run log**: check each command's result; on failure just ask the AI to dig in.
+6. **Wrap up**: revert the files changed this turn if needed, or export the session as a report.
 
 ## Safety boundaries
 
-- The AI **never executes silently**: per-host approval by default, per-command confirmation on production, forced confirmation for dangerous commands.
+- The AI **never executes silently**: per-host approval by default, per-command confirmation on production, forced confirmation for dangerous commands. A role changes the way the AI works but never loosens these rules.
 - Secrets never reach the model: they are redacted before sending.
 - Dry-run mode lets you see what the AI intends to do before anything actually runs.
 - See [Security & settings](security.md).
 
 ## Related
 
-- [Terminal](terminal.md) · [Hosts & connections](hosts.md) · [Security & settings](security.md) · [Ops & troubleshooting](ops.md)
+- [Agents & subagents](agents.md) · [Terminal](terminal.md) · [Hosts & connections](hosts.md) · [Security & settings](security.md) · [Ops & troubleshooting](ops.md)

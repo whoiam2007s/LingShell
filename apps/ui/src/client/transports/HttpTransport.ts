@@ -25,7 +25,7 @@ export class HttpTransport implements AppClient {
   knownHosts: AppClient['knownHosts'] = { list: ni, decide: ni, acceptChanged: ni, remove: ni, importOpenSsh: ni }
   portForward: AppClient['portForward'] = { list: ni, start: ni, stop: ni, retry: ni, listSaved: ni, save: ni, setAutoStart: ni, deleteSaved: ni }
   layout: AppClient['layout'] = { get: ni, save: ni }
-  system: AppClient['system'] = { pickDirectory: ni, saveTextFile: ni, exportDiagnostics: ni, getUpdateStatus: ni, checkUpdate: ni, downloadUpdate: ni, installUpdate: ni, notify: async () => {}, appInfo: ni, openDir: ni, relaunch: async () => { location.reload() } }
+  system: AppClient['system'] = { pickDirectory: ni, pickFile: ni, saveTextFile: ni, exportDiagnostics: ni, getUpdateStatus: ni, checkUpdate: ni, downloadUpdate: ni, installUpdate: ni, notify: async () => {}, appInfo: ni, openDir: ni, relaunch: async () => { location.reload() } }
   audit: AppClient['audit'] = { listForSession: ni, listRecent: ni, restore: ni }
   history: AppClient['history'] = { list: ni, delete: ni, clear: ni, forTerminal: ni, deleteCommand: ni }
   fs: AppClient['fs'] = { listDir: ni, listDirByHost: ni, places: ni, remove: ni, deletePlan: ni, create: ni, rename: ni, openLocal: ni, showInFolder: ni, readText: ni, diffText: ni, writeText: ni, compare: ni, chmod: ni, pack: ni, backupDir: ni, restoreDir: ni, unpack: ni, search: ni, searchContent: ni, pastePlan: ni, paste: ni, stats: ni, checksum: ni, owners: ni, chown: ni, sudoAuth: ni, sudoForget: ni, editExternal: ni }
@@ -58,7 +58,7 @@ export class HttpTransport implements AppClient {
   gitBash: AppClient['gitBash'] = { status: ni, redetect: ni, pick: ni, clear: ni }
   modelProfiles: AppClient['modelProfiles'] = { test: ni, sessionModel: ni, setSessionModel: ni, setSessionThinking: ni, sessionThinking: ni }
   skills: AppClient['skills'] = { list: ni, listProject: ni, read: ni, save: ni, remove: ni, resetBuiltin: ni, setFlags: ni, pickImport: ni, inspect: ni, commitImport: ni, cancelImport: ni, openDir: ni }
-  agents: AppClient['agents'] = { list: ni, read: ni, save: ni, remove: ni, setEnabled: ni, openDir: ni, sessionAgent: ni, setSessionAgent: ni }
+  agents: AppClient['agents'] = { list: ni, read: ni, save: ni, remove: ni, restoreBuiltin: ni, setEnabled: ni, openDir: ni, sessionAgent: ni, setSessionAgent: ni }
   importer: AppClient['importer'] = { platforms: ni, scan: ni, commit: ni, openDir: ni }
   attachments: AppClient['attachments'] = { pickFiles: ni, pickDirs: ni, pickImages: ni, kinds: ni, imageFile: ni, clipboardPaths: ni, send: ni, image: ni, open: ni }
   ports: AppClient['ports'] = { list: ni, forwards: ni, forward: ni, stop: ni }
@@ -69,7 +69,7 @@ export class HttpTransport implements AppClient {
   hostChanges: AppClient['hostChanges'] = { list: ni }
   systemd: AppClient['systemd'] = { list: ni, status: ni, action: ni }
   memory: AppClient['memory'] = { list: ni, save: ni, remove: ni, consolidate: ni, consolidateApply: ni, consolidatePending: ni, consolidatePendingClear: ni }
-  subagent: AppClient['subagent'] = { list: ni }
+  subagent: AppClient['subagent'] = { list: ni, cancel: ni }
   // 后台任务表只在主进程内存里（本机）：远程 / 浏览器侧拿不到，按「没有」处理
   bg: AppClient['bg'] = { list: async () => [], cancel: ni }
   dashboard: AppClient['dashboard'] = { open: ni, close: ni, snapshot: ni, setSampling: ni, setInterval: ni }
@@ -92,7 +92,7 @@ export class HttpTransport implements AppClient {
   logMulti: AppClient['logMulti'] = { start: ni, poll: ni, stop: ni, search: ni }
   probe: AppClient['probe'] = { run: ni, cancel: ni }
   git: AppClient['git'] = { branchOf: ni, scanRepos: ni, scanReposRemote: ni, status: ni, diff: ni, stage: ni, commit: ni, suggest: ni, refs: ni, log: ni, show: ni, commitDiff: ni, stashes: ni, stashFiles: ni, stashDiff: ni, progress: ni, op: ni, blame: ni, readFile: ni, compare: ni, compareDiff: ni, changelog: ni, review: ni, remotes: ni, rebasePlan: ni }
-  api: AppClient['api'] = { load: ni, save: ni, send: ni, clearHistory: ni }
+  api: AppClient['api'] = { load: ni, save: ni, send: ni, cancelStream: ni, deleteFile: ni, clearHistory: ni }
   db: AppClient['db'] = { list: ni, save: ni, delete: ni, ping: ni, view: ni, explain: ni, query: ni, databases: ni, schemaTables: ni, schemaTable: ni, redisScan: ni, redisKey: ni, redisDel: ni, redisSet: ni, redisDelMany: ni, kill: ni, script: ni, backupPlan: ni, backupStart: ni, backupStatus: ni, backupCancel: ni, backupList: ni, backupDelete: ni, restore: ni, countObjects: ni, backupScheduleGet: ni, backupScheduleSave: ni, backupScheduleRun: ni }
   k8s: AppClient['k8s'] = { probe: ni, namespaces: ni, list: ni, text: ni, logs: ni, restart: ni, health: ni, openTerminal: ni, forward: ni, forwards: ni, stopForward: ni }
   diskUsage: AppClient['diskUsage'] = { level: ni, bigFiles: ni, common: ni, deleted: ni }

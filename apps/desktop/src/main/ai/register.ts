@@ -224,6 +224,7 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
     skillsRoot: join(paths.root, 'skills'),
     // Agent（角色）定义：按 id 现读（项目内目录随会话工作目录变化）；库在下面 registerAgents 里创建
     agentDef: (id, workDir) => agentsRef.current?.read(id, workDir) ?? Promise.resolve(undefined),
+    agentList: (workDir) => agentsRef.current?.list(workDir) ?? Promise.resolve([]),
     contextLimitTokens: () => AUTO_COMPACT_CAP,   // 实际阈值 = min(600K, 模型上下文窗口 × 60%)，见 dsh-controller compaction.ts
     contextResetSteps: () => sys().contextResetSteps,
     subagentTimeoutSec: () => sys().subagentTimeoutSec,
@@ -415,6 +416,9 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
   ipcMain.handle('agent:createSession', (_e, opts) => controller.createSession(opts))
   // 子代理列表（会话标题栏下拉）：某个会话派过哪些子代理、各自状态
   ipcMain.handle('subagent:list', (_e, sessionId: string) => controller.subagentsOf(String(sessionId ?? '')))
+  // 手动停止子代理：给 subagentId 就只停那一条，不传 = 停本会话所有子代理（不碰父会话 / 后台命令）
+  ipcMain.handle('subagent:cancel', (_e, sessionId: string, subagentId?: string) =>
+    controller.cancelSubagents(String(sessionId ?? ''), typeof subagentId === 'string' && subagentId ? subagentId : undefined))
   // 会话绑定的 Agent（角色）：选择 / 解绑 / 查询
   ipcMain.handle('agent:sessionAgent', (_e, sessionId: string) => controller.sessionAgent(String(sessionId ?? '')))
   ipcMain.handle('agent:setSessionAgent', (_e, sessionId: string, id?: string) =>
@@ -532,6 +536,8 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
     attach: () => { /* 库对象由返回值持有 */ }, openPath: (p) => shell.openPath(p),
     log: (lv, m, d) => log(lv, 'main', 'agents', m, d),
   })
+  // 内置角色（dev / ops）：首次启动生成，升级时只覆盖用户没改过的
+  void agentsRef.current.ensureBuiltins().catch((e) => log('warn', 'main', 'agents', `内置角色初始化失败：${String(e)}`))   // i18n-ignore 日志
 
   // 第三方导入：Claude Code / Codex / Cursor 的 agents / skills / MCP（只读对方目录，写我们自己的库）
   registerImport({

@@ -20,6 +20,8 @@ export function createIntegrationsIpc(): IntegrationsApi {
       load: () => window.electronAPI.invoke('api:load') as ReturnType<AppClient['api']['load']>,
       save: (s) => window.electronAPI.invoke('api:save', s) as ReturnType<AppClient['api']['save']>,
       send: (input) => window.electronAPI.invoke('api:send', input) as ReturnType<AppClient['api']['send']>,
+      cancelStream: (reqId) => window.electronAPI.invoke('api:cancelStream', reqId) as Promise<void>,
+      deleteFile: (path) => window.electronAPI.invoke('api:deleteFile', path) as Promise<void>,
       clearHistory: () => window.electronAPI.invoke('api:clearHistory') as Promise<void>,
     },
   }

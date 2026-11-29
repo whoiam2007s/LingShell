@@ -88,6 +88,8 @@ export interface PlanToolDeps {
   resolveHostKey(terminalId: string): string
   requestPlan?(req: PlanRequest): Promise<ApprovalAnswer>
   sessionIdOf?(agentId: string): string
+  /** 计划被批准（用户可能删过 / 改过步骤）：用来初始化计划进度条 */
+  onApproved?(sessionId: string, title: string, steps: PlanStep[]): void
   // 预演模式（只说不做）：不弹审批卡，步骤作为「方案步骤」回给界面（工具结果带 preview=true），不记入已批准计划
   isPreview?(sessionId: string): boolean
 }
@@ -138,6 +140,7 @@ export function planToolDef(deps: PlanToolDeps, book: PlanBook) {
       const approved = ans.steps ? sanitizeSteps(ans.steps).filter((s) => tids.has(s.terminal_id)) : steps
       if (!approved.length) throw new Error(tr('用户删掉了计划的全部步骤，等同拒绝'))
       book.approve(sessionId, approved.map((s) => ({ hostKey: deps.resolveHostKey(s.terminal_id), command: s.command, path: s.path })))
+      deps.onApproved?.(sessionId, title, approved)
       return JSON.stringify({
         approved: true, title, steps: approved,
         note: '计划已批准。请按顺序执行：无 path 的步骤用 exec_in_terminal，命令须与上面 steps 逐字一致；带 path 的步骤用 write_file 写该路径。'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果

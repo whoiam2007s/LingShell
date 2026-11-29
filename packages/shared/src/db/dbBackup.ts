@@ -7,9 +7,9 @@ import { PW_ENV, type DbConn, type DbKind } from './dbQuick.js'
 import { tr } from '../i18n/i18n.js'
 
 export const BACKUP_DECISION = 'db_backup'
-export const BACKUP_EXT: Record<DbKind, string> = { mysql: '.sql.gz', postgres: '.dump', redis: '.rdb.gz', mongo: '.archive.gz' }
-export const BACKUP_TOOL: Record<DbKind, string> = { mysql: 'mysqldump', postgres: 'pg_dump', redis: 'redis-cli', mongo: 'mongodump' }
-const NAME_RE = /^[A-Za-z0-9_.-]{1,64}-\d{8}-\d{6}(\.sql\.gz|\.dump|\.rdb\.gz|\.archive\.gz)$/
+export const BACKUP_EXT: Record<DbKind, string> = { mysql: '.sql.gz', postgres: '.dump', sqlite: '.db.gz', redis: '.rdb.gz', mongo: '.archive.gz' }
+export const BACKUP_TOOL: Record<DbKind, string> = { mysql: 'mysqldump', postgres: 'pg_dump', sqlite: 'gzip', redis: 'redis-cli', mongo: 'mongodump' }
+const NAME_RE = /^[A-Za-z0-9_.-]{1,64}-\d{8}-\d{6}(\.sql\.gz|\.dump|\.db\.gz|\.rdb\.gz|\.archive\.gz)$/
 export const isBackupName = (n: unknown): n is string => typeof n === 'string' && NAME_RE.test(n)
 // 目录：绝对路径或 ~ 开头，只允许常见字符（拼进 shell 前再 shq）
 export const isBackupDir = (d: unknown): d is string => typeof d === 'string' && /^(~|\/)[\w./@+-]{0,300}$/.test(d) && !/(^|\/)\.\.(\/|$)/.test(d)
@@ -71,6 +71,11 @@ function dumpArgv(c: DbConn, o: BackupOpts): string[] {
     ].join('\n')
     const sh = ['sh', '-c', shq(inner)]
     return c.via === 'docker' && c.container ? ['docker', 'exec', '-i', '${MONGO_PWD+-e MONGO_PWD}', shq(c.container), ...sh] : sh
+  } else if (c.kind === 'sqlite') {
+    // 单文件库：整库 gzip 一份就是完整备份（sqlite3 .backup 要额外写临时文件，塞不进这条管道；
+    // 更不能落到下面的 Redis 分支——那会连本机 6379 导出一份毫不相干的 rdb）
+    if (!c.file) throw new Error(tr('这个 SQLite 连接没有文件路径'))
+    a.push('gzip', '-c', shq(c.file))
   } else {
     // redis-cli 7.0 起 --rdb - 输出到 stdout
     a.push('redis-cli', '--no-auth-warning')
@@ -97,7 +102,8 @@ const dirExpr = (dir: string) => (dir === '~' ? '"$HOME"' : dir.startsWith('~/')
  */
 export function backupStartCommand(c: DbConn, o: BackupOpts, name: string): string {
   if (!isBackupName(name)) throw new Error(tr('非法的备份文件名'))
-  const writer = c.kind === 'postgres' || c.kind === 'mongo' ? 'cat' : 'gzip -c'   // pg_dump -Fc、mongodump --gzip 已经压缩过
+  // pg_dump -Fc、mongodump --gzip 已经压缩过；SQLite 的整库 gzip 也是
+  const writer = c.kind === 'postgres' || c.kind === 'mongo' || c.kind === 'sqlite' ? 'cat' : 'gzip -c'
   const job = [
     `{ ${dumpArgv(c, o).join(' ')}; echo $? > "$1.rc"; } 2>"$1.err" | ${writer} > "$1.part"`,
     'w=$?; r=$(cat "$1.rc" 2>/dev/null)',
@@ -162,12 +168,14 @@ export function parseBackupProbe(out: string): { dir: string; freeBytes?: number
   return { dir: line('dir') ?? '', ...(Number.isFinite(kb) && line('free') ? { freeBytes: kb * 1024 } : {}), tool: line('tool') === '1' }
 }
 
-/** 估算大小（未压缩）：MySQL 表数据 + 索引；PG 库 / 表的总大小；Redis 数据集内存 */
+/** 估算大小（未压缩）：MySQL 表数据 + 索引；PG 库 / 表的总大小；SQLite 页数 × 页大小；Redis 数据集内存 */
 export function backupEstimateSql(c: DbConn, o: BackupOpts): string | undefined {
   const lit = (s: string) => `'${s.replace(/'/g, "''")}'`
   const tl = o.tables?.length ? o.tables.map(lit).join(', ') : ''
   if (c.kind === 'mysql') return `SELECT COALESCE(SUM(data_length + index_length), 0) AS bytes FROM information_schema.TABLES WHERE table_schema = ${lit(o.database!)}${tl ? ` AND table_name IN (${tl})` : ''}`
   if (c.kind === 'postgres') return tl ? `SELECT COALESCE(SUM(pg_total_relation_size(c.oid)), 0) AS bytes FROM pg_class c WHERE c.relname IN (${tl})` : 'SELECT pg_database_size(current_database()) AS bytes'
+  // SQLite：整库就是文件，页数 × 页大小（不按表挑，单文件库没法只备份几张表）
+  if (c.kind === 'sqlite') return 'SELECT (SELECT page_count FROM pragma_page_count()) * (SELECT page_size FROM pragma_page_size()) AS bytes'
   return undefined
 }
 

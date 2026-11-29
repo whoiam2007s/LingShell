@@ -80,6 +80,7 @@ export function createAiIpc(): AiApi {
       read: (id, workDir) => window.electronAPI.invoke('agents:read', id, workDir) as ReturnType<AppClient['agents']['read']>,
       save: (input, old) => window.electronAPI.invoke('agents:save', input, old) as Promise<void>,
       remove: (id) => window.electronAPI.invoke('agents:remove', id) as Promise<void>,
+      restoreBuiltin: (id) => window.electronAPI.invoke('agents:restoreBuiltin', id) as Promise<void>,
       setEnabled: (id, on) => window.electronAPI.invoke('agents:setEnabled', id, on) as Promise<void>,
       openDir: () => window.electronAPI.invoke('agents:openDir') as Promise<void>,
       sessionAgent: (sid) => window.electronAPI.invoke('agent:sessionAgent', sid) as ReturnType<AppClient['agents']['sessionAgent']>,
@@ -123,6 +124,7 @@ export function createAiIpc(): AiApi {
     },
     subagent: {
       list: (sid) => window.electronAPI.invoke('subagent:list', sid) as ReturnType<AppClient['subagent']['list']>,
+      cancel: (sid, subagentId) => window.electronAPI.invoke('subagent:cancel', sid, subagentId) as ReturnType<AppClient['subagent']['cancel']>,
     },
     bg: {
       list: (sid) => window.electronAPI.invoke('bg:list', sid) as ReturnType<AppClient['bg']['list']>,

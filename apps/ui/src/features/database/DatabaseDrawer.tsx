@@ -66,6 +66,8 @@ export function DatabaseDrawer({ hostKey, onClose }: { hostKey: string; onClose:
   const [openDigest, setOpenDigest] = useState<number | null>(null)
   const [dbs, setDbs] = useState<DbDatabase[]>([])
   const [db, setDb] = useState('')
+  // 脚本跑完（可能是写了数据 / 改了结构）后 +1：让「表」「结构」这些页签重新取一次
+  const [dataRev, setDataRev] = useState(0)
 
   useEffect(() => {
     client.hosts.list().then(setHosts).catch(() => {})
@@ -199,12 +201,12 @@ export function DatabaseDrawer({ hostKey, onClose }: { hostKey: string; onClose:
       {flash && <div className="shrink-0 border-b border-[var(--color-border-subtle)] px-3 py-1 text-[11px] text-[var(--color-success)]">{flash}</div>}
       <div className="min-h-0 flex-1 overflow-auto" data-db-body={tab}>
         {visited.includes('query') && sqlKind && <div className={tab === 'query' ? 'h-full' : 'hidden'}><QueryPanel key={conn.id} conn={conn} db={db} version={ver} sql={sql} setSql={setSql} autoRun={autoRun} onClose={onClose} /></div>}
-        {visited.includes('schema') && sqlKind && <div className={tab === 'schema' ? 'h-full' : 'hidden'}><SchemaPanel key={conn.id} conn={conn} db={curDb} onQuery={queryThis} /></div>}
+        {visited.includes('schema') && sqlKind && <div className={tab === 'schema' ? 'h-full' : 'hidden'}><SchemaPanel key={conn.id} conn={conn} db={curDb} onQuery={queryThis} refresh={dataRev} /></div>}
         {visited.includes('keys') && !sqlKind && <div className={tab === 'keys' ? 'h-full' : 'hidden'}><RedisKeysPanel key={conn.id} conn={conn} db={db} prod={prod} /></div>}
         {tab === 'backup' ? (
           <BackupPanel key={`${conn.id}:${curDb}`} conn={{ ...conn, database: curDb || undefined }} prod={prod} />
         ) : tab === 'script' ? (
-          <ScriptPanel key={conn.id} conn={conn} db={db} prod={prod} version={ver} onClose={onClose} />
+          <ScriptPanel key={conn.id} conn={conn} db={db} prod={prod} version={ver} onClose={onClose} onRan={() => { setDataRev((n) => n + 1); load(true) }} />
         ) : !isView ? null : tab === 'bigkeys' && !res && !loading ? (
           <div className="space-y-2 px-3 py-3 text-[12px] text-[var(--color-text-secondary)]">
             <div className="flex items-start gap-1.5 text-[var(--color-warn)]"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />{tr('大 key 扫描（redis-cli --bigkeys）会 SCAN 整个库并对每个 key 取大小，key 多时耗时较长、对线上实例有额外压力（已加 -i 0.01 间隔）。建议在低峰期或从库上做。')}</div>

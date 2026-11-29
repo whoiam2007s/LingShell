@@ -24,7 +24,7 @@ const fmtMs = (ms: number) => (ms < 1000 ? `${ms} ms` : tr('{n} 秒', { n: (ms /
 // 数据库抽屉「脚本」页签：编写或导入 .sql，用户点「智能检测」才检查（规则检查，可再交给 AI 审查），执行前确认（有高危项要勾选，生产主机要输入连接名）。
 // 执行是写操作，走 db:script，记执行记录
 // db：上方「库」里切到的库（空 = 连接里配的），脚本在这个库上执行
-export function ScriptPanel({ conn, db, prod, version, onClose }: { conn: DbConn; db: string; prod: boolean; version: string; onClose: () => void }) {
+export function ScriptPanel({ conn, db, prod, version, onClose, onRan }: { conn: DbConn; db: string; prod: boolean; version: string; onClose: () => void; onRan?: () => void }) {
   const [src, setSrc] = useState(() => localStorage.getItem(DRAFT(conn.id)) ?? '')
   const [tx, setTx] = useState(true)
   const [chk, setChk] = useState<{ r: ScriptCheck; src: string; tx: boolean }>()
@@ -72,7 +72,7 @@ export function ScriptPanel({ conn, db, prod, version, onClose }: { conn: DbConn
   const openConfirm = () => { if (readonly) { void run(); return } setAsk(checkScript(conn.kind, src, useTx)); setAck(false); setTyped('') }
   const run = async () => {
     setAsk(null); setRunning(true); setRes(undefined); setErr('')
-    try { setRes(await client.db.script(conn.id, src, useTx, prod, db || undefined)) } catch (e) { setErr(errText(e)) } finally { setRunning(false) }
+    try { setRes(await client.db.script(conn.id, src, useTx, prod, db || undefined)); onRan?.() } catch (e) { setErr(errText(e)) } finally { setRunning(false) }
   }
 
   const dangers = ask?.findings.filter((f) => f.level === 'danger') ?? []

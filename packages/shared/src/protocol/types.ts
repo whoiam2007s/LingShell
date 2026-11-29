@@ -351,6 +351,8 @@ export interface SystemSettings {
   terminalFailHint?: boolean
   // AI 一轮跑完 / 出错且窗口不在前台时发系统通知（用户主动停止的不发）。缺省开
   aiDoneNotify?: boolean
+  // 界面动效（计划条 / 推理等级滑杆的粒子动画）：缺省开。关掉后只保留静态渐变，不跟系统「减少动画」设置走
+  uiEffects?: boolean
   // 声音提醒：任务完成 / 等待你确认或交互时各响一种提示音（默认开，可单独关掉）
   notifySound?: boolean
   // 系统提示：任务完成 / 等待你确认或交互时弹系统通知（默认开，可单独关掉）
@@ -410,6 +412,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   keybindings: {},
   commandRules: [],
   uiTheme: 'dark', uiThemeDark: 'dark', uiThemeLight: 'light', uiZoom: 1, iconSize: 'small',
+  uiEffects: true,
   updateSkipVersion: '',
 }
 
@@ -528,25 +531,28 @@ export const THINKING_WIRE_MODEL: ThinkingModelRule[] = [
   // 拿不准就回退厂商级（宁可在界面上多显示几档，也不瞎置灰）。,   // i18n-ignore 代码内注释
 ]
 
-/** 该「厂商 + 模型」认不认思考档位；模型名不传 = 只看厂商级表 */
-export const thinkingWireMapOf = (provider: string, model?: string): Partial<Record<ThinkingLevel, string | null>> | undefined => {
-  if (model) {
-    for (const r of THINKING_WIRE_MODEL) if (r.provider === provider && r.model.test(model)) return r.map
-  }
-  return THINKING_WIRE[provider]
-}
+/**
+ * 未在厂商级表里登记的提供商（openai-compatible / anthropic / 火山方舟 / 混元 …）：
+ * 按 OpenAI 官方 reasoningEffort 词汇发（低/中/高 → low/medium/high，关 → 不发参数）。
+ * 用户要求「所有模型都支持思考深度选择、按官方定义发参数」，所以不再按模型名判断是否支持。
+ */
+const THINKING_WIRE_FALLBACK: Partial<Record<ThinkingLevel, string | null>> = { off: null, low: 'low', medium: 'medium', high: 'high' }
 
-/** 该「厂商 + 模型」界面上能选的档位（按 关 / 低 / 中 / 高 顺序）；空数组 = 不支持思考深度 */
-export const thinkingLevelsOfModel = (provider: string, model?: string): ThinkingLevel[] => {
-  const map = thinkingWireMapOf(provider, model)
-  return map ? THINKING_LEVELS.filter((lv) => lv in map) : []
-}
+/**
+ * 该「厂商 + 模型」的档位映射。厂商级表优先（已核对的厂商用各自的线上值），
+ * 其余一律回退 THINKING_WIRE_FALLBACK。
+ * 模型级规则 THINKING_WIRE_MODEL 保留作资料，不再参与判断 —— 界面上所有模型都给出四档。
+ */
+export const thinkingWireMapOf = (provider: string, _model?: string): Partial<Record<ThinkingLevel, string | null>> =>
+  THINKING_WIRE[provider] ?? THINKING_WIRE_FALLBACK
 
-/** 该「厂商 + 模型」有没有可选的思考档位（只有「关」不算） */
-export const thinkingSupportedModel = (provider: string, model?: string): boolean =>
-  thinkingLevelsOfModel(provider, model).some((lv) => lv !== 'off')
+/** 所有模型都给四档（界面不再置灰）；实际发什么值见 thinkingWireOfModel */
+export const thinkingLevelsOfModel = (_provider: string, _model?: string): ThinkingLevel[] => THINKING_LEVELS
 
-/** 档位 → 实际派发值（按模型查）；null = 支持但不发参数；undefined = 这一档不支持 / 没选档位 */
+/** 所有模型都显示思考档位 */
+export const thinkingSupportedModel = (_provider: string, _model?: string): boolean => true
+
+/** 档位 → 实际派发值；null = 支持但不发参数；undefined = 没选档位 */
 export function thinkingWireOfModel(provider: string, model: string | undefined, level?: ThinkingLevel): string | null | undefined {
   if (!level) return undefined
   return thinkingWireMapOf(provider, model)?.[level]
@@ -595,6 +601,28 @@ export interface ApprovalAnswer { decision: 'allow' | 'deny'; note?: string; com
 export interface PlanStep { terminal_id: string; command: string; purpose?: string; path?: string }
 // 计划卡展示用：附主机标识与危险标记（危险步骤卡上标红）
 export interface PlanStepView extends PlanStep { hostKey: string; dangerous: boolean }
+
+// 计划进度（propose_plan 批准后，输入框上方的分段进度条）
+export type PlanStepStatus = 'pending' | 'active' | 'done'
+export type PlanProgressStatus = 'active' | 'done'
+export interface PlanProgressStep {
+  index: number
+  command: string
+  purpose?: string
+  status: PlanStepStatus
+  /** 这一步失败了（颜色仍按 done 显示，tooltip / 卡片标失败） */
+  failed?: boolean
+  note?: string
+}
+export interface PlanProgress {
+  planId: string
+  sessionId: string
+  title: string
+  steps: PlanProgressStep[]
+  status: PlanProgressStatus
+  startedAt: number
+  updatedAt: number
+}
 
 export type AuthDecision =
   | { kind: 'allow' }
@@ -903,6 +931,12 @@ export interface AgentView {
   skills?: string[]
   /** 来自项目仓库 / 第三方工具（Claude、Codex）：默认不启用，启用前要用户确认 */
   external: boolean
+  /** 随应用内置（dev / ops）：不能删除，只能「恢复默认」 */
+  builtin?: boolean
+  /** 内置角色的内置版本 hash（用于判断用户是否改过、升级时要不要覆盖） */
+  builtinHash?: string
+  /** 内置角色被用户改过（与当前内置版本不同） */
+  modified?: boolean
   error?: string
 }
 
@@ -1111,6 +1145,8 @@ export interface SubagentView {
   task: string
   permission: 'read' | 'write'
   status: 'running' | 'done' | 'blocked' | 'failed'
+  /** 用户手动停止 / 随主会话停止：status 仍记 failed，界面显示「已停止」而不是「失败」 */
+  cancelled?: boolean
   startedAt: string
   elapsedMs?: number
   summary?: string

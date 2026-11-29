@@ -12,7 +12,7 @@
 
 - 技术栈：Electron 40 + React 19 + xterm.js 6 + node-pty + ssh2 + Tailwind v3 + Vite 8 + Turborepo。
 - AI 引擎：**DeepSeek Harness（`@deepseek-ai/dsh-*` 0.2.1-rc.2）进程内嵌**，封装在 `packages/dsh-controller`。CodeWhale 已完全退出运行路径，相关记忆只作历史背景。
-- 当前版本 0.1.x（早期版本，接口/配置可能变）。平台优先 Windows。
+- 当前版本 0.2.0（早期版本，接口/配置可能变）；从 0.2.0 起明确定位**研发 / 运维两种角色**（内置「开发（默认）」「运维」Agent）。平台优先 Windows。
 
 ## 常用命令
 

@@ -1,10 +1,12 @@
 // Agent（角色）：一份 <name>.md = frontmatter（name/description/model/tools/permission）+ 正文（系统提示）。
-// 与会话绑定后：正文进系统提示、tools 收窄工具集、permission 决定子代理能不能写。
+// 与会话绑定后：正文进系统提示。tools / permission 字段保留兼容旧 AGENT.md，当前不改变主会话权限
+// （agentToolDeny 永远放行；子代理的读写权限由 spawn_subagent 的 permission 参数决定）。
 // 来源：用户级 <数据目录>/agents/（可编辑）、项目内 .lingshell/agents/、以及 Claude Code / Codex 的 agents 目录（只读兼容）。
 // 项目内与第三方来源属于「仓库内容」，默认不启用，用户在设置里勾选后才注入。
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join, sep } from 'node:path'
 import { tr } from '@lingshell/shared'
+import { BUILTIN_AGENTS, BUILTIN_AGENT_NAMES, builtinAgentOf, bodyHash } from './builtinAgents.js'
 
 export type AgentOrigin = 'user' | 'project' | 'claude' | 'codex'
 export type AgentPermission = 'read' | 'write'
@@ -37,8 +39,16 @@ export interface AgentDef extends AgentMeta {
   modelInvocable?: boolean
   /** 内容来自仓库 / 别人的工具：默认关，启用前提示确认 */
   external: boolean
+  /** 随应用内置（dev / ops）：不能删除，只能「恢复默认」；始终启用 */
+  builtin?: boolean
+  /** 内置版本正文指纹（升级时判断用户改过没有） */
+  builtinHash?: string
+  /** 内置角色被改过（当前正文 ≠ 内置正文） */
+  modified?: boolean
   error?: string
 }
+
+type AgentState = { enabled?: boolean; builtinHash?: string }
 
 const ORIGIN_DIRS: { origin: AgentOrigin; rel: string[] }[] = [
   { origin: 'project', rel: ['.lingshell', 'agents'] },
@@ -134,8 +144,8 @@ export function agentToolDeny(_name: string, _tools?: string[]): string | undefi
 }
 
 export function buildAgentSection(def: AgentDef): string {
-  const cap = def.tools?.length ? `\n${tr('可用工具仅限：{list}（调用其它工具会被拒绝）。', { list: def.tools.join(', ') })}` : ''
-  return `${tr('## 当前 Agent：{name}', { name: def.name })}\n${def.description}\n${cap}\n\n${def.body}`
+  // tools 白名单已停用（agentToolDeny 永远放行）：不再往系统提示里写「可用工具仅限…」，否则模型会以为自己被限制
+  return `${tr('## 当前 Agent：{name}', { name: def.name })}\n${def.description}\n\n${def.body}`
 }
 
 async function mdFiles(dir: string): Promise<string[]> {
@@ -159,16 +169,64 @@ export class LocalAgents {
 
   private get stateFile(): string { return join(this.root, '.agents.json') }
 
-  private async state(): Promise<Record<string, { enabled?: boolean }>> {
+  private async state(): Promise<Record<string, AgentState>> {
     try {
       const raw = JSON.parse(await readFile(this.stateFile, 'utf8')) as unknown
-      return raw && typeof raw === 'object' ? (raw as Record<string, { enabled?: boolean }>) : {}
+      return raw && typeof raw === 'object' ? (raw as Record<string, AgentState>) : {}
     } catch { return {} }
   }
 
-  private async saveState(s: Record<string, { enabled?: boolean }>): Promise<void> {
+  private async saveState(s: Record<string, AgentState>): Promise<void> {
     await mkdir(this.root, { recursive: true })
     await writeFile(this.stateFile, JSON.stringify(s, null, 2), 'utf8')
+  }
+
+  /**
+   * 首次启动 / 版本升级：生成内置角色（dev / ops）。
+   * 只有「记录过指纹且正文没变」才认为是随应用发布的版本、可以跟随升级覆盖；
+   * 没记录（老版本 / 用户手写同名文件）或对不上 = 用户改过，绝不覆盖。
+   */
+  async ensureBuiltins(): Promise<void> {
+    await mkdir(this.root, { recursive: true })
+    const st = await this.state()
+    const next = { ...st }
+    let dirty = false
+    for (const b of BUILTIN_AGENTS) {
+      const file = join(this.root, `${b.name}.md`)
+      const want = buildAgentMd({ name: b.name, description: b.description, version: b.version }, b.body)
+      let cur: string | undefined
+      try { cur = await readFile(file, 'utf8') } catch { cur = undefined }
+      if (cur === undefined) {
+        await writeFile(file, want, 'utf8')
+        next[b.name] = { ...(next[b.name] ?? {}), builtinHash: bodyHash(b.body) }
+        dirty = true
+        continue
+      }
+      const p = parseAgentMd(cur)
+      const curBody = p.ok ? p.body : ''
+      const recorded = next[b.name]?.builtinHash
+      if (!recorded || bodyHash(curBody) !== recorded) continue
+      const nextHash = bodyHash(b.body)
+      if (curBody.trim() !== b.body.trim()) {
+        await writeFile(file, want, 'utf8')
+        dirty = true
+      }
+      if (recorded !== nextHash) {
+        next[b.name] = { ...(next[b.name] ?? {}), builtinHash: nextHash }
+        dirty = true
+      }
+    }
+    if (dirty) await this.saveState(next)
+  }
+
+  /** 恢复默认：覆盖成当前内置版本（用户改动会丢，调用方负责确认） */
+  async restoreBuiltin(id: string): Promise<void> {
+    const b = builtinAgentOf(id)
+    if (!b) throw new Error(tr('只有内置角色可以恢复默认'))
+    await mkdir(this.root, { recursive: true })
+    await writeFile(join(this.root, `${b.name}.md`), buildAgentMd({ name: b.name, description: b.description, version: b.version }, b.body), 'utf8')
+    const st = await this.state()
+    await this.saveState({ ...st, [b.name]: { ...(st[b.name] ?? {}), builtinHash: bodyHash(b.body) } })
   }
 
   private dirs(workDir?: string): { origin: AgentOrigin; dir: string }[] {
@@ -211,7 +269,14 @@ export class LocalAgents {
 
     for (const a of await this.scan(this.root, 'user')) {
       if (a.error) { out.push(a); continue }
-      const def: AgentDef = { ...a, id: a.name, enabled: st[a.name]?.enabled ?? true }
+      const b = builtinAgentOf(a.name)
+      const recorded = st[a.name]?.builtinHash
+      const def: AgentDef = {
+        ...a, id: a.name,
+        // 内置角色始终启用：它是「任何时候都有一个角色在生效」的落点，不能被关掉
+        enabled: b ? true : (st[a.name]?.enabled ?? true),
+        ...(b ? { builtin: true, builtinHash: recorded, modified: bodyHash(a.body) !== bodyHash(b.body) } : {}),
+      }
       byName.set(def.name, def)
       out.push(def)
     }
@@ -246,6 +311,7 @@ export class LocalAgents {
 
   async save(input: AgentMeta & { body: string }, old?: string): Promise<void> {
     const name = input.name.trim()
+    if (old && BUILTIN_AGENT_NAMES.has(old) && name !== old) throw new Error(tr('内置角色不能改名'))
     if (!AGENT_NAME.test(name) || name.length > 64) throw new Error(tr('name 只能用小写字母、数字和连字符（≤64 字）'))
     if (!input.description.trim()) throw new Error(tr('请填写描述（AI 靠它判断什么时候用这个 Agent）'))
     const file = join(this.root, `${name}.md`)
@@ -264,6 +330,7 @@ export class LocalAgents {
 
   async remove(id: string): Promise<void> {
     if (id.includes('@')) throw new Error(tr('外部来源的 Agent 只能停用，不能删除（请在原目录里删）'))
+    if (BUILTIN_AGENT_NAMES.has(id)) throw new Error(tr('内置角色不能删除；改坏了用「恢复默认」'))
     await rm(join(this.root, `${id}.md`), { force: true })
     const st = await this.state()
     if (st[id]) { const next = { ...st }; delete next[id]; await this.saveState(next) }

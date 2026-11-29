@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { AppEvent, ItemKind, ItemStatus, ToolCallInfo, TodoItem, PlanStepView, ApprovalTarget, McpCallView, TurnTimes, MsgAttachment, TurnAttachment } from '@lingshell/shared'
+import type { AppEvent, ItemKind, ItemStatus, ToolCallInfo, TodoItem, PlanStepView, ApprovalTarget, McpCallView, TurnTimes, MsgAttachment, TurnAttachment, PlanProgress } from '@lingshell/shared'
 import { tr } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { logger } from '../../lib/logger.js'
@@ -102,6 +102,8 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
   const resetPendingRef = useRef<Map<string, { steps: number; compactions: number; summary: string }>>(new Map())
   // sessionId → (turnId → 该轮时间点)，来自 agent:turnTiming（实时与历史回放都有；旧会话可能没有）
   const timesRef = useRef<Map<string, Map<string, TurnTimes>>>(new Map())
+  // sessionId → 当前计划进度（propose_plan 批准后；null = 已清除 / abandon）
+  const planRef = useRef<Map<string, PlanProgress | null>>(new Map())
   // 用户中断过的 turnId：其迟到的 end 只用来放行排队消息，不清 busy、不出错误气泡（中断时已本地标记）
   const abortedRef = useRef<Set<string>>(new Set())
   // 已点停止、但 turnStarted 还没到（没法按 turnId 标记）：turn 一旦开始就立刻中断
@@ -328,6 +330,10 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
         }
         case 'agent:contextUsage':
           usageRef.current.set(e.sessionId, { inputTokens: e.inputTokens, limit: e.limit, ...(e.window ? { window: e.window } : {}), ...(e.compactAt ? { compactAt: e.compactAt } : {}) })
+          rerender()
+          break
+        case 'agent:planProgress':
+          planRef.current.set(e.sessionId, e.progress)
           rerender()
           break
         case 'agent:turnStats':
@@ -578,6 +584,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     pendingRef.current.delete(sid)
     turnIdRef.current.delete(sid)
     timesRef.current.delete(sid)
+    planRef.current.delete(sid)
     stopReqRef.current.delete(sid)
     rerender()
   }
@@ -665,6 +672,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     usage: usageRef.current.get(activeSessionId),
     stats: statsRef.current.get(activeSessionId),
     turnTimes: timesRef.current.get(activeSessionId),
+    planProgress: planRef.current.get(activeSessionId) ?? null,
     send,
     sendTo,
     regenerate,

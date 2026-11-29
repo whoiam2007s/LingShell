@@ -12,7 +12,7 @@ const SUBS: [Sub, string][] = [['data', tk('数据')], ['columns', tk('字段')]
 
 // 数据库抽屉「结构」页签：左边当前库的表 / 视图（可筛选），右边选中表的字段、索引、建表语句（MySQL SHOW CREATE；PG 由字段 + 约束 + 索引拼出）。
 // 「查前 100 行」把 SELECT 填进「查询」页签并执行
-export function SchemaPanel({ conn, db, onQuery }: { conn: DbConn; db: string; onQuery: (sql: string) => void }) {
+export function SchemaPanel({ conn, db, onQuery, refresh = 0 }: { conn: DbConn; db: string; onQuery: (sql: string) => void; refresh?: number }) {
   const pg = conn.kind === 'postgres'
   const [list, setList] = useState<DbTable>()
   const [err, setErr] = useState('')
@@ -41,7 +41,7 @@ export function SchemaPanel({ conn, db, onQuery }: { conn: DbConn; db: string; o
     if (sub !== 'data' || !pick) return
     setDres(undefined)
     loadData(pick, 0, dpage.limit)
-  }, [sub, dkey])
+  }, [sub, dkey, refresh])
   const needDb = conn.kind === 'mysql' && !db
 
   useEffect(() => {
@@ -50,7 +50,7 @@ export function SchemaPanel({ conn, db, onQuery }: { conn: DbConn; db: string; o
     let alive = true
     client.db.schemaTables(conn.id, db).then((t) => { if (alive) setList(t) }, (e) => { if (alive) setErr(errText(e)) })
     return () => { alive = false }
-  }, [conn.id, db])
+  }, [conn.id, db, refresh])
   useEffect(() => {
     if (!pick) return
     let alive = true

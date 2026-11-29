@@ -115,6 +115,8 @@ export interface AiApi {
     read(id: string, workDir?: string): Promise<import('../types.js').AgentView | null>
     save(input: import('../types.js').AgentInput, oldName?: string): Promise<void>
     remove(id: string): Promise<void>
+    /** 内置角色（dev / ops）：把改过的内容恢复成随应用内置的版本 */
+    restoreBuiltin(id: string): Promise<void>
     setEnabled(id: string, enabled: boolean): Promise<void>
     openDir(): Promise<void>
     sessionAgent(sessionId: string): Promise<{ agentId?: string; pending: boolean }>
@@ -173,6 +175,8 @@ export interface AiApi {
   // 子代理：某个会话派过哪些（会话标题栏下拉里显示；新的在前）
   subagent: {
     list(sessionId: string): Promise<import('../../protocol/types.js').SubagentView[]>
+    /** 用户手动停止：停掉该会话的子代理（给 subagentId 就只停那一条）；返回实际停掉的条数 */
+    cancel(sessionId: string, subagentId?: string): Promise<number>
   }
   // 后台任务（start_background 起的）：该会话**还在跑**的（状态条 / 任务面板用；跑完即从列表移除）
   bg: {

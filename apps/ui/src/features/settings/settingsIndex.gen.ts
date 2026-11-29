@@ -29,7 +29,7 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   "tab": "model",
   "kind": "row",
   "label": "思考深度",
-  "tip": "控制模型思考多少：关 = 让模型完全不思考（最快最省）；低 = 少想一点，高 = 想得更久但更慢更贵。灰掉的档位是该厂商没有公开这一档，选了也不会发参数。"
+  "tip": "控制模型思考多少：关 = 让模型完全不思考（最快最省）；低 = 少想一点，高 = 想得更久但更慢更贵。所有模型都提供这四档；参数按各厂商官方定义发送（未登记的厂商用 OpenAI 的 reasoningEffort 词汇），端点不支持时可能忽略该参数。"
  },
  {
   "tab": "model",
@@ -662,6 +662,14 @@ export const SETTINGS_INDEX: SettingEntry[] = [
   "label": "图标大小",
   "section": "外观",
   "hint": "只放大按钮和活动栏的图标，文字不变"
+ },
+ {
+  "tab": "general",
+  "kind": "row",
+  "label": "界面动效",
+  "section": "外观",
+  "hint": "计划进度条、推理等级滑杆的粒子动画",
+  "tip": "关掉后这些地方只显示静态渐变，不再有粒子动画。由这里的开关决定，不跟随系统「减少动画」设置。"
  },
  {
   "tab": "general",

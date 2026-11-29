@@ -30,6 +30,7 @@ export function registerAgents(d: AgentsIpcDeps): LocalAgents {
     return lib.save(i, typeof old === 'string' && old ? old : undefined)
   })
   d.handle('agents:remove', (_e, id) => lib.remove(str(id, 'Agent')))
+  d.handle('agents:restoreBuiltin', (_e, id) => lib.restoreBuiltin(str(id, 'Agent')))
   d.handle('agents:setEnabled', (_e, id, on) => lib.setEnabled(str(id, 'Agent'), on === true))
   d.handle('agents:openDir', async () => {
     await mkdir(d.root, { recursive: true })

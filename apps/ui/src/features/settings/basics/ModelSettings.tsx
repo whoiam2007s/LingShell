@@ -185,7 +185,7 @@ function ProfileForm({ form, setForm, onCreate, onAutoSave, onBack, err }: {
                 ? tr('不发思考参数（关闭思考）')
                 : tr('实际发送：{wire}', { wire: thinkingWireOfModel(form.provider, form.model, form.thinking ?? 'off') ?? '' }))
             : tr('该厂商不支持')}
-          tip={tr('控制模型思考多少：关 = 让模型完全不思考（最快最省）；低 = 少想一点，高 = 想得更久但更慢更贵。灰掉的档位是该厂商没有公开这一档，选了也不会发参数。')}>
+          tip={tr('控制模型思考多少：关 = 让模型完全不思考（最快最省）；低 = 少想一点，高 = 想得更久但更慢更贵。所有模型都提供这四档；参数按各厂商官方定义发送（未登记的厂商用 OpenAI 的 reasoningEffort 词汇），端点不支持时可能忽略该参数。')}>
           <div className="flex items-center gap-1">
             {THINKING_LEVELS.map((lv) => (
               <button key={lv} data-thinking={lv} disabled={!thinkingLevelsOfModel(form.provider, form.model).includes(lv)}

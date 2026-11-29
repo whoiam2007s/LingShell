@@ -13,10 +13,28 @@ import { isSkillName } from './skillFile.js'
 import type { AuthLevel, HostEnv, FleetHost, FleetRow, MemoryScope, AiReviewResult } from '@lingshell/shared'
 import { resolveFleetTargets, summarizeFleet, clampInt, FLEET_MAX_HOSTS, FLEET_DEFAULT_TIMEOUT_SEC, FLEET_MAX_TIMEOUT_SEC, FLEET_DECISION, MEMORY_CATEGORIES, normalizeQuickProposal, runbookFromProposal, tr, tk, describeSettings, readSetting, specOf, validateSetting, APP_SETTING_SPECS, AI_CONFIG_KINDS, AI_CONFIG_KIND_LABEL, AI_CONFIG_KIND_HINT, isAiConfigKind, checkSkillInput, checkDbConnInput, checkModelProfileInput, checkMcpServerInput, summarizeEntity, maskedNote, type AiConfigKind, type SkillDraft, type ModelProfileDraft, type McpDraft } from '@lingshell/shared'
 import type { DbConn } from '@lingshell/shared'
-import { checkSubagentTask, parseToolList, type SubagentResult } from './subagent.js'
+import { checkSubagentTask, parseToolList } from './subagent.js'
+import type { PlanAction } from './planProgress.js'
 import { unifiedDiff } from './diff.js'
 import { withRedaction, type SecretsFn } from './redaction.js'
 import { wireOf, type SecretVault } from './secretVault.js'
+
+/** 后台子代理的状态快照（check_background 返回给模型） */
+export interface AgentJobView {
+  jobId: string
+  kind: 'agent'
+  title: string
+  status: 'running' | 'done' | 'blocked' | 'failed'
+  runningSec: number
+  permission: 'read' | 'write'
+  /** 最近在调什么工具 / 最近写的一行字（轮询时看它是不是还活着） */
+  lastTool?: string
+  lastLine?: string
+  /** 已经记了多少步（最多 50） */
+  steps: number
+  summary?: string
+  error?: string
+}
 
 // 只依赖形状不依赖实现，便于测试注入假对象
 export interface TerminalLike {
@@ -126,6 +144,7 @@ export interface TerminalToolDeps {
   configEntities?: ConfigEntityIO
   /**
    * 子代理：主代理派一个单一任务出去，独立会话跑完只回传结构化总结（见 subagent.ts）。
+   * 已后台化：建好会话立即返回 jobId，跑完由观察者叫醒主会话。
    * 缺省 = 不提供 spawn_subagent 工具。
    */
   spawnSubagent?(req: {
@@ -137,7 +156,11 @@ export interface TerminalToolDeps {
     title?: string
     permission: 'read' | 'write'
     parentSessionId: string
-  }): Promise<SubagentResult>
+  }): Promise<{ jobId: string; title: string; sessionId: string }>
+  /** 查后台子代理的状态（check_background 用）；不是子代理 / 查不到返回 undefined */
+  checkAgentJob?(jobId: string): AgentJobView | undefined
+  /** 计划进度（update_plan_progress 工具用）：返回给模型的进度快照 */
+  updatePlanProgress?(sessionId: string, action: PlanAction, step?: number, note?: string): Promise<unknown>
   // sessionId：主进程据此判断是不是无人值守会话（巡检）：无人值守时临时连接遇到未知指纹直接失败，不弹确认框
   runOnHosts?(hosts: FleetHost[], command: string, timeoutMs: number, signal?: AbortSignal, sessionId?: string): Promise<FleetRow[]>
   isReadOnly?(command: string): boolean
@@ -1233,18 +1256,27 @@ export function terminalToolDefs(deps: TerminalToolDeps) {
     },
     {
       name: 'check_background',
-      description: '查询 start_background 启动的后台任务：status=running/finished/cancelled/unknown，finished 时带 exit_code，'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
-        + '并返回日志末尾 80 行。会先在远端等任务结束最多 wait_seconds 秒（默认 30，任务结束立即返回），'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
-        + '**只等一次**：没等到就别连珠炮式轮询（每次都是完整请求，历史里全是没有信息量的记录），结束这一轮说明「在后台跑，完成会自动通知」即可。需该主机的读取授权。'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
-        + '须在启动该任务的同一主机的终端上查询。',   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+      description: '查询后台任务：start_background 起的命令（status=running/finished/cancelled/unknown，finished 时带 exit_code 与日志末尾 80 行），'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        + '或 spawn_subagent 派出的后台子代理（status=running/done/blocked/failed，带最近一步与总结）。'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        + '会先在远端等命令任务结束最多 wait_seconds 秒（默认 30，任务结束立即返回），**只等一次**：没等到就别连珠炮式轮询'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        + '（每次都是完整请求，历史里全是没有信息量的记录），结束这一轮说明「在后台跑，完成会自动通知」即可。需该主机的读取授权。'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        + '命令任务须在启动该任务的同一主机的终端上查询（terminal_id 必填）；子代理任务不需要终端，terminal_id 可省略。',   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
       parameters: {
-        terminal_id: str(`${TID_DESC}；要与启动时同一主机`), job_id: str('start_background 返回的 job_id'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
-        wait_seconds: optInt('最多等待任务结束的秒数，默认 30（受命令超时限制，会自动收紧）'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        terminal_id: optStr(`${TID_DESC}；命令任务必填（要与启动时同一主机），子代理任务可省略`),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        job_id: str('start_background 或 spawn_subagent 返回的 job_id'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        wait_seconds: optInt('最多等待任务结束的秒数，默认 30（受命令超时限制，会自动收紧；仅对命令任务生效）'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
       },
       output: textOut,
       async execute(args: any, exec: any) {
-        if (!isJobId(args.job_id)) throw new Error(tr('非法 job_id：{id}（应为 start_background 返回的 16 位 hex）', { id: String(args.job_id) }))
+        if (!isJobId(args.job_id)) throw new Error(tr('非法 job_id：{id}（应为 16 位 hex）', { id: String(args.job_id) }))
         userOverride(exec)
+        // 后台子代理没有终端：先在内存表里查，命中就直接返回状态
+        const agentJob = deps.checkAgentJob?.(args.job_id)
+        if (agentJob) {
+          deps.audit({ sessionId: sidOf(exec), terminalId: 'local', command: `check_background ${args.job_id}（子代理）`, decision: 'read_allowed' })   // i18n-ignore 执行记录文案
+          return JSON.stringify(agentJob)
+        }
+        if (!args.terminal_id) throw new Error(tr('查后台命令要提供 terminal_id；子代理任务不需要'))
         // 等待不能超过本次命令的超时（留 10 秒余量），否则命令被截断、拿不到状态
         const timeoutMs = deps.execTimeoutMs?.()
         const cap = Math.max(0, Math.floor((timeoutMs ?? 50_000) / 1000) - 10)
@@ -1695,7 +1727,7 @@ export function terminalToolDefs(deps: TerminalToolDeps) {
     },
     {
       name: 'spawn_subagent',
-      description: '把一个**单一、明确**的子任务派给子代理：它用独立会话去做，只把结构化总结交回来。子代理不能跟你或用户交互、不能删除东西、不能再派子代理——它遇到需要拍板的事会返回 status=blocked 并带回问题，由你决定换做法还是去问用户。**必须是一个能独立完成的单一子任务：单一功能、短时间内做得完、尽量不跨模块**（跨模块的大改自己拆开、分几次派）。**适合派**：① 写代码类——改一个功能涉及的一批文件、跑测试/构建并修到通过、按某个思路重构一个模块、查清一个模块的实现（用 permission=write）；② 多台机器重复同一套检查、翻多个目录找线索、跑一段耗时命令（用缺省 permission=read）。**别派**：单条命令或单个文件的连续小修（自己做更快）；目标还没定、必须边看边决定的探索（先把范围定下来再派）；一次要改好几个模块的大重构（拆成几个子任务分别派）。写 task 时：① 目标终端要写清 id（如 term_28ae，从「当前终端」段取），只写主机名不算；② 当前没有合适的终端就让它先 create_terminal 新开一个（会自动 cd 到会话工作目录）；③ 只读子代理（permission=read，缺省）只能用查看类命令（cat / ls / grep / ps / df / systemctl status / nginx -v…），要改文件 / 跑测试 / 改系统状态用 permission=write——首次会弹一张授权卡，之后本会话内不再问。',   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+      description: '把一个**单一、明确**的子任务派给子代理：它用独立会话在**后台**去做，立即返回 jobId，主对话可以继续；它跑完会自动叫醒你（结论作为新消息送回）。子代理不能跟你或用户交互、不能删除东西、不能再派子代理——它遇到需要拍板的事会返回 status=blocked 并带回问题，由你决定换做法还是去问用户。必须是一个能独立完成的单一子任务：单一功能、短时间内做得完、尽量不跨模块（跨模块的大改自己拆开、分几次派）。**适合派**：① 写代码类——改一个功能涉及的一批文件、跑测试/构建并修到通过、按某个思路重构一个模块、查清一个模块的实现（用 permission=write）；② 多台机器重复同一套检查、翻多个目录找线索、跑一段耗时命令（用缺省 permission=read）。**别派**：单条命令或单个文件的连续小修（自己做更快）；目标还没定、必须边看边决定的探索（先把范围定下来再派）；一次要改好几个模块的大重构（拆成几个子任务分别派）。写 task 时：① 目标终端要写清 id（如 term_28ae，从「当前终端」段取），只写主机名不算；② 当前没有合适的终端就让它先 create_terminal 新开一个（会自动 cd 到会话工作目录）；③ 只读子代理（permission=read，缺省）只能用查看类命令（cat / ls / grep / ps / df / systemctl status / nginx -v…），要改文件 / 跑测试 / 改系统状态用 permission=write——首次会弹一张授权卡，之后本会话内不再问。',   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
       parameters: {
         task: str('要子代理做的事：一句话说清、范围明确（2000 字以内）；写明用哪个终端（term_xxx）'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
         title: optStr('给人看的一句话标题（≤40 字，如「查生产 nginx 版本」）：界面下拉里只显示它；不填就取 task 首句'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
@@ -1710,7 +1742,7 @@ export function terminalToolDefs(deps: TerminalToolDeps) {
         const t = checkSubagentTask(args?.task)
         if (!t.ok) return JSON.stringify({ ok: false, error: t.error })
         const permission = args?.permission === 'write' ? 'write' : 'read'
-        const r: SubagentResult = await deps.spawnSubagent({
+        const r = await deps.spawnSubagent({
           task: t.value,
           ...(typeof args?.title === 'string' && args.title.trim() ? { title: args.title.trim() } : {}),
           // 原样交给控制器：默认值（设置页的「子代理默认超时」）在那边统一算，这里先夹会把默认值写死
@@ -1720,8 +1752,32 @@ export function terminalToolDefs(deps: TerminalToolDeps) {
           permission,
           parentSessionId: sidOf(exec),
         })
-        deps.audit({ sessionId: sidOf(exec), terminalId: 'local', command: `子代理（${permission}）：${t.value.slice(0, 60)} → ${r.status}`, decision: 'subagent' })   // i18n-ignore 执行记录文案
-        return JSON.stringify({ ok: r.status !== 'failed', ...r })
+        deps.audit({ sessionId: sidOf(exec), terminalId: 'local', command: `子代理（${permission}）：${t.value.slice(0, 60)} → ${r.jobId}`, decision: 'subagent' })   // i18n-ignore 执行记录文案
+        return JSON.stringify({
+          ok: true, jobId: r.jobId, title: r.title, status: 'running',
+          note: '已放到后台执行：主对话可以继续。它跑完会自动叫醒你（结论作为新消息送回）；用户问进度时用 check_background 查 job_id（最多等 60 秒，没结束就如实说还在跑，不要反复轮询）。',   // i18n-ignore 给模型的结果
+        })
+      },
+    },
+    {
+      name: 'update_plan_progress',
+      description: '上报当前计划的执行进度。每完成一步立刻调一次（action=done, step=N）；某步失败用 action=fail 并写 note；'   // i18n-ignore 模型提示词 / 工具说明
+        + '计划被取消 / 中止 / 被新需求取代用 action=abandon 并写 note。不允许一次性把所有步都标 done。没有进行中的计划时调用会报错。',   // i18n-ignore 模型提示词 / 工具说明
+      parameters: {
+        action: str('done / fail / abandon'),   // i18n-ignore 模型提示词
+        step: optInt('步骤号（1 起；done / fail 必填）'),   // i18n-ignore 模型提示词
+        note: optStr('fail：失败原因；abandon：放弃原因（这两个 action 必填）'),   // i18n-ignore 模型提示词
+      },
+      output: textOut,
+      async execute(args: any, exec: any) {
+        if (!deps.updatePlanProgress) throw new Error(tr('计划进度不可用'))
+        const action = args?.action
+        if (action !== 'done' && action !== 'fail' && action !== 'abandon') throw new Error(tr('action 只能是 done / fail / abandon'))
+        const note = typeof args?.note === 'string' ? args.note.trim() : ''
+        if ((action === 'fail' || action === 'abandon') && !note) throw new Error(tr('fail / abandon 必须写 note（原因）'))
+        const step = action === 'abandon' ? undefined : Number(args?.step)
+        if (action !== 'abandon' && (!Number.isInteger(step) || step === undefined || step < 1)) throw new Error(tr('done / fail 必须给步骤号（1 起）'))
+        return JSON.stringify(await deps.updatePlanProgress(sidOf(exec), action, step, note || undefined))
       },
     },
   ]

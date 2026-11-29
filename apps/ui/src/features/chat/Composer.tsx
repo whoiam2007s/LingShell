@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode, type RefObject } from 'react'
-import { Bot, Loader2, Sparkles, Terminal, X } from 'lucide-react'
+import { Loader2, Sparkles, Terminal, X } from 'lucide-react'
 import { INPUT_MAX, insertCapped, tr } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { AttachmentChips } from './AttachmentChips.js'
@@ -19,9 +19,6 @@ export interface ComposerProps {
   skill: string | null
   onPickSkill: (name: string) => void
   onClearSkill: () => void
-  /** 本会话绑定的 Agent（角色）名；有值时输入区上方显示一个标签 */
-  agentName?: string
-  onClearAgent?: () => void
   att: ReturnType<typeof useAttachments>
   atMenu: ReturnType<typeof useAtMenu>
   preview: { on: boolean; set: (v: boolean) => void }
@@ -35,6 +32,8 @@ export interface ComposerProps {
   interrupt: () => void
   showSend: boolean
   /** 左下角：「+」菜单与模板 / 手册 picker（由 ChatPanel 构造） */
+  /** 输入区最顶部的内容（计划进度条）：放在边框线下方、草稿框上方 */
+  topSlot?: ReactNode
   menus: ReactNode
   model: ReactNode
   usage?: ReactNode
@@ -47,9 +46,8 @@ export interface ComposerProps {
  */
 export function Composer({
   input, onInput, taRef, onCaret, canChat, busy, bang, skill, onPickSkill, onClearSkill,
-  agentName, onClearAgent,
   att, atMenu, preview, noImage, compactHint, shellBusy, inputH, onResizeDown, resetInputH,
-  submit, interrupt, showSend, menus, model, usage, mode,
+  submit, interrupt, showSend, menus, model, usage, mode, topSlot,
 }: ComposerProps) {
   const [sks, setSks] = useState<{ name: string; description?: string }[] | null>(null)
   const [slashQ, setSlashQ] = useState<string | null>(null)
@@ -69,15 +67,9 @@ export function Composer({
 
   return (
     <div className="border-t border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] p-2.5">
-      {(skill || agentName) && (
+      {topSlot}
+      {skill && (
         <div className="mb-1.5 flex flex-wrap gap-1.5">
-          {agentName && (
-            <span data-agent-tag={agentName} title={tr('本会话绑定的 Agent（角色）：正文进系统提示、工具按它的白名单收窄')}
-              className="flex items-center gap-1 rounded-md border border-[color:color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-accent)_8%,transparent)] py-0.5 pl-1.5 pr-0.5 text-[11.5px] text-[var(--color-text-secondary)]">
-              <Bot className="h-3 w-3 text-[var(--color-accent)]" /><span className="font-mono">{agentName}</span>
-              <button onClick={onClearAgent} title={tr('解除 Agent 绑定')} className="flex h-4 w-4 items-center justify-center rounded hover:bg-[var(--color-bg-hover)]"><X className="h-3 w-3" /></button>
-            </span>
-          )}
           {skill && (
             <span data-skill-tag={skill} title={tr('本条消息会让 AI 先加载这个 Skill 的完整指令')}
               className="flex items-center gap-1 rounded-md border border-[color:color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-accent)_10%,transparent)] py-0.5 pl-1.5 pr-0.5 text-[11.5px] text-[var(--color-accent)]">
@@ -178,7 +170,7 @@ export function Composer({
           }}
           disabled={!canChat}
           rows={1}
-          placeholder={canChat ? (busy ? tr('追问…（Enter 在下一步前插入，Alt+Enter 本轮结束后再发）') : tr('跟 AI 对话…（Enter 发送，@ 引用，! 开头跑命令）')) : tr('等待引擎就绪…')}
+          placeholder={canChat ? (busy ? tr('追问…（Enter 在下一步前插入，Alt+Enter 本轮结束后再发）') : tr('跟 AI 对话…（Enter 发送；# 引用上下文，@ 切角色，/ 选 Skill，! 跑命令）')) : tr('等待引擎就绪…')}
           className="min-h-[28px] flex-1 resize-none overflow-y-auto bg-transparent py-[3px] text-[13px] leading-[22px] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] disabled:opacity-50"
         />
         <ComposerFooter

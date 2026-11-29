@@ -14,6 +14,8 @@ export interface BgTask {
   jobId: string
   sessionId: string
   terminalId: string
+  /** shell = start_background 起的命令；agent = spawn_subagent 派出的后台子代理（没有终端） */
+  kind?: 'shell' | 'agent'
   /** 原始命令（通知里展示，按需截断） */
   command: string
   startedAt: number
@@ -24,6 +26,12 @@ export interface BgTask {
   checkedTurn?: number
   /** 连续几轮查不到它（终端关了 / 连接断了 / job 文件被清了）：攒够了就放弃跟踪 */
   misses?: number
+  /** kind=agent：子代理的会话 id（查它的执行记录用） */
+  subagentId?: string
+  /** kind=agent 已结束的时间（保留 10 分钟供 check_background 回查，之后清掉） */
+  endedAt?: number
+  /** kind=agent 结束时的结论（check_background 用） */
+  result?: { status: 'done' | 'blocked' | 'failed'; summary: string; error?: string }
 }
 
 export type BgEnd = 'finished' | 'unknown' | 'cancelled'
@@ -124,6 +132,27 @@ export function noticeText(ended: readonly BgEnded[]): string {
 /** 超过上限时的汇总文案（继续硬推会把上下文灌满） */
 export const noticeOverflowText = (n: number): string =>
   `[后台任务完成] 又有 ${n} 个任务结束，已省略明细；用 check_background 按 job_id 查看。`   // i18n-ignore 发给模型的上下文
+
+/**
+ * 后台子代理结束时的叫醒文案：结论直接贴进主会话，模型拿到后接着干。
+ * blocked 要单独说清楚——问题得由主代理转给用户（子代理不能跟用户交互）。
+ */
+export function agentNoticeText(info: {
+  jobId: string
+  title: string
+  status: 'done' | 'blocked' | 'failed'
+  summary: string
+  elapsedMs: number
+}): string {
+  const sec = Math.round(info.elapsedMs / 1000)
+  const state = info.status === 'done' ? '完成' : info.status === 'blocked' ? '等你拍板' : '失败'
+  const tail = info.status === 'blocked'
+    ? '它需要用户拍板：请先把问题转告用户，不要自己猜。'
+    : info.status === 'failed'
+      ? '先看失败原因再决定要不要重派；需要细节用 check_background 查 job_id。'
+      : '结论已在上方；需要细节用 check_background 查 job_id。'
+  return `[后台子代理结束] 「${info.title}」（用时 ${sec} 秒，状态：${state}，jobId ${info.jobId}）\n\n${info.summary}\n\n${tail}`   // i18n-ignore 发给模型的上下文
+}
 
 /** 会话级推送计数：只在内存，窗口过期自动失效 */
 export class NoticeLimiter {

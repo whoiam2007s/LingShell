@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { tr, type ThinkingLevel } from '@lingshell/shared'
+import { useLook } from '../../lib/appearance.js'
 
 /** 档位显示名（模型面板与滑杆共用，避免两处各写一份） */
 export function thinkingLabel(lv: ThinkingLevel): string {
@@ -31,7 +32,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 
 /**
  * 推理等级滑杆：渐变轨道 + 粒子，四档吸附（thinking 只有离散档位，不做连续值）。
- * 只在模型面板打开时挂载，卸载即停 rAF；prefers-reduced-motion 时退化为静态渐变。
+ * 只在模型面板打开时挂载，卸载即停 rAF；界面动效关掉时退化为静态渐变（不跟随系统「减少动画」）。
  */
 export function ThinkingBar({ value, levels, onChange, disabled }: {
   value: ThinkingLevel
@@ -39,6 +40,7 @@ export function ThinkingBar({ value, levels, onChange, disabled }: {
   onChange: (lv: ThinkingLevel) => void
   disabled?: boolean
 }) {
+  const fx = useLook().look.uiEffects
   const wrapRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const fracRef = useRef(0)
@@ -125,20 +127,22 @@ export function ThinkingBar({ value, levels, onChange, disabled }: {
       ctx.fillStyle = g
       if (fillW > 0.5) ctx.fillRect(PAD_X, top, fillW, TRACK_H)
 
-      // 粒子：亮色 + 阴影，深浅主题下都能看见
-      ctx.globalCompositeOperation = 'lighter'
-      for (let i = 0; i < count; i++) {
-        const p = particles[i]
-        p.x += (0.15 + p.v * speed) * dt * 0.00022 * usable
-        if (p.x > usable + 6) p.x = -6
-        p.y += (Math.random() - 0.5) * 0.01
-        p.y = Math.min(0.85, Math.max(0.15, p.y))
-        ctx.beginPath()
-        ctx.arc(PAD_X + p.x, top + p.y * TRACK_H, p.r, 0, Math.PI * 2)
-        ctx.fillStyle = `rgba(255,255,255,${p.o})`
-        ctx.fill()
+      // 粒子：亮色 + 阴影，深浅主题下都能看见（界面动效关掉时整段跳过）
+      if (fx) {
+        ctx.globalCompositeOperation = 'lighter'
+        for (let i = 0; i < count; i++) {
+          const p = particles[i]
+          p.x += (0.15 + p.v * speed) * dt * 0.00022 * usable
+          if (p.x > usable + 6) p.x = -6
+          p.y += (Math.random() - 0.5) * 0.01
+          p.y = Math.min(0.85, Math.max(0.15, p.y))
+          ctx.beginPath()
+          ctx.arc(PAD_X + p.x, top + p.y * TRACK_H, p.r, 0, Math.PI * 2)
+          ctx.fillStyle = `rgba(255,255,255,${p.o})`
+          ctx.fill()
+        }
+        ctx.globalCompositeOperation = 'source-over'
       }
-      ctx.globalCompositeOperation = 'source-over'
       ctx.restore()
 
       // 拖柄：放在填充末端，和吸附档位对齐
@@ -176,22 +180,26 @@ export function ThinkingBar({ value, levels, onChange, disabled }: {
 
     let raf = 0
     let last = 0
-    const loop = (now: number) => {
-      const dt = last ? Math.min(48, now - last) : 16
-      last = now
-      draw(now, dt)
+    if (fx) {
+      const loop = (now: number) => {
+        const dt = last ? Math.min(48, now - last) : 16
+        last = now
+        draw(now, dt)
+        raf = requestAnimationFrame(loop)
+      }
       raf = requestAnimationFrame(loop)
+    } else {
+      paintRef.current()   // 没有动效：静态画一帧（渐变 + 拖柄），档位变化时再补
     }
-    if (raf === 0) raf = requestAnimationFrame(loop)
 
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
       mo.disconnect()
     }
-  }, [])
+  }, [fx])
 
-  // reduced-motion 时没有 rAF，档位变了手动补一帧
+  // 动效关闭时没有 rAF，档位变了手动补一帧
   useEffect(() => { paintRef.current() }, [value, levels.length])
 
   const pickAt = (clientX: number) => {

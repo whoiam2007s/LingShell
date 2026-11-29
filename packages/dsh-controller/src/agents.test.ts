@@ -1,8 +1,9 @@
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { LocalAgents, agentToolDeny, buildAgentMd, parseAgentMd } from './agents.js'
+import { BUILTIN_AGENTS, bodyHash } from './builtinAgents.js'
 
 const dirs: string[] = []
 const tmp = async (): Promise<string> => {
@@ -128,5 +129,67 @@ describe('LocalAgents 扫描', () => {
     const root = await tmp()
     const lib = new LocalAgents(root)
     await expect(lib.remove('x@claude')).rejects.toThrow()
+  })
+})
+
+describe('LocalAgents 内置角色', () => {
+  it('首次生成 dev / ops：内置、始终启用、未修改', async () => {
+    const root = await tmp()
+    const lib = new LocalAgents(root)
+    await lib.ensureBuiltins()
+    const list = await lib.list()
+    const dev = list.find((a) => a.id === 'dev')
+    const ops = list.find((a) => a.id === 'ops')
+    expect(dev?.builtin).toBe(true)
+    expect(dev?.enabled).toBe(true)
+    expect(dev?.modified).toBe(false)
+    expect(ops?.builtin).toBe(true)
+    expect(await readFile(join(root, 'dev.md'), 'utf8')).toContain('软件工程师')
+  })
+
+  it('用户改过的内置角色标「已修改」，升级不覆盖', async () => {
+    const root = await tmp()
+    const lib = new LocalAgents(root)
+    await lib.ensureBuiltins()
+    const file = join(root, 'dev.md')
+    const original = await readFile(file, 'utf8')
+    await writeFile(file, original.replace('- **先读再改**：', '- **先改再读**：'), 'utf8')
+    expect((await lib.list()).find((a) => a.id === 'dev')?.modified).toBe(true)
+    await lib.ensureBuiltins()   // 模拟应用升级
+    expect(await readFile(file, 'utf8')).toContain('先改再读')
+  })
+
+  it('没改过的跟随内置版本升级（记录的是旧版本指纹时覆盖）', async () => {
+    const root = await tmp()
+    const dev = BUILTIN_AGENTS.find((a) => a.name === 'dev')!
+    await mkdir(root, { recursive: true })
+    const oldBody = '旧版本的正文'
+    await writeFile(join(root, 'dev.md'), buildAgentMd({ name: 'dev', description: '旧描述', version: '0.9.0' }, oldBody), 'utf8')
+    await writeFile(join(root, '.agents.json'), JSON.stringify({ dev: { builtinHash: bodyHash(oldBody) } }), 'utf8')
+    const lib = new LocalAgents(root)
+    await lib.ensureBuiltins()
+    expect(await readFile(join(root, 'dev.md'), 'utf8')).toContain(dev.body.slice(0, 10))
+  })
+
+  it('内置角色不能删除 / 改名；恢复默认清除修改', async () => {
+    const root = await tmp()
+    const lib = new LocalAgents(root)
+    await lib.ensureBuiltins()
+    await expect(lib.remove('dev')).rejects.toThrow()
+    await expect(lib.save({ name: 'renamed', description: 'x', body: 'y' }, 'dev')).rejects.toThrow()
+    const file = join(root, 'ops.md')
+    await writeFile(file, (await readFile(file, 'utf8')).replace('## 排查顺序', '## 排查步骤'), 'utf8')
+    expect((await lib.list()).find((a) => a.id === 'ops')?.modified).toBe(true)
+    await lib.restoreBuiltin('ops')
+    expect((await lib.list()).find((a) => a.id === 'ops')?.modified).toBe(false)
+    expect(await readFile(file, 'utf8')).toContain('运维工程师')
+  })
+
+  it('内置角色在状态文件里被关掉也强制启用', async () => {
+    const root = await tmp()
+    const lib = new LocalAgents(root)
+    await lib.ensureBuiltins()
+    await lib.setEnabled('dev', false)
+    expect((await lib.list()).find((a) => a.id === 'dev')?.enabled).toBe(true)
   })
 })
