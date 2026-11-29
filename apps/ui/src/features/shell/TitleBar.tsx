@@ -101,6 +101,7 @@ export function TitleBar({ onOpenSettings, onOpenPalette, onOpenHelp, onOpenUsag
         </button>}
         {onOpenSettings && <ThemeToggle />}
         {onOpenHelp && <button
+          data-onboarding="help-btn"
           onClick={onOpenHelp}
           title={tr('使用帮助') + keyHint('help')}
           className="flex h-9 w-10 items-center justify-center text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-secondary)]"

@@ -559,7 +559,7 @@ export function TerminalView() {
     return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
   }, [tabListOpen])
   return (
-    <div className="flex h-full">
+    <div data-onboarding="terminal-area" className="flex h-full">
     <div className="relative flex h-full min-w-0 flex-1 flex-col bg-[var(--color-bg-base)]">
       <div className="flex h-10 shrink-0 items-center border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-1.5">
         {/* tab 列表：横向滚动，隐藏滚动条；tab 不压缩 */}

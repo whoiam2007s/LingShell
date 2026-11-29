@@ -1,5 +1,5 @@
 import { Fragment, createContext, useContext, useEffect, useRef, useState } from 'react'
-import { X, Search, Lightbulb, ExternalLink } from 'lucide-react'
+import { X, Search, Lightbulb, ExternalLink, Sparkles } from 'lucide-react'
 import { helpSections, filterHelp, type HelpBlock, type HelpSection } from './helpContent.js'
 import { HELP_SETTINGS_TITLES_EN } from './helpContent.en.js'
 import { buildHelpIndex, helpSectionHits, helpTokens, splitHighlight, type HelpTarget } from './helpSearch.js'
@@ -44,7 +44,7 @@ function jumpBlock(q: string, sec: string, hits: Map<string, { block: number }>)
 // 使用帮助：左栏按模块列章节 + 顶部搜索，右栏滚动显示内容。布局同设置弹窗
 // onAction：正文链接（设置页、抽屉、终端区动作）；onOpenSettings：右上角「去设置」
 // target：打开时定位到某章某块并短暂高亮（命令面板的帮助结果），q 填进搜索框、命中词高亮
-export function HelpModal({ target, onClose, onOpenSettings, onAction }: { target?: HelpTarget; onClose: () => void; onOpenSettings: (tab: SettingsTab) => void; onAction: (a: HelpAction) => void }) {
+export function HelpModal({ target, onClose, onOpenSettings, onAction, onOpenOnboarding }: { target?: HelpTarget; onClose: () => void; onOpenSettings: (tab: SettingsTab) => void; onAction: (a: HelpAction) => void; onOpenOnboarding?: () => void }) {
   const [q, setQ] = useState(target?.q ?? '')
   const [cur, setCur] = useState(target?.section ?? SECTIONS[0].id)
   const [jump, setJump] = useState<{ block: number } | null>(target ? { block: target.block ?? -1 } : null)
@@ -129,6 +129,12 @@ export function HelpModal({ target, onClose, onOpenSettings, onAction }: { targe
             <button onClick={onClose} title={tr('关闭（Esc）')} className={`${sec?.settings ? '' : 'ml-auto '}flex h-6 w-6 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]`}><X className="h-4 w-4" /></button>
           </div>
           <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            {sec?.id === 'quickstart' && onOpenOnboarding && (
+              <button onClick={onOpenOnboarding}
+                className="mb-3 flex items-center gap-1.5 rounded-md border border-[var(--color-border-default)] px-2.5 py-1.5 text-[12px] text-[var(--color-accent)] transition-colors hover:bg-[var(--color-bg-hover)]">
+                <Sparkles className="h-3.5 w-3.5" />{tr('重新查看新手引导')}
+              </button>
+            )}
             {sec ? <ActionCtx.Provider value={onAction}><HlCtx.Provider value={tokens}><div className="max-w-[760px] space-y-2">{sec.blocks.map((b, i) => <Block key={i} i={i} b={b} flash={flash === i} />)}</div></HlCtx.Provider></ActionCtx.Provider>
               : <div className="text-[12.5px] text-[var(--color-text-muted)]">{tr('换个关键词试试，或清空搜索框看全部章节。')}</div>}
           </div>

@@ -472,7 +472,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   // 后台任务（start_background 起的）：有回合在跑、或还有任务没结束时才轮询；两边都空就完全停（不空转）
   // 注意：这里**只用于显示**，绝不参与「能不能输入」的判断 —— 输入框始终可用（追问机制）
   // 分叉进行中（正在用模型总结历史）：期间禁用所有消息操作，并在输入框上方显示进度
-  const [forking, setForking] = useState<{ startedAt: number } | null>(null)
+  const [forking, setForking] = useState<{ startedAt: number; sid: string } | null>(null)
   const [bgTasks, setBgTasks] = useState<{ jobId: string; command: string; startedAt: number; terminalId: string }[]>([])
   // 还在跑的子代理数（与后台任务一起算「还有任务没结束」：会话空闲时状态条也要显示）
   const [runningSubs, setRunningSubs] = useState(0)
@@ -534,7 +534,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
     setExecMode(m)
     client.safety.setExecMode(activeSessionId, m).catch(() => {})
   }
-  // ── 会话绑定的 Agent（角色）：正文进系统提示、tools 收窄；空 = 不绑定 ──
+  // ── 会话绑定的 Agent（角色）：正文进系统提示；空 = 不绑定 ──
   const [agentId, setAgentId] = useState<string | undefined>(undefined)
   const [agentList, setAgentList] = useState<AgentView[]>([])
   useEffect(() => {
@@ -571,9 +571,9 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   // 要「换个地方继续聊」，不是「重新发这条」。「编辑后重发」已移除（语义与分叉混淆，见规划文档 F3）。
   const forkRef = useRef<(msgId: string, includeTurn?: boolean) => void>(() => {})
   forkRef.current = (msgId, includeTurn) => {
-    if (forking) return   // 分叉进行中：所有分叉入口都点不动（见下面 msgActions）
     const sid = activeSessionId
-    setForking({ startedAt: Date.now() })
+    if (forking) return   // 分叉进行中：所有分叉入口都点不动（见下面 msgActions）
+    setForking({ startedAt: Date.now(), sid })
     client.agent.forkSession(sid, msgId, 'fork', { includeTurn }).then(async (r) => {
       await onOpenSession?.(r.session.id)
       const dg = (r.digest ?? '').trim()
@@ -586,7 +586,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   const msgActions = useMemo<MsgActions>(() => ({
     // 分叉进行中把 busy 一起置真：所有消息操作（分叉 / 重新生成 / 复制）临时禁用，
     // 避免用户连点几次分叉出好几个会话
-    busy: busy || !!forking,
+    busy: busy || forking?.sid === activeSessionId,
     // includeTurn 必须透传：之前写成 (id) => forkRef.current(id)，把 AI 回复按钮传的 true 吞掉了，
     // 结果「从最后一条回复分叉」也切在这一轮之前，最后一轮整个丢失（TS 不会报：少接可选参数是合法的）
     onFork: (id, includeTurn) => forkRef.current(id, includeTurn),
@@ -879,7 +879,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
       {findOpen && <ChatFind root={contentRef} tick={`${items.length}:${startIdx}:${items.at(-1)?.text.length ?? 0}`} onQuery={onFindQuery}
         onClose={() => { setFindOpen(false); rootRef.current?.focus() }} />}
       <ChatRuler scrollRef={scrollRef} contentRef={contentRef} msgs={userMsgs} onGo={scrollToEl} />
-      <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto py-2">
+      <div ref={scrollRef} data-onboarding="chat-messages" onScroll={onScroll} className="flex-1 overflow-y-auto py-2">
        {/* 空会话时撑满高度，欢迎页才能上下居中 */}
        <div ref={contentRef} className={items.length === 0 ? 'h-full' : undefined}>
         {seedDigest && <SeedHistoryCard digest={seedDigest} from={seedDigestFrom} />}
@@ -921,7 +921,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
         })()}
         </ToolFocusContext.Provider></ToolSessionContext.Provider></MsgActionsContext.Provider>
         {busy && <WorkingIndicator bg={bgTasks.length + runningSubs} />}
-        {forking && <ForkProgress startedAt={forking.startedAt} />}
+        {forking?.sid === activeSessionId && <ForkProgress startedAt={forking.startedAt} />}
         {!busy && bgTasks.length + runningSubs > 0 && <RunningTasksIndicator n={bgTasks.length + runningSubs} onStop={() => {
           // 先清显示，再让主进程停（登记同步清掉、杀进程 / 取消在后台跑，不会卡）
           setBgTasks([])

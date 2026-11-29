@@ -61,10 +61,61 @@ describe('buildSessionFlow', () => {
     expect(f.turns).toBe(2)
     const next = f.edges.filter((e) => e.kind === 'next')
     expect(next).toHaveLength(1)
-    expect(next[0].from).toBe('0-file-a.ts')   // 第一轮的产物
-    expect(next[0].to).toBe('u2-ask')          // 指向第二轮的提问
+    expect(next[0].from).toBe('0-file-0')   // 第一轮的产物（id 用当轮序号唯一化）
+    expect(next[0].to).toBe('u2-ask')       // 指向第二轮的提问
     // 同轮内重复写同一个文件仍然两条写入线
     expect(f.edges.filter((e) => e.kind === 'write').length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('阶段 1 的工具按执行顺序串成链，不再全部从提问扇出', () => {
+    const f = buildSessionFlow([
+      user('u', '跑三步'),
+      tool('t1', 'exec_in_terminal', { command: 'a' }),
+      tool('t2', 'exec_in_terminal', { command: 'b' }),
+      tool('t3', 'exec_in_terminal', { command: 'c' }),
+    ])
+    const steps = f.edges.filter((e) => e.kind === 'step')
+    expect(steps.map((e) => [e.from, e.to])).toEqual([['t1-tool', 't2-tool'], ['t2-tool', 't3-tool']])
+    // 提问只连到第一个工具（chip 边），不再给每个工具各拉一条 ask 边
+    expect(f.edges.filter((e) => e.kind === 'ask')).toHaveLength(0)
+  })
+
+  it('同一轮不同目录、同 basename 的产物 id 不冲突', () => {
+    const f = buildSessionFlow([
+      user('u', '写两个 index.ts'),
+      tool('t1', 'write_file', { path: 'a/index.ts' }),
+      tool('t2', 'write_file', { path: 'b/index.ts' }),
+    ])
+    const files = f.nodes.filter((n) => n.kind === 'file')
+    expect(files).toHaveLength(2)
+    expect(new Set(files.map((n) => n.id)).size).toBe(2)
+    expect(f.edges.filter((e) => e.kind === 'write')).toHaveLength(2)
+  })
+
+  it('splitTurns：有 turnId 时按 turnId 切轮，同轮追问不另起一轮', () => {
+    const turns = splitTurns([
+      { ...msg('m1', '答'), turnId: 't1' },
+      { ...user('u1', '第一问'), turnId: 't1' },
+      { ...user('u2', '追问'), turnId: 't1' },
+      { ...msg('m2', '再答'), turnId: 't2' },
+      { ...user('u3', '第二问'), turnId: 't2' },
+    ])
+    expect(turns).toHaveLength(2)
+    expect(turns[0].map((x) => x.id)).toEqual(['m1', 'u1', 'u2'])
+    expect(turns[1].map((x) => x.id)).toEqual(['m2', 'u3'])
+  })
+
+  it('同一文件跨轮再写：上一版产物到这一版拉 weak 边', () => {
+    const f = buildSessionFlow([
+      user('u1', '第一版'),
+      tool('t1', 'write_file', { path: 'a.ts' }),
+      user('u2', '改一下'),
+      tool('t2', 'write_file', { path: 'a.ts' }),
+    ])
+    const weak = f.edges.filter((e) => e.kind === 'weak')
+    expect(weak).toHaveLength(1)
+    expect(weak[0].from).toBe('0-file-0')
+    expect(weak[0].to).toBe('1-file-0')
   })
 
   it('一列超过上限折叠成「其余 +N」，原连线改指折叠节点', () => {

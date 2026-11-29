@@ -50,6 +50,7 @@ import { getActiveTerminal } from './lib/activeTerminal.js'
 import { RUNBOOK_VIEW_EVENT } from './features/runbooks/index.js'
 import { COMPLIANCE_BATCH_EVENT } from './features/hostcheck/index.js'
 import { TrayBridge } from './features/shell/index.js'
+import { OnboardingGuide } from './features/onboarding/index.js'
 
 const MIN_PANE = 500          // 会话面板/终端各自最小宽度
 const DEFAULT_CHAT_WIDTH = 560 // 会话面板默认宽度（未持久化时）
@@ -68,6 +69,7 @@ export function App() {
 function AppShell() {
   const { setSessionId: setCtxSession } = useSession()
   const [showSettings, setShowSettings] = useState(false)
+  const [onboarding, setOnboarding] = useState(false)   // 新手引导：首次启动（老用户升级也算）自动弹一次；帮助里可重开
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('model')   // 打开设置时的初始页（模板/巡检入口直达）
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus>()   // 命令面板搜到的设置项：打开后定位到它
   const [sshNewHostSeq, setSshNewHostSeq] = useState(0)   // 主机面板「+」：设置打开到主机页后直接进新建表单
@@ -241,6 +243,11 @@ function AppShell() {
     renameSession(sid, title)
   }
 
+  // 新手引导：onboardingDoneVersion 为空（新装 / 从老版本升级）就自动弹一次；完成或跳过都会写标记
+  useEffect(() => {
+    client.settings.get().then((s) => { if (!s?.system?.onboardingDoneVersion) setOnboarding(true) }).catch(() => {})
+  }, [])
+
   // 启动恢复：拉持久化列表 → 选 layout.activeSessionId（或第一个）重连 → 无历史则新建
   const bootstrapped = useRef(false)
   useEffect(() => {
@@ -403,7 +410,7 @@ function AppShell() {
           <ActBtn title={tr('接口调试：从本机或某台主机发 HTTP 请求')} onClick={() => paletteSend({ type: 'apiDebug' })}><Code2 className="h-4 w-4" /></ActBtn>
           <ActBtn title={tr('部署评审：解读部署文档、找风险、目标主机预检、出评审报告')} onClick={() => openDeployReview()}><ClipboardCheck className="h-4 w-4" /></ActBtn>
         </ActivityBar>
-        <div className="relative h-full min-w-0 flex-1 overflow-hidden">
+        <div data-onboarding="chat-panel" className="relative h-full min-w-0 flex-1 overflow-hidden">
           <ChatPanel
             activeSessionId={activeId}
             sessions={sessions}
@@ -476,7 +483,7 @@ function AppShell() {
           />
         )}
         {/* 放在设置之后：两者都开时帮助盖在上面；「去设置」先收起帮助 */}
-        {help && <HelpModal target={help === true ? undefined : help} onClose={() => setHelp(false)} onOpenSettings={(tab) => { setHelp(false); openSettingsAt(tab) }}
+        {help && <HelpModal target={help === true ? undefined : help} onClose={() => setHelp(false)} onOpenSettings={(tab) => { setHelp(false); openSettingsAt(tab) }} onOpenOnboarding={() => { setHelp(false); setOnboarding(true) }}
           // 正文链接：关掉帮助（和设置弹窗），再直达对应功能。终端区动作走命令面板同一通道
           onAction={(a) => {
             setHelp(false)
@@ -509,6 +516,8 @@ function AppShell() {
         <DeployReviewModal />
         <TrayBridge onNewSession={() => { setHelp(false); setPalette(false); closeDashboard(); void newSession() }} onOpenSettings={() => openSettingsAt('general')}
           onCloseOverlays={() => { setShowSettings(false); setHelp(false); setPalette(false); closeDashboard() }} />
+        {/* 新手引导：首次启动自动弹；帮助里「重新查看」也会打开同一组件 */}
+        {onboarding && <OnboardingGuide onClose={() => setOnboarding(false)} />}
         {palette && (
           <CommandPalette sessions={sessions} activeSessionId={activeId} onClose={() => setPalette(false)}
             onSelectSession={fromPalette((id: string) => { void selectSession(id) })}

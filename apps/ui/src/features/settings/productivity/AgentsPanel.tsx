@@ -36,7 +36,7 @@ export function AgentsPanel() {
     client.agents.save({
       name: a.name, description: a.description, body: a.body,
       ...(a.model ? { model: a.model } : {}), ...(a.permission ? { permission: a.permission } : {}),
-      ...(a.version ? { version: a.version } : {}), ...(a.skills?.length ? { skills: a.skills } : {}),
+      ...(a.version ? { version: a.version } : {}),
       ...(on ? {} : { disableModelInvocation: true }),
     }, a.id).then(load).catch((e) => setMsg({ ok: false, text: errText(e) }))
   }

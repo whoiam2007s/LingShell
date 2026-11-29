@@ -42,6 +42,17 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     ],
   },
   {
+    id: 'onboarding', title: 'Getting started tour', icon: Rocket,
+    blocks: [
+      { p: 'On first launch after installation, a 6-step tour opens automatically: title bar, left activity bar, chat area, input box, terminal area and the help entry. Each step highlights the matching area and shows particles along its edge; with UI effects off it keeps only the outline.' },
+      { h: 'Controls', steps: [
+        'Use Back / Next; keyboard: Esc skips, Enter goes next, ← goes back.',
+        'After finishing or skipping it will not open automatically again; with app lock enabled it will not cover the lock screen.',
+      ] },
+      { h: 'Replay', p: 'Press F1 or the help button in the title bar → Quick start; the Replay the tour button is at the top.' },
+    ],
+  },
+  {
     id: 'palette', title: 'Command palette and search', icon: Search,
     blocks: [
       { p: 'Click the search box in the middle of the title bar ("Search hosts, sessions, commands, help…"), or press Ctrl+K (when focus is not in a terminal) / Ctrl+Shift+P (any time) to open the command palette: one search box that takes you straight to hosts, session history, runbooks, quick commands, task templates, settings pages, actions, and the content of Help. ↑↓ to select, Enter to run, Esc to close. With nothing typed, it shows recent and frequently used items.' },

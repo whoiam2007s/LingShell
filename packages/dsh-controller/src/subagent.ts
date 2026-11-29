@@ -54,6 +54,8 @@ export interface SubagentRecord {
   step?: { kind: 'tool' | 'text'; label: string; at: string }
   /** 执行轨迹（最多 50 条）：展开子代理时按时间看它都做了什么 */
   steps?: { kind: 'tool' | 'text'; label: string; at: string }[]
+  /** 实际总步数（不受 50 条截断影响）：界面显示「共 N 步 · 最近 50 步」 */
+  stepsTotal?: number
 }
 
 export interface SubagentResult {

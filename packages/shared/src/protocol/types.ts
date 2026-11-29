@@ -384,6 +384,8 @@ export interface SystemSettings {
   editorGotoArgs?: string
   // 更新：用户点了「跳过这个版本」，顶栏不再提示该版本（设置页仍可手动检查）。'' / 缺省 = 不跳过
   updateSkipVersion?: string
+  // 新手引导：完成 / 跳过时写入当前版本号（如 '0.2.1'）。'' / 缺省 = 没看过，启动时自动弹一次；帮助里可随时重看
+  onboardingDoneVersion?: string
 }
 // auto = 跟随界面主题（见 appearance.ts 的 resolveTerminalTheme）
 export type TerminalThemeId = 'auto' | 'dark' | 'light' | 'solarized-dark' | 'dracula' | 'one-dark' | 'monokai' | 'github-light'
@@ -414,6 +416,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   uiTheme: 'dark', uiThemeDark: 'dark', uiThemeLight: 'light', uiZoom: 1, iconSize: 'small',
   uiEffects: true,
   updateSkipVersion: '',
+  onboardingDoneVersion: '',
 }
 
 // 用户设置。apiKey 在主进程经 safeStorage 加密存储，跨 IPC 传输时仅在保存方向出现。
@@ -927,8 +930,6 @@ export interface AgentView {
   modelInvocable?: boolean
   /** 版本号（md 的 version，展示用） */
   version?: string
-  /** 关联的 Skill 名（该 Agent 生效时这些 skill 可用） */
-  skills?: string[]
   /** 来自项目仓库 / 第三方工具（Claude、Codex）：默认不启用，启用前要用户确认 */
   external: boolean
   /** 随应用内置（dev / ops）：不能删除，只能「恢复默认」 */
@@ -945,8 +946,6 @@ export interface AgentInput {
   description: string
   /** 版本号（md 的 version） */
   version?: string
-  /** 关联的 Skill 名 */
-  skills?: string[]
   body: string
   model?: string
   tools?: string[]
@@ -1155,6 +1154,8 @@ export interface SubagentView {
   step?: { kind: 'tool' | 'text'; label: string; at: string }
   /** 执行轨迹（最多 50 条）：展开子代理时按时间看它都做了什么 */
   steps?: { kind: 'tool' | 'text'; label: string; at: string }[]
+  /** 实际总步数（不受 50 条截断影响）：显示「共 N 步 · 最近 50 步」 */
+  stepsTotal?: number
 }
 
 // ── 模型接口协议 ────────────────────────────────────────

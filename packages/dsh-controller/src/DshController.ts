@@ -1267,7 +1267,7 @@ export class DshController {
       const merged = kind === 'text' && last?.kind === 'text'
         ? [...prev.slice(0, -1), { ...last, label: one.label, at: one.at }]
         : [...prev, one]
-      settle({ step: one, steps: merged.slice(-50) })
+      settle({ step: one, steps: merged.slice(-50), stepsTotal: (cur?.stepsTotal ?? 0) + 1 })
     }
     // 子代理的**明文**执行记录：dsh 的会话日志是自定义 zstd 分块（主代理读不了、也不适合边跑边读），
     // 这里同步落一份 live.jsonl（一行一个事件，不压缩不加密）。子代理跑很久 / 超时了，
@@ -1290,14 +1290,20 @@ export class DshController {
       if (!liveTimer) liveTimer = setTimeout(() => { liveTimer = undefined; flushLive() }, 500)
     }
     pushLive({ type: 'task', task: t.value, permission: req.permission })
+    // 同一工具 relay 可能发多次 itemStarted（生成参数 / 名字晚到 / tool/call）：轨迹和明文记录都按 toolId 只记一次
+    const seenTools = new Set<string>()
     const finished = new Promise<void>((resolve) => {
       const off = this.onEvent((ev) => {
         if (ev.sessionId !== sid) return
-        if (ev.type === 'agent:itemStarted') {
-          if (ev.tool?.name) bumpStep('tool', tr('调用 {tool}', { tool: ev.tool.name }))
+        if (ev.type === 'agent:itemStarted' && ev.tool?.name) {
+          const toolId = ev.tool.toolId
+          if (!toolId || !seenTools.has(toolId)) {
+            if (toolId) seenTools.add(toolId)
+            bumpStep('tool', tr('调用 {tool}', { tool: ev.tool.name }))
+            // 明文记录：工具调用一行、助手输出一行（超时后主会话靠它定位做到哪一步）
+            pushLive({ type: 'tool', name: ev.tool.name })
+          }
         }
-        // 明文记录：工具调用一行、助手输出一行（超时后主会话靠它定位做到哪一步）
-        if (ev.type === 'agent:itemStarted' && ev.tool?.name) pushLive({ type: 'tool', name: ev.tool.name })
         if (ev.type === 'agent:itemUpdated' && ev.kind === 'agent_message' && ev.status === 'completed' && ev.text?.trim()) {
           pushLive({ type: 'text', text: ev.text.slice(0, 4000) })
         }
@@ -1341,7 +1347,7 @@ export class DshController {
     const logPath = await this.writeSubagentTranscript(sid, t.value)
     if (timedOut) {
       // 超时：把「做到哪一步」一起带回去，别让主会话白等一场再整段重派
-      const tail = await this.tailOf(livePath, 30, 1800)
+      const tail = await this.tailOf(livePath, 30, 1800).then((t) => this.localizeLiveLines(t))
       const head = tr('子代理超时（{n} 秒）已中止：{t}', { n: Math.round(timeoutMs / 1000), t: t.value })
       const summary = tail ? `${head}\n\n${tr('超时前最后执行到（完整记录见 {path}）：', { path: livePath })}\n${tail}` : head
       const r: SubagentResult = { subagentId: sid, status: 'failed', summary, error: 'timeout', elapsedMs, logPath }
@@ -1391,6 +1397,11 @@ export class DshController {
     const rec = [...this.subagentLog.values()].flat().find((r) => r.subagentId === dshId)
     const out = join((await this.sessionDirOf(dshId)) ?? liveLogDir(this.cfg.baseDir, dshId), 'transcript.md')
     try {
+      // 步数里的 at 是 UTC ISO：写给人看的记录要转本地，和面板显示一致
+      const fmt = (iso: string) => {
+        const d = new Date(iso)
+        return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
+      }
       const lines: string[] = [
         `# 子代理执行记录`,   // i18n-ignore 写给模型 / 用户看的记录文件
         '',
@@ -1399,7 +1410,7 @@ export class DshController {
         '',
       ]
       if (rec?.steps?.length) {
-        lines.push('## 执行步骤', ...rec.steps.map((s) => `- [${s.at}] ${s.kind === 'tool' ? '工具' : '输出'}：${s.label}`), '')   // i18n-ignore
+        lines.push('## 执行步骤', ...rec.steps.map((s) => `- [${fmt(s.at)}] ${s.kind === 'tool' ? '工具' : '输出'}：${s.label}`), '')   // i18n-ignore
       }
       if (rec?.summary) lines.push('## 结论', rec.summary)   // i18n-ignore
       await mkdir(dirname(out), { recursive: true })
@@ -1431,6 +1442,21 @@ export class DshController {
       const out = text.split('\n').filter(Boolean).slice(-maxLines).join('\n')
       return out.length > maxChars ? `…${out.slice(-maxChars)}` : out
     } catch { return '' }
+  }
+
+  /** live.jsonl 每行带 UTC 的 at：给模型 / 人看之前转成本地时间（和面板、transcript 一致） */
+  private localizeLiveLines(text: string): string {
+    return text.split('\n').map((line) => {
+      if (!line.trim()) return line
+      try {
+        const j = JSON.parse(line) as { at?: string; [k: string]: unknown }
+        if (typeof j.at === 'string') {
+          const d = new Date(j.at)
+          if (!Number.isNaN(d.getTime())) j.at = d.toLocaleString()
+        }
+        return JSON.stringify(j)
+      } catch { return line }
+    }).join('\n')
   }
 
   // 起一个 agent。dsh 的 sessionId 默认就是我方 id；上下文重置后换成 meta.dshId
