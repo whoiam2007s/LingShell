@@ -63,7 +63,7 @@ export interface FlowNode {
   match?: string
 }
 
-export type FlowEdgeKind = 'ask' | 'write' | 'weak' | 'chip' | 'next' | 'step'
+export type FlowEdgeKind = 'ask' | 'write' | 'weak' | 'chip' | 'next'
 
 export interface FlowEdge {
   from: string
@@ -260,10 +260,9 @@ export function buildSessionFlow(items: FlowInput[], opts: { colMax?: number; fr
       }
     }
 
-    // 提问 / chips → 阶段 1 的第一个节点，之后按顺序串成一条链（不是从提问扇形分发）
-    if (mid.length) {
-      edges.push({ from: prevChip, to: mid[0].id, kind: 'chip' })
-      for (let i = 1; i < mid.length; i++) edges.push({ from: mid[i - 1].id, to: mid[i].id, kind: 'step' })
+    // 提问 → 阶段 1：每个工具都从提问直接连一条，工具之间不串联
+    for (const n of mid) {
+      edges.push({ from: askId, to: n.id, kind: 'ask' })
     }
     // chip 带 ref 的，连到参数里出现该 ref 的工具上
     for (const n of mid) {

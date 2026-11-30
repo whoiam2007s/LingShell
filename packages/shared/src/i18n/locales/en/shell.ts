@@ -24,6 +24,7 @@ export const shell: Record<string, string> = {
   '去处理': 'Review',
   '还有 {n} 条，请在主窗口处理': '{n} more; handle them in the main window',
   '进行中的会话': 'Running sessions',
+  '打开这个会话': 'Open this session',
 
   '还有 {n} 个会话，请在主窗口查看': '{n} more sessions; see the main window',
   '「{title}」出错了': '"{title}" failed',

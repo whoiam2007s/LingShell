@@ -4,6 +4,11 @@ import type { RiskLevel, PromptReason, TerminalInfo, PlanStepView, HostKeyInfo, 
 import type { InspectionRun } from '../ops/index.js'
 import type { HostStats } from '../terminal/index.js'
 
+// 宿主注入的完成通知前缀：这是写给模型的上下文，不随界面语言变；
+// 生成端（dsh-controller/bgWatch.ts）与展示端（ui/chat/items/hostNotice.ts）共用这一份，改前缀只改这里。
+export const HOST_NOTICE_BG = '[后台任务完成]'   // i18n-ignore
+export const HOST_NOTICE_AGENT = '[后台子代理结束]'   // i18n-ignore
+
 export type TerminalDataEvent = { type: 'terminal:data'; terminalId: string; chunk: string }
 export type TerminalCreatedEvent = { type: 'terminal:created'; info: TerminalInfo }
 export type TerminalLockedEvent = { type: 'terminal:locked'; terminalId: string; locked: boolean }

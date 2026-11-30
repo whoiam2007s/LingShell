@@ -20,7 +20,7 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 - **Built for both coding and ops**: on the dev side — AI reads and writes code, runs tests, code-review roles, a Git panel (diff / stage / commit / branch / merge / rebase / stash / blame), error-to-editor jump; on the ops side — multi-host, file transfer, databases, Docker, Kubernetes, scheduled inspection, certificates, compliance, deployment review, logs, and troubleshooting.
 - **Controllable by design**: app lock, secret vault, four execution modes (confirm each / confirm once / trust / dry run), command rules, per-host authorization, AI review, time-limited sudo elevation, and local audit.
 
-> Early preview (0.2.1). APIs, configuration formats, and features may change. Try it in a test environment first.
+> Early preview (0.2.2). APIs, configuration formats, and features may change. Try it in a test environment first.
 
 ## Features
 

@@ -209,7 +209,7 @@ export function SessionFlowDrawer({ items, subagents, title, onClose }: { items:
             <div className="flex items-center justify-center gap-3 pt-4 text-[10px] text-[var(--color-text-muted)]">
               <span>🧑 提问</span><span>🔖 chip</span><span>⚡ 工具</span><span>💬 文字</span><span>📄 产物</span>{/* i18n-ignore 图例（emoji + 名词） */}
               <span className="text-[var(--color-border-default)]">|</span>
-              <span>{tr('蓝=提问连结 · 黄=写入 · 灰虚线=产出/跨轮 · 紫=chip 来源 · 点节点看详情')}</span>
+              <span>{tr('蓝=提问→工具 · 黄=写入产物 · 绿=轮到轮 · 紫=chip · 灰虚线=文件历史版本 · 点节点看详情')}</span>
             </div>
           )}
         </div>

@@ -9,6 +9,8 @@
 // 为什么不在模型侧轮询：每轮轮询都是一次完整的模型请求（全部输入 token 重算），
 // 而且会话一直停在 running，用户插话也进不去。注释里记着实证：90 秒的任务被查了三十多次。
 
+import { HOST_NOTICE_AGENT, HOST_NOTICE_BG } from '@lingshell/shared'
+
 /** 一个在跑的后台任务（只在内存，不落盘：应用重启即放弃跟踪，见规划文档） */
 export interface BgTask {
   jobId: string
@@ -118,8 +120,8 @@ export function noticeText(ended: readonly BgEnded[]): string {
   const failed = ended.filter((e) => e.end !== 'finished' || (e.exitCode ?? 0) !== 0)
   const ok = ended.length - failed.length
   const head = failed.length === 0
-    ? `[后台任务完成] ${ended.length} 个任务已结束，全部成功。`
-    : `[后台任务完成] ${ended.length} 个任务已结束：${ok} 个成功、${failed.length} 个失败。`
+    ? `${HOST_NOTICE_BG} ${ended.length} 个任务已结束，全部成功。`
+    : `${HOST_NOTICE_BG} ${ended.length} 个任务已结束：${ok} 个成功、${failed.length} 个失败。`
   const lines = ended.map((e) => {
     const why = e.end === 'cancelled' ? '已被取消'
       : e.end === 'unknown' ? '状态未知（进程已不存在）'
@@ -131,7 +133,7 @@ export function noticeText(ended: readonly BgEnded[]): string {
 
 /** 超过上限时的汇总文案（继续硬推会把上下文灌满） */
 export const noticeOverflowText = (n: number): string =>
-  `[后台任务完成] 又有 ${n} 个任务结束，已省略明细；用 check_background 按 job_id 查看。`   // i18n-ignore 发给模型的上下文
+  `${HOST_NOTICE_BG} 又有 ${n} 个任务结束，已省略明细；用 check_background 按 job_id 查看。`   // i18n-ignore 发给模型的上下文
 
 /**
  * 后台子代理结束时的叫醒文案：结论直接贴进主会话，模型拿到后接着干。
@@ -151,7 +153,7 @@ export function agentNoticeText(info: {
     : info.status === 'failed'
       ? '先看失败原因再决定要不要重派；需要细节用 check_background 查 job_id。'
       : '结论已在上方；需要细节用 check_background 查 job_id。'
-  return `[后台子代理结束] 「${info.title}」（用时 ${sec} 秒，状态：${state}，jobId ${info.jobId}）\n\n${info.summary}\n\n${tail}`   // i18n-ignore 发给模型的上下文
+  return `${HOST_NOTICE_AGENT} 「${info.title}」（用时 ${sec} 秒，状态：${state}，jobId ${info.jobId}）\n\n${info.summary}\n\n${tail}`   // i18n-ignore 发给模型的上下文
 }
 
 /** 会话级推送计数：只在内存，窗口过期自动失效 */

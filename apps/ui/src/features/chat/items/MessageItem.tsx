@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useMemo, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Copy, Check, GitBranchPlus, RefreshCw } from 'lucide-react'
+import { ChevronDown, Copy, Check, GitBranchPlus, RefreshCw } from 'lucide-react'
 import { tr } from '@lingshell/shared'
 import type { ConvItem } from '../useConversation.js'
 import { cn } from '../../../lib/cn.js'
@@ -12,6 +12,7 @@ import { MdTable } from './MdTable.js'
 import { langOf } from '../codeBlock.js'
 import { splitTermBlocks, termBlockName } from '../../../lib/termBlock.js'
 import { BlockChip } from '../AttachmentChips.js'
+import { parseHostNotice, type HostNotice } from './hostNotice.js'
 
 // 消息上的操作（ChatPanel 提供）：从这里分叉 / 重新生成。busy = 本轮进行中（全部禁用）
 // 「编辑后重发」已移除：它的语义（切在这条消息之前、把改后的内容重发）和「分叉」容易混淆，
@@ -37,21 +38,34 @@ function UserText({ text }: { text: string }) {
   )
 }
 
+/** 后台任务 / 子代理完成通知：默认只显示类型、标题、用时；点开看完整返回（jobId 不展示） */
+function HostNoticeItem({ notice }: { notice: HostNotice }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div data-system-notice className="mx-4 my-2 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-base)] px-3 py-2 text-[12px] leading-relaxed text-[var(--color-text-secondary)]">
+      <button type="button" onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 text-left" title={open ? tr('收起') : tr('展开')}>
+        <span className="shrink-0">{notice.type === 'agent' ? '🤖' : '⏱'}</span>
+        <span className="shrink-0 font-medium">{notice.type === 'agent' ? tr('子代理') : tr('后台任务')}</span>
+        <span className="min-w-0 flex-1 truncate text-[var(--color-text-primary)]">{notice.title}</span>
+        {notice.meta && <span className="shrink-0 text-[var(--color-text-muted)]">{notice.meta}</span>}
+        <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)] transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="mt-1.5 max-h-80 overflow-y-auto whitespace-pre-wrap break-words border-t border-[var(--color-border-subtle)] pt-1.5">{notice.body || tr('（无更多内容）')}</div>
+      )}
+    </div>
+  )
+}
+
 // 用户消息 / AI 回复消息
 // memo：react-markdown+remark-gfm 每次渲染都重新解析整段(表格尤慢)。输入框每次击键会让整个
 // ChatPanel 重渲染，若不 memo，所有历史消息都被重新解析→输入卡顿。text/streaming 不变则跳过。
 // regenFrom：本轮用户消息的服务端 id，只给最后一轮的最后一条 AI 回复（出「重新生成」）
 export const MessageItem = memo(function MessageItem({ item, streaming, regenFrom, turnUserMsgId }: { item: ConvItem; streaming: boolean; regenFrom?: string; turnUserMsgId?: string }) {
   const isUser = item.kind === 'user_message'
-  // 后台任务完成通知是宿主注入的（不是用户说的话）：用系统条目样式显示，别冒充用户发言
-  if (isUser && item.text.startsWith('[后台任务完成]')) {   // i18n-ignore 识别宿主注入的通知前缀（不是界面文案）
-    return (
-      <div data-system-notice className="mx-4 my-2 flex items-start gap-2 rounded-md border border-[var(--color-border-subtle)] bg-[var(--color-bg-base)] px-3 py-2 text-[12px] leading-relaxed text-[var(--color-text-secondary)]">
-        <span className="mt-0.5 shrink-0 text-[var(--color-accent)]">⏱</span>
-        <span className="min-w-0 whitespace-pre-wrap break-words">{item.text}</span>
-      </div>
-    )
-  }
+  // 后台任务 / 子代理完成通知是宿主注入的（不是用户说的话）：系统条目样式、默认收起
+  const notice = isUser ? parseHostNotice(item.text) : null
+  if (notice) return <HostNoticeItem notice={notice} />
   return (
     <div className={cn('group/msg animate-fade-in flex gap-2.5 px-3 py-2', isUser && 'flex-row-reverse')}>
       {/* 头像只给用户消息：AI 的头像由所在回合（ChatPanel 的 TurnBlock）统一出一个，放在回合最前 */}

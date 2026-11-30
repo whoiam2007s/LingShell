@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppEvent, ItemKind, ItemStatus, ToolCallInfo, TodoItem, PlanStepView, ApprovalTarget, McpCallView, TurnTimes, MsgAttachment, TurnAttachment, PlanProgress } from '@lingshell/shared'
-import { tr } from '@lingshell/shared'
+import { HOST_NOTICE_AGENT, tr } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { logger } from '../../lib/logger.js'
 
@@ -262,6 +262,8 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
           if (e.kind === 'user_message') {
             const txt = e.text ?? ''
             if (!txt && !e.attachments?.length) break
+            // 子代理完成通知是给模型看的上下文，不在对话流里显示（结论看「子代理」下拉里的执行轨迹）
+            if (txt.startsWith(HOST_NOTICE_AGENT)) break   // 宿主注入的通知前缀
             // 追问被接纳：按消息 id 配对（id 还没回来时按文本），从「等待插入」移进时间线末尾
             const sl = steerRef.current.get(sid)
             const si = sl?.findIndex((x) => x.id === e.itemId) ?? -1
