@@ -264,6 +264,7 @@ export const sharedB: Record<string, string> = {
   '其余工具': 'Other tools',
   '其余产物': 'Other outputs',
   '蓝=提问连结 · 黄=写入 · 灰虚线=产出/跨轮 · 紫=chip 来源 · 点节点看详情': 'Blue = prompt links · Yellow = writes · Grey dashed = outputs / carried over · Purple = chip source · Click a node for details',
+  '蓝=提问→工具 · 黄=写入产物 · 绿=轮到轮 · 紫=chip · 灰虚线=文件历史版本 · 点节点看详情': 'Blue = prompt → tools · Yellow = writes files · Green = turn to turn · Purple = chip · Grey dashed = file history · Click a node for details',
   '密码、令牌、私钥等机密会被替换掉': 'Passwords, tokens and private keys are replaced',
   '由 AI 按复盘模板整理本会话；时间线取自执行记录的真实时间': 'The AI reorganizes this session into a postmortem template; the timeline comes from real execution-log times',
   '拖动调整宽度，双击恢复默认': 'Drag to resize, double-click to reset',

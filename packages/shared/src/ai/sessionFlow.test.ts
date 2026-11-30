@@ -67,17 +67,18 @@ describe('buildSessionFlow', () => {
     expect(f.edges.filter((e) => e.kind === 'write').length).toBeGreaterThanOrEqual(2)
   })
 
-  it('阶段 1 的工具按执行顺序串成链，不再全部从提问扇出', () => {
+  it('阶段 1 的每个工具都从提问直接连一条，工具之间不串联', () => {
     const f = buildSessionFlow([
       user('u', '跑三步'),
       tool('t1', 'exec_in_terminal', { command: 'a' }),
       tool('t2', 'exec_in_terminal', { command: 'b' }),
       tool('t3', 'exec_in_terminal', { command: 'c' }),
     ])
-    const steps = f.edges.filter((e) => e.kind === 'step')
-    expect(steps.map((e) => [e.from, e.to])).toEqual([['t1-tool', 't2-tool'], ['t2-tool', 't3-tool']])
-    // 提问只连到第一个工具（chip 边），不再给每个工具各拉一条 ask 边
-    expect(f.edges.filter((e) => e.kind === 'ask')).toHaveLength(0)
+    const asks = f.edges.filter((e) => e.kind === 'ask')
+    expect(asks.map((e) => e.to).sort()).toEqual(['t1-tool', 't2-tool', 't3-tool'])
+    expect(asks.every((e) => e.from === 'u-ask')).toBe(true)
+    // 工具与工具之间没有任何连线
+    expect(f.edges.some((e) => e.from.endsWith('-tool') && e.to.endsWith('-tool'))).toBe(false)
   })
 
   it('同一轮不同目录、同 basename 的产物 id 不冲突', () => {

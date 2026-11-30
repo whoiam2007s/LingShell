@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
-  BG_DEDUPE_MS, BgTaskRegistry, NoticeLimiter, clipCommand, noticeOverflowText, noticeText, shouldNotify, type BgTask,
+  BG_DEDUPE_MS, BgTaskRegistry, NoticeLimiter, agentNoticeText, clipCommand, noticeOverflowText, noticeText, shouldNotify, type BgTask,
 } from './bgWatch.js'
+import { HOST_NOTICE_AGENT, HOST_NOTICE_BG } from '@lingshell/shared'
 
 const task = (over: Partial<BgTask> = {}): BgTask => ({
   jobId: 'a'.repeat(16), sessionId: 'sess_1', terminalId: 'term_1', command: 'pnpm build', startedAt: 1000, ...over,
@@ -104,5 +105,19 @@ describe('推送限流', () => {
     const l = new NoticeLimiter(60_000)
     for (let i = 0; i < 5; i++) l.hit('sess_1', 1_000)
     expect(l.hit('sess_1', 1_000 + 60_001)).toBe(false)
+  })
+})
+
+// 生成端锁形状：UI 的 hostNotice.ts 按这些文案解析，改格式时这里必须一起改（否则那边解析不出来）
+describe('通知文案格式（生成端）', () => {
+  it('后台任务完成：固定前缀 + 「jobId（命令）：结果」', () => {
+    const t = noticeText([{ task: task({ jobId: 'abcd1234abcd1234' }), end: 'finished', exitCode: 0 }])
+    expect(t.startsWith(HOST_NOTICE_BG)).toBe(true)
+    expect(t).toContain('- abcd1234abcd1234（pnpm build）：退出码 0')
+  })
+
+  it('子代理结束：固定前缀 + 「标题」（用时 N 秒，状态：X，jobId Y）', () => {
+    const t = agentNoticeText({ jobId: 'j1', title: '查日志', status: 'done', summary: '结论', elapsedMs: 12_000 })
+    expect(t.startsWith(`${HOST_NOTICE_AGENT} 「查日志」（用时 12 秒，状态：完成，jobId j1）`)).toBe(true)
   })
 })

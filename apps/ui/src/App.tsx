@@ -350,8 +350,11 @@ function AppShell() {
     else if (ev.type === 'inspection:openSession') {
       // 通知 / 托盘点击：先收起挡在前面的弹窗，再切会话
       setShowSettings(false); setHelp(false); setPalette(false); closeDashboard()
-      // 会话可能已经被删（Action Center 里的旧通知 / 托盘缓存）：不要切过去触发「会话不存在」错误页
-      if (!sessionsRef.current.some((s) => s.id === ev.sessionId)) { void refreshSessions(); return }
+      // 会话可能已经被删（Action Center 里的旧通知 / 托盘缓存）：先刷新一次列表再重试，仍然没有就放弃
+      if (!sessionsRef.current.some((s) => s.id === ev.sessionId)) {
+        void refreshSessions().then((list) => { if (list.some((s) => s.id === ev.sessionId)) void selectSession(ev.sessionId) })
+        return
+      }
       if (ev.sessionId !== activeRef.current) void selectSession(ev.sessionId)
     }
   }), [])

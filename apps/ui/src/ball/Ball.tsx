@@ -226,11 +226,13 @@ function Card({ v }: { v: BallView }) {
       {v.sessions.length > 0 && <>
         <Title>{tr('进行中的会话')}</Title>
         {v.sessions.map((s) => (
-          <div key={s.id} className="flex items-center gap-2 py-0.5">
+          <button key={s.id} type="button" onClick={() => api()?.send('ball:openSession', s.id)}
+            title={tr('打开这个会话')}
+            className="flex w-full items-center gap-2 rounded-md py-0.5 text-left hover:bg-[var(--color-bg-hover)]">
             <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', s.status === 'waiting' ? 'bg-[var(--color-warn)]' : 'bg-[var(--color-user)]')} />
             <span className="min-w-0 flex-1 truncate">{tr(s.title)}</span>
             <span className="shrink-0 text-[10.5px] text-[var(--color-text-muted)]">{s.status === 'waiting' ? tr('待授权') : tr('运行中')}</span>
-          </div>
+          </button>
         ))}
         {v.sessionCount > v.sessions.length && <div className="text-[10.5px] text-[var(--color-text-muted)]">{tr('还有 {n} 个会话，请在主窗口查看', { n: v.sessionCount - v.sessions.length })}</div>}
       </>}

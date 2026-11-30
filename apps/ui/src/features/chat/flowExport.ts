@@ -7,7 +7,7 @@ import type { FlowEdgeKind, FlowNodeKind } from '@lingshell/shared'
 export const NODE_W: Record<FlowNodeKind, number> = { ask: 148, chip: 148, tool: 118, text: 104, file: 124, auth: 96 }
 export const NODE_H: Record<FlowNodeKind, number> = { ask: 30, chip: 22, tool: 26, text: 26, file: 24, auth: 24 }
 export const FLOW_ICON: Record<FlowNodeKind, string> = { ask: '🧑', chip: '🔖', tool: '⚡', text: '💬', file: '📄', auth: '🛡' }
-export const EDGE_COLOR: Record<FlowEdgeKind, string> = { ask: '#1f6feb', write: '#d29922', weak: '#484f58', chip: '#a371f7', next: '#3fb950', step: '#58a6ff' }
+export const EDGE_COLOR: Record<FlowEdgeKind, string> = { ask: '#1f6feb', write: '#d29922', weak: '#484f58', chip: '#a371f7', next: '#3fb950' }
 
 /** 节点的强调色（左边框 / 失败用红） */
 export function accentOf(kind: FlowNodeKind, ok?: boolean): string {
