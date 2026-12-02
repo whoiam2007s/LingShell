@@ -28,7 +28,7 @@ const COLS: [ProcSortKey, string, string, boolean][] = [
 // 终端工具栏按钮：只给 SSH（非 Windows）终端显示
 // 进程管理器：当前 SSH 终端所在主机的进程表（独立 exec channel 跑 ps，不进交互 shell）。
 // 点表头排序、按命令 / 用户过滤、自动刷新、树形视图；选中一行可发信号 / 复制命令行 / 问 AI。切终端时由外层 key 重挂载
-export function ProcessDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function ProcessDrawer({ term, onClose, visible }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const local = term?.type === 'local'   // 本机视图：本地终端看本机进程（Windows 用 tasklist / taskkill）
   const ok = !!term && (local || processSupported(term.type, term.os))
   const tid = term?.id ?? ''
@@ -59,9 +59,9 @@ export function ProcessDrawer({ term, onClose }: { term?: TerminalInfo; onClose:
     client.processes.list(tid).then((r) => { setList(r); setErr('') }).catch((e) => setErr(errText(e)))
       .finally(() => { inflight.current = false; setLoading(false) })
   }, [ok, tid])
-  useEffect(() => { refresh() }, [refresh])
-  // 自动刷新：确认框开着时也暂停，免得列表在眼皮底下变
-  const auto = ok && !paused && !confirm
+  useEffect(() => { if (visible !== false) refresh() }, [refresh, visible])
+  // 自动刷新：确认框开着、或抽屉收起（visible=false）时暂停，免得隐藏挂载的列表在后台一直请求
+  const auto = ok && !paused && !confirm && visible !== false
   useEffect(() => {
     if (!auto) return
     const t = setInterval(refresh, every * 1000)

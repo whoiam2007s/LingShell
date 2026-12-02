@@ -102,7 +102,7 @@ export function HistoryDrawer({ sessions, activeId, onSelect, onRename, onDelete
                   if (e.target !== e.currentTarget) return   // 行内按钮 / 输入框自己的键
                   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.id) }
                 }}
-                className={`group flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-[12px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] ${isActive ? 'bg-[var(--color-bg-raised)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
+                className={`group flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 min-h-9 text-[12px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] ${isActive ? 'bg-[var(--color-bg-raised)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
                 <span className="relative flex shrink-0">
                   <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
                   {/* 状态点：进行中(蓝，呼吸) / 待确认(橙) / 失败(红)；正常结束不画（口径见 lib/sessionStates.ts） */}

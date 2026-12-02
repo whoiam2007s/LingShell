@@ -172,6 +172,9 @@ export const terminals: Record<string, string> = {
   '最新（End）': 'Latest (End)',
   // TabMenu.tsx
   '关闭终端': 'Close terminal',
+  '关闭文件': 'Close file',
+  '跟随执行：AI 执行时自动切到对应终端（点击关闭）': 'Follow execution: switch to the terminal when the AI runs a command (click to turn off)',
+  '不跟随：AI 执行时保持当前终端（点击开启）': 'No follow: stay on the current terminal when the AI runs a command (click to turn on)',
   '这个终端正被 AI 执行命令，关闭会中断执行。确认关闭？': 'The AI is running a command in this terminal; closing it will interrupt the command. Close anyway?',
   '要关闭的 {n} 个终端里有 {busy} 个正被 AI 执行命令，关闭会中断执行。确认关闭？': 'The AI is running commands in {busy} of the {n} terminals to close; closing will interrupt them. Close anyway?',
   '复制会话': 'Duplicate session',

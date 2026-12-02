@@ -354,6 +354,9 @@ body {
 /* 悬浮球面板：从球所在的角放大进入（配合 transform-origin 使用） */
 @keyframes ball-in { from { opacity: 0; transform: scale(0.86); } to { opacity: 1; transform: scale(1); } }
 .animate-ball-in { animation: ball-in 0.16s cubic-bezier(0.2, 0.9, 0.3, 1); }
+/* 终端标签「正在执行」：文字发光呼吸 */
+@keyframes tab-glow { 0%, 100% { text-shadow: none; } 50% { text-shadow: 0 0 6px var(--color-accent), 0 0 2px var(--color-accent); } }
+.tab-running { animation: tab-glow 1.6s ease-in-out infinite; }
 
 /* 流式光标 */
 .stream-cursor::after {

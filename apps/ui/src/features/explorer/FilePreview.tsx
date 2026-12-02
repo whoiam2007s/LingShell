@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Loader2 } from 'lucide-react'
@@ -6,6 +6,7 @@ import { parseDelimited, previewMime, tr, type FsScope, type PreviewData } from 
 import { client } from '../../client/index.js'
 import { ImageViewer } from '../../components/ImageViewer.js'
 import { Input } from '../../components/ui/Input.js'
+import { anchorIdOf, linkKind, slugOf } from '../../lib/markdownAnchors.js'
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(e))
 const MAX_SHOWN = 2000
@@ -58,7 +59,6 @@ function MarkdownImage({ src, alt, title, scope, basePath }: { src?: string; alt
 export function PreviewBody({ scope, path, text }: { scope: FsScope; path: string; text?: string }) {
   const [data, setData] = useState<PreviewData>()
   const [err, setErr] = useState('')
-  const [zoom, setZoom] = useState(false)   // 图片点开后用 ImageViewer（缩放 / 拖拽 / ← → 切换）
   // md / csv 的正文父组件已经读过（切编辑还要用），这里直接用，不再读一遍；图片 / PDF 没有正文，走 preview.read
   const textKind = text === undefined ? undefined
     : /\.(md|markdown)$/i.test(path) ? 'markdown' : /\.tsv$/i.test(path) ? 'tsv' : /\.csv$/i.test(path) ? 'csv' : undefined
@@ -66,10 +66,43 @@ export function PreviewBody({ scope, path, text }: { scope: FsScope; path: strin
     if (textKind) return
     client.preview.read(scope, path).then(setData).catch((e) => setErr(errMsg(e)))
   }, [scope, path, textKind])
+  const mdRef = useRef<HTMLDivElement>(null)
+  // react-markdown 不生成标题 id：补上，`[文字](#标题)` 才跳得到
+  useEffect(() => {
+    const root = mdRef.current
+    if (!root) return
+    root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6').forEach((el) => { if (!el.id) el.id = slugOf(el.textContent ?? '') })
+  }, [text, path])
+  // 页内链接：锚点滚动到对应标题、外链走系统浏览器、本地文件 / 文件夹交给系统打开
+  const openLink = (href: string) => {
+    if (/^javascript:/i.test(href.trim())) return
+    const kind = linkKind(href)
+    if (kind === 'web') { window.open(href, '_blank', 'noopener'); return }
+    if (kind === 'anchor') {
+      const id = anchorIdOf(href)
+      const root = mdRef.current
+      if (!root) return
+      const hit = [...root.querySelectorAll<HTMLElement>('h1,h2,h3,h4,h5,h6')]
+        .find((el) => el.id === id || slugOf(el.textContent ?? '') === id)
+      hit?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      return
+    }
+    const abs = resolveRelative(path, href)
+    if (!abs) return
+    client.preview.openExternal(scope, abs).catch((e) => setErr(errMsg(e)))
+  }
+  const mdComponents: Components = {
+    img: ({ src, alt, title }) => <MarkdownImage src={src} alt={alt} title={title} scope={scope} basePath={path} />,
+    a: ({ href, children, title }) => (
+      <a href={href} title={title} rel="noreferrer"
+        className="text-[var(--color-accent)] underline decoration-dotted underline-offset-2 hover:decoration-solid"
+        onClick={(e) => { e.preventDefault(); if (href) openLink(href) }}>{children}</a>
+    ),
+  }
   const mdBlock = (src: string) => (
     <div className="min-h-0 flex-1 overflow-auto px-8 py-5">
-      <div className="markdown-body mx-auto max-w-[860px] break-words text-[13px] text-[var(--color-text-primary)]">
-        <Markdown remarkPlugins={[remarkGfm]} components={{ img: ({ src, alt, title }) => <MarkdownImage src={src} alt={alt} title={title} scope={scope} basePath={path} /> } as Components}>{src}</Markdown>
+      <div ref={mdRef} className="markdown-body mx-auto max-w-[860px] break-words text-[13px] text-[var(--color-text-primary)]">
+        <Markdown remarkPlugins={[remarkGfm]} components={mdComponents}>{src}</Markdown>
       </div>
     </div>
   )
@@ -79,13 +112,12 @@ export function PreviewBody({ scope, path, text }: { scope: FsScope; path: strin
   if (!data) return <div className="flex items-center gap-1.5 p-5 text-[12px] text-[var(--color-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('读取中…')}</div>
   if (data.kind === 'image') {
     const src = `data:${previewMime(data.name)};base64,${data.base64}`
-    return <>
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-[var(--color-bg-base)] p-3">
-        <img data-preview-image src={src} alt={data.name} title={tr('点击放大（可缩放 / 拖拽）')} onClick={() => setZoom(true)}
-          className="max-h-full max-w-full cursor-zoom-in object-contain" />
+    // 直接内嵌 ImageViewer：一进来就是居中的大图，滚轮缩放 / 拖拽平移 / 双击 1:1，不用再点一次放大
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <ImageViewer inline items={[{ kind: 'image', name: data.name, path, src }]} index={0} onClose={() => {}} />
       </div>
-      {zoom && <ImageViewer items={[{ kind: 'image', name: data.name, path, src }]} index={0} onClose={() => setZoom(false)} />}
-    </>
+    )
   }
   if (data.kind === 'markdown') return mdBlock(data.text ?? '')
   if (data.kind === 'pdf') return <PdfView data={data} />

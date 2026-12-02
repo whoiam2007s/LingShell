@@ -6,7 +6,7 @@ import type { UsageRange, UsageSummary, UsageTotals, UsageCurrency, UsagePrices 
 
 export interface AiApi {
   agent: {
-    createSession(opts?: { title?: string }): Promise<SessionInfo>
+    createSession(opts?: { title?: string; workDir?: string; modelProfileId?: string; thinking?: import('../types.js').ThinkingLevel; agentId?: string }): Promise<SessionInfo>
     listSessions(): Promise<SessionInfo[]>
     sendTurn(sessionId: string, prompt: string): Promise<void>
     interruptTurn(sessionId: string): Promise<void>   // Phase 5：用户主动中断当前 turn
@@ -164,7 +164,7 @@ export interface AiApi {
     save(input: import('../../ai/index.js').MemoryInput): Promise<import('../../ai/index.js').MemoryCard>
     remove(id: string): Promise<void>
     /** 梳理：让模型产出合并 / 更新 / 删除清单（不落库）；trigger 说明为什么触发 */
-    consolidate(trigger?: 'manual' | 'size' | 'schedule'): Promise<import('../../ai/index.js').ConsolidatePlan>
+    consolidate(trigger?: 'manual' | 'size' | 'schedule', ids?: string[]): Promise<import('../../ai/index.js').ConsolidatePlan>
     /** 应用用户勾选的清单动作；返回实际应用条数 */
     consolidateApply(actions: import('../../ai/index.js').ConsolidateAction[]): Promise<{ applied: number }>
     /** 后台自动梳理攒下的待处理清单（没有则 null）；界面在记忆库入口提示条数 */

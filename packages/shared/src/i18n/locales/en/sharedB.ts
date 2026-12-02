@@ -280,7 +280,9 @@ export const sharedB: Record<string, string> = {
   '运行 Skill 脚本：{skill}/scripts/{script}': 'Run skill script: {skill}/scripts/{script}',
   'Skill · {name}': 'Skill · {name}',
   'AI 要运行这个 Skill 自带的脚本（只能跑 scripts/ 目录下的文件）；允许后本会话这个 Skill 的其它脚本不再询问': 'The AI wants to run a script bundled with this skill (only files under scripts/). Once allowed, other scripts of this skill run without asking in this session.',
-  '点击放大（可缩放 / 拖拽）': 'Click to enlarge (zoom / drag)',
+  '查看改动（当前内容 vs 打开时的内容）': 'Show changes (current content vs when opened)',
+  '改动对比（打开时 → 现在）': 'Changes (when opened → now)',
+  '只做展示，不会保存；需要保存请点工具栏的保存按钮或 Ctrl+S（人工编辑会记一条执行记录，不写备份）。': 'Preview only — nothing is saved. Use the save button or Ctrl+S to save (manual edits are recorded as an execution entry, without a backup).',
   '这是目录，用资源管理器打开：{p}': 'This is a folder — open it in the explorer: {p}',
   '本地没有这个文件（远端主机上的文件请在终端里查看）：{p}': 'No such local file (files on remote hosts: open them in the terminal): {p}',
 

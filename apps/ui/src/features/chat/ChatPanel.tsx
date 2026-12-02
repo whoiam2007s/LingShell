@@ -98,7 +98,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   onContinueSession?: (title: string) => Promise<{ id: string; digest: string } | undefined>   // 接续：用摘要开新会话（旧会话原样保留）
 }) {
   const { items, queued, steering, withdrawSteer, withdrawQueued, busy, context, usage, stats, turnTimes, planProgress, send, regenerate, fail, interrupt, dismissContextPrompt, takeResetSuggestion } = useConversation(activeSessionId, onFirstUserMessage)
-  const models = useSessionModel(activeSessionId, busy, onManageModels)
+  const models = useSessionModel(activeSessionId, busy, onManageModels, () => setThinkLevel(undefined))
   const turnChanges = useTurnChanges(activeSessionId, busy)   // 回合末「本轮改了 N 个文件」
   const hostChanges = useTurnHostChanges(activeSessionId)     // 回合末「本轮主机变化」
   const preview = usePreview(activeSessionId)                 // 预演模式（只说不做）
@@ -285,6 +285,27 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
       return Math.max(v + 1, items.length - start)   // 至少往前挪一条，免得原地踏步
     })
   }
+  // 滚到顶再继续往上滚：自动加载更早的一页（不用点按钮）。scrollTop=0 时滚轮不再产生 scroll 事件，所以同时听 wheel。
+  const hasMoreRef = useRef(hasMore); hasMoreRef.current = hasMore
+  const loadMoreRef = useRef(loadMore); loadMoreRef.current = loadMore
+  useEffect(() => {
+    const el = scrollRef.current
+    if (!el) return
+    let last = 0
+    const maybeLoad = (deltaY?: number) => {
+      if (!hasMoreRef.current || el.scrollTop > 2) return
+      if (deltaY !== undefined && deltaY >= 0) return
+      const now = Date.now()
+      if (now - last < 300) return   // 一次滚轮会产生一串事件，别一口气全加载
+      last = now
+      loadMoreRef.current()
+    }
+    const onWheel = (e: WheelEvent) => { if (e.deltaY < 0) maybeLoad(e.deltaY) }
+    const onScroll = () => maybeLoad()
+    el.addEventListener('wheel', onWheel, { passive: true })
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => { el.removeEventListener('wheel', onWheel); el.removeEventListener('scroll', onScroll) }
+  }, [])
   // 追加历史后把视口钉在原来那条消息上，否则内容长高会把用户"顶"走
   useLayoutEffect(() => {
     const el = scrollRef.current
@@ -973,7 +994,8 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
 
       {/* 输入区：草稿框 + 底部工具栏（+ 菜单 / 模型 / 性能指标 / 执行模式 / 发送）；计划进度条在输入区顶部（边框线下方） */}
       <Composer
-        topSlot={planProgress ? <PlanStepBar progress={planProgress} /> : null}
+        // 只显示进行中的计划：完成后（status=done）不再挂在输入框上方，切换回来也不会再冒出来
+        topSlot={planProgress?.status === 'active' ? <PlanStepBar progress={planProgress} /> : null}
         input={input} onInput={setInput} taRef={taRef} onCaret={setCaret}
         canChat={canChat} busy={busy} bang={bang} skill={skill ?? projectSkill?.name ?? null}
         onPickSkill={(name) => pickSkill(name)}
@@ -1355,7 +1377,7 @@ function UsageChip({ sessionId, usage, stats, busy }: { sessionId: string; usage
 
 type SessionModel = ModelMenuProps & { pending: boolean; note?: { ok: boolean; text: string } }
 // 当前会话所用模型配置 + 切换。回合进行中切换的标 pending（下一回合生效），回合结束（busy 变化）后重取
-function useSessionModel(sessionId: string, busy: boolean, onManage?: () => void): SessionModel {
+function useSessionModel(sessionId: string, busy: boolean, onManage?: () => void, onThinkingReset?: () => void): SessionModel {
   const mp = useModelProfiles()
   const [st, setSt] = useState<{ profileId?: string; pending: boolean }>({ pending: false })
   const [note, setNote] = useState<{ ok: boolean; text: string }>()
@@ -1373,7 +1395,12 @@ function useSessionModel(sessionId: string, busy: boolean, onManage?: () => void
   const onPick = (id: string) => {
     const name = mp.profiles.find((p) => p.id === id)?.name ?? id
     client.modelProfiles.setSessionModel(sessionId, id)
-      .then((r) => { setSt({ profileId: id, pending: r.pending }); setNote({ ok: true, text: r.pending ? tr('本回合结束后改用「{name}」', { name }) : tr('已切换到「{name}」', { name }) }) })
+      .then((r) => {
+        setSt({ profileId: id, pending: r.pending }); setNote({ ok: true, text: r.pending ? tr('本回合结束后改用「{name}」', { name }) : tr('已切换到「{name}」', { name }) })
+        // 换模型：思考等级回到「跟随新模型配置的默认」，不沿用上一个模型的选择
+        void client.modelProfiles.setSessionThinking(sessionId, undefined).catch(() => {})
+        onThinkingReset?.()
+      })
       .catch((e) => { log.warn('switch model failed', { err: String(e) }); setNote({ ok: false, text: String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }) })
   }
   return { profiles: mp.profiles, defaultId: mp.defaultId, current: profileOf(mp, st.profileId), pending: st.pending, note, onPick, onManage }

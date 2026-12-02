@@ -10,7 +10,7 @@ import { client } from '../client/index.js'
 const MIN = 0.02, MAX = 16, STEP = 1.25, PAD = 24
 type View = { s: number; x: number; y: number }
 
-export function ImageViewer({ items, index, onClose }: { items: MsgAttachment[]; index: number; onClose: () => void }) {
+export function ImageViewer({ items, index, onClose, inline }: { items: MsgAttachment[]; index: number; onClose: () => void; inline?: boolean }) {
   const [i, setI] = useState(index)
   const a = items[Math.min(i, items.length - 1)]!
   const [src, setSrc] = useState<string | null | undefined>(a.src)
@@ -50,13 +50,14 @@ export function ImageViewer({ items, index, onClose }: { items: MsgAttachment[];
 
   // 键盘：Esc 关闭、← → 切换（捕获阶段，不让底下的输入框 / 终端收到）
   useEffect(() => {
+    if (inline) return   // 内嵌在文件面板里时让 Esc / 方向键留给外层
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); onClose() }
       else if (many && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.stopPropagation(); e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1) }
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [onClose, many])
+  }, [onClose, many, inline])
 
   // 滚轮缩放要 preventDefault，React 的 onWheel 是被动监听，只能自己挂
   useEffect(() => {
@@ -91,23 +92,35 @@ export function ImageViewer({ items, index, onClose }: { items: MsgAttachment[];
     return () => clearTimeout(t)
   }, [src])
   const isFit = !!view && !!nat && Math.abs(view.s - (fit()?.s ?? 0)) < 1e-3
-  const BTN = 'flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-[12px] text-white/85 hover:bg-white/15 disabled:opacity-40'
+  // 内嵌在文件面板里：容器尺寸变化（面板刚出现 / 窗口缩放）时重新适应窗口，
+  // 否则首次挂载拿到的可能是还没布局完的高度（图会缩得很小、下面留一大块空白）
+  useEffect(() => {
+    if (!inline || !nat) return
+    const el = box.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setView(fit()))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [inline, nat, src])
+  const BTN = inline
+    ? 'flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-40'
+    : 'flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-[12px] text-white/85 hover:bg-white/15 disabled:opacity-40'
 
-  return createPortal((
-    <div data-image-preview className="fixed inset-0 z-[80] flex flex-col bg-black/80 animate-fade-in">
+  const body = (
+    <div data-image-preview className={inline ? 'relative flex h-full min-h-0 w-full flex-col bg-[var(--color-bg-base)]' : 'fixed inset-0 z-[80] flex flex-col bg-black/80 animate-fade-in'}>
       {/* 顶栏：名称 / 序号 · 缩放按钮 · 关闭 */}
-      <div className="flex h-11 shrink-0 items-center gap-2 px-3 text-white/85">
+      <div className={inline ? 'flex h-9 shrink-0 items-center gap-2 border-b border-[var(--color-border-subtle)] px-2 text-[var(--color-text-secondary)]' : 'flex h-11 shrink-0 items-center gap-2 px-3 text-white/85'}>
         <span className="min-w-0 flex-1 truncate text-[12.5px]" title={a.path ?? a.name}>{a.name}{many && <span className="ml-2 text-white/50">{i + 1} / {items.length}</span>}</span>
         <button data-zoom-out onClick={() => zoomCenter(1 / STEP)} title={tr('缩小')} className={BTN}><Minus className="h-4 w-4" /></button>
         <span data-zoom-pct className="w-12 text-center text-[12px] tabular-nums">{view ? `${Math.round(view.s * 100)}%` : '—'}</span>
         <button data-zoom-in onClick={() => zoomCenter(STEP)} title={tr('放大')} className={BTN}><Plus className="h-4 w-4" /></button>
         <button data-zoom-fit onClick={() => setView(fit())} title={tr('适应窗口')} className={BTN}>{tr('适应窗口')}</button>
         <button data-zoom-1 onClick={() => setView(actual())} title={tr('原始大小')} className={BTN}>1:1</button>
-        {a.path && (
+        {a.path && !inline && (
           <button data-open-external onClick={() => { void client.fs.openLocal(a.path as string).catch(() => {}) }}
             title={tr('用系统默认软件打开')} className={BTN}><ExternalLink className="h-4 w-4" /></button>
         )}
-        <button data-close onClick={onClose} title={tr('关闭（Esc）')} className={`${BTN} ml-2`}><X className="h-4 w-4" /></button>
+        {!inline && <button data-close onClick={onClose} title={tr('关闭（Esc）')} className={`${BTN} ml-2`}><X className="h-4 w-4" /></button>}
       </div>
       {/* 图片区：拖拽平移、双击切换适应 / 1:1 */}
       <div ref={box} data-viewer-stage className="relative min-h-0 flex-1 cursor-grab touch-none select-none overflow-hidden active:cursor-grabbing"
@@ -143,5 +156,6 @@ export function ImageViewer({ items, index, onClose }: { items: MsgAttachment[];
         )}
       </div>
     </div>
-  ), document.body)
+  )
+  return inline ? body : createPortal(body, document.body)
 }

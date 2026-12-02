@@ -41,33 +41,30 @@ export function ConsolidateDialog({ open, cards, pending, onClose, onApplied }: 
     return () => clearInterval(t)
   }, [loading])
 
-  // 「重试」计数：失败后点重试就 +1，让下面的 effect 重跑一次（不用把请求逻辑再抄一份）
-  const [attempt, setAttempt] = useState(0)
-  // 关掉弹窗就复位，下次打开重新从「有后台清单先展示」开始
-  useEffect(() => { if (!open) setAttempt(0) }, [open])
-
-  // 打开即就绪：有后台清单直接展示，否则让模型读一遍（要几秒到十几秒）；关掉后丢弃结果
+  // 这次手动整理选了哪些卡（默认全选）；点「开始整理」之前不调模型，只让用户挑
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [started, setStarted] = useState(false)
+  // 打开：有后台清单直接展示；否则先让用户选要整理哪些卡（默认全选），点开始才调模型
   useEffect(() => {
     if (!open) return
-    setErr('')
-    if (pending && !attempt) {
+    setErr(''); setPlan(null); setChecked(new Set()); setElapsed(0); setLoading(false)
+    if (pending) {
       setPlan(pending.plan)
       setChecked(new Set(pending.plan.actions.map((_, i) => i)))   // 默认全选，用户自己取消不要的
-      setLoading(false)
+      setStarted(false)
       return
     }
-    let alive = true
-    setLoading(true); setPlan(null); setElapsed(0)
-    client.memory.consolidate('manual')
-      .then((p) => {
-        if (!alive) return
-        setPlan(p)
-        setChecked(new Set(p.actions.map((_, i) => i)))
-      })
-      .catch((e) => { if (alive) setErr(errText(e)) })
-      .finally(() => { if (alive) setLoading(false) })
-    return () => { alive = false }
-  }, [open, pending, attempt])
+    setSelected(new Set(cards.map((c) => c.id)))
+    setStarted(false)
+  }, [open, pending, cards])
+  // 开始整理（只把选中的卡交给模型）；重试也走这里
+  const run = (ids: string[]) => {
+    setStarted(true); setLoading(true); setErr(''); setPlan(null); setElapsed(0)
+    client.memory.consolidate('manual', ids)
+      .then((p) => { setPlan(p); setChecked(new Set(p.actions.map((_, i) => i))) })
+      .catch((e) => setErr(errText(e)))
+      .finally(() => setLoading(false))
+  }
 
   if (!open) return null
 
@@ -96,9 +93,33 @@ export function ConsolidateDialog({ open, cards, pending, onClose, onApplied }: 
 
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <p className="mb-3 text-[12px] text-[var(--color-text-secondary)]">
-            {tr('AI 读一遍全部记忆卡，把重复的合并、过时的更新、没用的删掉。清单只是建议——勾选你想采纳的，点「应用」才会改。')}
+            {tr('选要整理的记忆卡（默认全选），AI 读一遍选中的卡，把重复的合并、过时的更新、没用的删掉。清单只是建议——勾选你想采纳的，点「应用」才会改。')}
           </p>
-          {loading && <div className="py-10 text-center text-[12px] text-[var(--color-text-muted)]">{tr('AI 正在读全部记忆卡，请稍等…（已等待 {n} 秒）', { n: elapsed })}</div>}
+          {!loading && !plan && !started && cards.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-[11.5px]">
+                <button onClick={() => setSelected(new Set(cards.map((c) => c.id)))} className={BTN2}>{tr('全选')}</button>
+                <button onClick={() => setSelected(new Set())} className={BTN2}>{tr('全不选')}</button>
+                <span className="text-[var(--color-text-muted)]">{tr('已选 {n} / {total} 张', { n: selected.size, total: cards.length })}</span>
+              </div>
+              <div className="max-h-[320px] space-y-1 overflow-y-auto rounded-lg border border-[var(--color-border-subtle)] p-2">
+                {cards.map((c) => (
+                  <label key={c.id} className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 hover:bg-[var(--color-bg-hover)]">
+                    <Checkbox checked={selected.has(c.id)} onCheckedChange={() => setSelected((s) => { const n = new Set(s); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); return n })} aria-label={tr('选择这张卡')} />
+                    <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text-primary)]">{c.title}</span>
+                  </label>
+                ))}
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => run([...selected])} disabled={selected.size < 2}
+                  className="rounded-md border border-transparent bg-[var(--color-accent)] px-4 py-1.5 text-[12px] font-medium text-[var(--color-bg-base)] transition-colors hover:bg-[var(--color-accent-dim)] disabled:opacity-40">
+                  {tr('开始整理选中的 {n} 张', { n: selected.size })}
+                </button>
+                <span className="text-[11px] text-[var(--color-text-muted)]">{tr('只整理选中的卡，其他不动；至少选 2 张')}</span>
+              </div>
+            </div>
+          )}
+          {loading && <div className="py-10 text-center text-[12px] text-[var(--color-text-muted)]">{tr('AI 正在读选中的记忆卡，请稍等…（已等待 {n} 秒）', { n: elapsed })}</div>}
           {err && <div className="rounded border border-[color:color-mix(in_srgb,var(--color-danger)_35%,transparent)] bg-[color:color-mix(in_srgb,var(--color-danger)_8%,transparent)] px-3 py-2 text-[12px] text-[var(--color-danger)]">{err}</div>}
           {!loading && plan && !plan.actions.length && (
             <div className="py-10 text-center text-[12px] text-[var(--color-text-muted)]">{tr('没发现需要整理的地方：{n} 张卡已经比较整齐了。', { n: plan.before })}</div>
@@ -138,7 +159,7 @@ export function ConsolidateDialog({ open, cards, pending, onClose, onApplied }: 
           {/* 模型没给出可用清单（格式不对 / 超时 / 网络）时给个重试，省得关掉再重开一次 */}
           <div className="ml-auto flex items-center gap-2">
             {err && !loading && !plan && (
-              <button onClick={() => setAttempt((n) => n + 1)} className={BTN2}>{tr('重试')}</button>
+              <button onClick={() => run([...selected])} className={BTN2}>{tr('重试')}</button>
             )}
             <button onClick={onClose} className={BTN2}>{tr('取消')}</button>
           </div>
