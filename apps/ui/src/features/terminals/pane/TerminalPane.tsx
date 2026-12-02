@@ -65,13 +65,15 @@ const TERM_REPLY = /^\x1b(\[\??\d+(;\d+)*R|\[[?>=]?[\d;]*c|\[\??\d*n|\[[IO]|\[M[
 // active = 显示在某个窗格；focused 仅分屏时传（焦点窗格顶部高亮）；style 由 TerminalView 给分屏的 order/flex；
 // onFocus：在窗格内按下鼠标即把焦点切到本窗格（捕获阶段，抢在 xterm 之前）
 // onInput：广播模式下本终端在组内时传，用户输入（键入/粘贴）除照常写本终端外再交给它转发到组内其它终端；broadcast 控制橙色边框
-export function TerminalPane({ info, active, focused, style, onFocus, onInput, broadcast, hydrate }: {
+export function TerminalPane({ info, active, focused, style, onFocus, onInput, broadcast, hydrate, onBusy }: {
   info: TerminalInfo; active: boolean; focused?: boolean; style?: React.CSSProperties; onFocus?: () => void
   onInput?: (d: string) => void; broadcast?: boolean
   hydrate?: boolean   // 渲染页重载后接管的已有终端：用主进程缓冲回填滚动区（新建终端不用）
+  onBusy?: (busy: boolean) => void   // 提示符非 idle（有命令在跑）：标签发光呼吸用
 }) {
   const inputRef = useRef(onInput)   // onData 只在挂载时注册一次，经 ref 读最新回调
   inputRef.current = onInput
+  const onBusyRef = useRef(onBusy); onBusyRef.current = onBusy
   const ref = useRef<HTMLDivElement>(null)
   const boxRef = useRef<HTMLDivElement>(null)   // 终端区域（浮层的定位容器）
   const fitRef = useRef<FitAddon | null>(null)
@@ -466,6 +468,7 @@ export function TerminalPane({ info, active, focused, style, onFocus, onInput, b
       if (m.kind === 'cwd') { cwdRef.current = m.cwd; setTermCwd(info.id, m.cwd, info.type === 'local') }   // 上抛给资源管理器跟随 / 拖文件上传
       if (m.kind === 'C') setFail(null)   // 新命令开始：上一条的失败横幅收起
       tracker.feed(m, posNow)
+      onBusyRef.current?.(tracker.promptState().kind !== 'idle')
     })
     // 能否往提示符里插命令：全屏程序 / AI 占用 / 有命令在跑 / 输入行已有字 → 不能（返回原因）。
     // 没有标记（非 bash、刚被 reset）时放宽：只要不在全屏程序里就允许

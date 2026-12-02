@@ -81,6 +81,12 @@ function AppShell() {
   const [activeId, setActiveIdState] = useState('')
   const [phase, setPhase] = useState<SessionPhase>({ phase: 'starting' })
   const [drawer, setDrawer] = useState<'history' | 'auth' | 'explorer' | 'git' | 'database' | null>(null)
+  // 抽屉收起时保留挂载（搜索 / 滚动 / 选中都不丢）；第一次打开才挂载，避免一上来就发一堆请求。
+  // 上下文变了（切会话）时各抽屉的 key 变化 → 重建，按新目录重置。
+  const [drawerSeen, setDrawerSeen] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    if (drawer && !drawerSeen[drawer]) setDrawerSeen((m) => ({ ...m, [drawer]: true }))
+  }, [drawer, drawerSeen])
   // 左边活动栏的 Git 抽屉：进去时带哪个终端 + 起始目录（本地终端默认用对话工作目录）
   const [leftGit, setLeftGit] = useState<{ term?: TerminalInfo; dir?: string }>({})
   const [dbHostKey, setDbHostKey] = useState('local')   // 数据库抽屉按 hostKey 分连接：随当前终端走，没有就本地
@@ -186,7 +192,23 @@ function AppShell() {
     const seq = ++selectSeq.current   // 作废在途的 selectSession，免得它晚到后覆盖新会话的 phase
     setPhase({ phase: 'starting' })
     try {
-      const s = await client.agent.createSession({ title })
+      // 新会话继承当前会话的：工作目录 / 模型 / 思考等级 / Agent / 执行模式（用户切好的设置不该每次重设）
+      const from = activeId
+      const fromMeta = from ? sessionsRef.current.find((s) => s.id === from) : undefined
+      const [model, agent, think, mode] = from ? await Promise.all([
+        client.modelProfiles.sessionModel(from).catch(() => null),
+        client.agents.sessionAgent(from).catch(() => null),
+        client.modelProfiles.sessionThinking(from).catch(() => null),
+        client.safety.execMode(from).catch(() => null),
+      ]) : [null, null, null, null]
+      const s = await client.agent.createSession({
+        title,
+        ...(fromMeta?.workDir ? { workDir: fromMeta.workDir } : {}),
+        ...(model?.profileId ? { modelProfileId: model.profileId } : {}),
+        ...(think?.level ? { thinking: think.level } : {}),
+        ...(agent?.agentId ? { agentId: agent.agentId } : {}),
+      })
+      if (mode) client.safety.setExecMode(s.id, mode).catch(() => {})
       await refreshSessions()
       // 期间用户已经在历史里选了别的会话：新会话照建，但不要把它抢成当前会话（以前会抢，还盖掉对方的 phase）
       if (seq !== selectSeq.current) return s.id
@@ -443,22 +465,41 @@ function AppShell() {
           {/* 右滑抽屉（历史/授权）：绝对定位浮层，覆盖会话面板右侧，不占布局 */}
           <SessionDrawer open={drawer !== null} onClose={() => setDrawer(null)}
             widthClass={drawer === 'explorer' ? (explorerWide ? 'w-[520px]' : undefined) : drawer === 'database' ? 'w-[680px] max-w-full' : drawer === 'git' ? 'w-[600px] max-w-full' : 'w-[440px]'}>
-            {drawer === 'history' && (
-              <HistoryDrawer
-                sessions={sessions}
-                activeId={activeId}
-                onSelect={selectSession}
-                onRename={renameSession}
-                onDelete={(id, title) => setDelTarget({ id, title })}
-                onClose={() => setDrawer(null)}
-                initialQuery={historyQuery}
-              />
+            {(drawer === 'history' || drawerSeen.history) && (
+              <div className={drawer === 'history' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+                <HistoryDrawer
+                  sessions={sessions}
+                  activeId={activeId}
+                  onSelect={selectSession}
+                  onRename={renameSession}
+                  onDelete={(id, title) => setDelTarget({ id, title })}
+                  onClose={() => setDrawer(null)}
+                  initialQuery={historyQuery}
+                />
+              </div>
             )}
-            {drawer === 'auth' && <AuthDrawer onClose={() => setDrawer(null)} />}
-            {drawer === 'git' && <GitDrawer term={leftGit.term} initialDir={leftGit.dir} onClose={() => setDrawer(null)} />}
-            {drawer === 'database' && <DatabaseDrawer hostKey={dbHostKey} onClose={() => setDrawer(null)} />}
-            {drawer === 'explorer' && (
-              <ExplorerDrawer scope="local" rootPath={explorerRoot} memKey={`session:${activeId}`} onWide={setExplorerWide} onUpload={setUploadPaths} onClose={() => setDrawer(null)} />
+            {/* 收起时保留挂载：同一会话再打开，搜索 / 滚动 / 选中都还在；切会话时 key 变化 → 按新目录重置 */}
+            {(drawer === 'auth' || drawerSeen.auth) && (
+              <div className={drawer === 'auth' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+                <AuthDrawer key={activeId} onClose={() => setDrawer(null)} />
+              </div>
+            )}
+            {(drawer === 'git' || drawerSeen.git) && (
+              <div className={drawer === 'git' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+                <GitDrawer key={activeId} term={leftGit.term} initialDir={leftGit.dir} onClose={() => setDrawer(null)} />
+              </div>
+            )}
+            {(drawer === 'database' || drawerSeen.database) && (
+              <div className={drawer === 'database' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+                <DatabaseDrawer key={dbHostKey} hostKey={dbHostKey} onClose={() => setDrawer(null)} />
+              </div>
+            )}
+            {(drawer === 'explorer' || drawerSeen.explorer) && (
+              <div className={drawer === 'explorer' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+                <ExplorerDrawer key={`session:${activeId}`} scope="local" rootPath={explorerRoot} memKey={`session:${activeId}`} onWide={setExplorerWide} onUpload={setUploadPaths}
+                  onOpenFile={(scope, path) => { setDrawer(null); window.dispatchEvent(new CustomEvent('lingshell:open-file', { detail: { scope, path } })) }}
+                  onClose={() => setDrawer(null)} />
+              </div>
             )}
           </SessionDrawer>
         </div>

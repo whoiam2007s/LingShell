@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { TerminalSquare, Plus, X, Server, MonitorDot, RotateCw, History, FolderTree, AlertTriangle, Columns2, Columns3, Rows2, Grid2x2, Radio, Circle, Square } from 'lucide-react'
+import { TerminalSquare, Plus, X, Server, MonitorDot, RotateCw, History, FolderTree, AlertTriangle, Columns2, Columns3, Rows2, Grid2x2, Radio, Circle, Square, LocateFixed } from 'lucide-react'
 import { FileText, Container, Pin, BellRing, Cpu, EthernetPort, Radar, MoreHorizontal } from 'lucide-react'
 import { ActivityBar, ActBtn, ActSep } from '../../components/ActivityBar.js'
 import { ConfirmDialog } from '../common/index.js'
@@ -30,6 +30,8 @@ import { SavedHostList, ProdBadge, EncodingBadge, HostGroups } from '../../compo
 import { TerminalDrawer } from './drawers/TerminalDrawer.js'
 import { CommandHistoryDrawer } from './drawers/CommandHistoryDrawer.js'
 import { ExplorerDrawer } from '../explorer/index.js'
+import { FileEditor } from '../explorer/index.js'
+import type { FsScope } from '@lingshell/shared'
 import { DualPane } from '../explorer/index.js'
 import { getLastDir } from '../explorer/index.js'
 import { UploadDialog } from '../explorer/index.js'
@@ -104,6 +106,33 @@ export function TerminalView() {
   const [dual, setDual] = useState<{ terminalId: string; root: string } | null>(null)   // 双栏文件管理（SSH 终端）
   const openDual = (id: string) => { setDrawer(null); setDual({ terminalId: id, root: getTermCwd(id) || '/' }) }
   const [drawer, setDrawer] = useState<'history' | 'explorer' | 'docker' | 'processes' | 'ports' | 'hostcheck' | 'systemd' | 'alerts' | 'git' | OpsView | null>(null)
+  // 抽屉收起时保留挂载（滚动 / 搜索 / 选中都不丢）；第一次打开才挂载，避免一上来就发一堆请求。
+  // 终端 / 主机变了时各抽屉的 key 变化 → 重建，按新终端重置。
+  const [drawerSeen, setDrawerSeen] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    if (drawer && !drawerSeen[drawer]) setDrawerSeen((m) => ({ ...m, [drawer]: true }))
+  }, [drawer, drawerSeen])
+  // 跟随执行：AI 在某个终端开始执行时自动切过去；关掉就留在当前标签
+  const [follow, setFollow] = useState(() => localStorage.getItem('term.follow') !== '0')
+  const followRef = useRef(follow); followRef.current = follow
+  // 正在执行命令的终端（提示符非 idle）：标签文字加发光呼吸
+  const [busyTerms, setBusyTerms] = useState<Set<string>>(new Set())
+  // 文件 tab：在终端区打开的文件（和终端 tab 平级）。右侧活动栏换成文件工具栏、底部换成文件状态栏
+  const [fileTab, setFileTab] = useState<{ scope: FsScope; path: string } | null>(null)
+  const [fileActive, setFileActive] = useState(false)
+  const [fileBodyEl, setFileBodyEl] = useState<HTMLDivElement | null>(null)
+  const [fileToolbarEl, setFileToolbarEl] = useState<HTMLDivElement | null>(null)
+  const [fileStatusEl, setFileStatusEl] = useState<HTMLDivElement | null>(null)
+  // 别的面板（左侧会话资源管理器）要打开文件时发这个事件，统一落到终端区的文件 tab
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const d = (e as CustomEvent<{ scope: FsScope; path: string } | undefined>).detail
+      if (!d?.path) return
+      setFileTab({ scope: d.scope, path: d.path }); setFileActive(true)
+    }
+    window.addEventListener('lingshell:open-file', onOpen)
+    return () => window.removeEventListener('lingshell:open-file', onOpen)
+  }, [])
   const alertUnread = useAlertHits().unread   // 告警汇总未读数（活动栏角标）
   // 左右抽屉互斥：右侧打开时广播一声（App 收到会把左侧收起）；左侧打开时这里把自己关掉
   useEffect(() => { if (drawer) emitPanelOpened('right') }, [drawer])
@@ -312,7 +341,7 @@ export function TerminalView() {
   useEffect(() => {
     const off = client.on((ev) => {
       if (ev.type === 'terminal:locked') {
-        if (ev.locked) setView((v) => activate(v, ev.terminalId))
+        if (ev.locked && followRef.current) setView((v) => activate(v, ev.terminalId))   // 关掉跟随后不再自动切标签
         setTerms((t) => t.map((x) => x.id === ev.terminalId ? { ...x, locked: ev.locked } : x))   // 广播据此跳过 AI 占用的终端
       }
       if (ev.type === 'terminal:status') {
@@ -577,7 +606,7 @@ export function TerminalView() {
             const pinned = isPinned(t.id), name = tabMeta[t.id]?.title || termLabel(t)
             return (
             // 标签色（用户选色；未选时生产主机自动红色）作用在文字和图标上；固定标签只显示图钉 + 图标 + 短名
-            <div key={t.id} onClick={() => selectTerm(t.id)} title={[pinned ? tr('{name}（已固定）', { name }) : '', t.detail ?? t.title, termEnvLabel(t), t.type === 'ssh' ? statsLine(t.id) : ''].filter(Boolean).join('\n')} style={{ color: tabAccent(tabMeta[t.id]?.color, t.env) }}
+            <div key={t.id} onClick={() => { setFileActive(false); selectTerm(t.id) }} title={[pinned ? tr('{name}（已固定）', { name }) : '', t.detail ?? t.title, termEnvLabel(t), t.type === 'ssh' ? statsLine(t.id) : ''].filter(Boolean).join('\n')} style={{ color: tabAccent(tabMeta[t.id]?.color, t.env) }}
               onContextMenu={(e) => { e.preventDefault(); setTabMenu({ id: t.id, x: e.clientX, y: e.clientY }) }}
               onDoubleClick={() => setRenaming(t.id)}
               onAuxClick={(e) => { if (e.button === 1) { e.preventDefault(); closeTerm(t.id) } }}   // 中键关闭（固定的 / AI 执行中的先确认）
@@ -607,7 +636,7 @@ export function TerminalView() {
               {t.type === 'ssh' ? <Server className="h-3.5 w-3.5 shrink-0" /> : <TerminalSquare className="h-3.5 w-3.5 shrink-0" />}
               {renaming === t.id
                 ? <TabTitleInput value={tabMeta[t.id]?.title || t.title} onDone={(v) => { setRenaming(null); if (v !== null) patchMeta(t.id, { title: v || undefined }) }} />
-                : <span className={`whitespace-nowrap ${t.status === 'disconnected' ? 'text-[var(--color-text-muted)] line-through' : ''}`}>{pinned ? pinnedLabel(tabMeta[t.id]?.title || t.title) : name}</span>}
+                : <span className={`whitespace-nowrap ${t.locked || busyTerms.has(t.id) ? 'tab-running' : ''} ${t.status === 'disconnected' ? 'text-[var(--color-text-muted)] line-through' : ''}`}>{pinned ? pinnedLabel(tabMeta[t.id]?.title || t.title) : name}</span>}
               {t.env === 'prod' && <ProdBadge />}
               {t.encoding && !pinned && <EncodingBadge enc={t.encoding} />}
               {recIds.has(t.id) && <span title={tr('录像中')} className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-[var(--color-danger)]" />}
@@ -622,6 +651,15 @@ export function TerminalView() {
             )
           })}
         </div>
+        {/* 文件 tab：固定在 tab 条末尾（不参与终端 tab 的横向滚动，避免被挤出可视区） */}
+        {fileTab && (
+          <div onClick={() => setFileActive(true)} title={fileTab.path}
+            className={`relative flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px] ${fileActive ? 'bg-[var(--color-accent-bg)] font-medium text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
+            <FileText className="h-3.5 w-3.5 shrink-0" />
+            <span className="max-w-[220px] truncate">{fileTab.path.split(/[\\/]/).pop()}</span>
+            <button onClick={(e) => { e.stopPropagation(); setFileTab(null); setFileActive(false) }} title={tr('关闭文件')} className="shrink-0 text-[var(--color-text-muted)] hover:text-[var(--color-danger)]"><X className="h-3 w-3" /></button>
+          </div>
+        )}
         {/* tab 放不下时（横向滚动体验差）：最右边出一个「…」，点开是全部终端的列表，选一个就切过去 */}
         {tabsOverflow && (
           <div ref={tabListRef} className="relative shrink-0">
@@ -635,21 +673,33 @@ export function TerminalView() {
                 {tabs.map((t) => {
                   const label = tabMeta[t.id]?.title || termLabel(t)
                   return (
-                    <button key={t.id} data-tab-item={t.id} onClick={() => { setTabListOpen(false); selectTerm(t.id) }}
+                    <div key={t.id} data-tab-item={t.id} role="button" tabIndex={0}
+                      onClick={() => { setTabListOpen(false); selectTerm(t.id) }}
+                      onKeyDown={(e) => { if (e.target !== e.currentTarget) return; if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setTabListOpen(false); selectTerm(t.id) } }}
                       title={[t.detail ?? t.title, termEnvLabel(t)].filter(Boolean).join('\n')}
-                      className={`flex w-full items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-[var(--color-bg-hover)] ${t.id === activeId ? 'bg-[var(--color-accent-bg)] text-[var(--color-accent)]' : 'text-[var(--color-text-primary)]'}`}>
+                      className={`flex w-full cursor-pointer items-center gap-1.5 rounded px-2 py-1 text-left hover:bg-[var(--color-bg-hover)] ${t.id === activeId ? 'bg-[var(--color-accent-bg)] text-[var(--color-accent)]' : 'text-[var(--color-text-primary)]'}`}>
                       {isPinned(t.id) && <Pin className="h-3 w-3 shrink-0 -rotate-45 opacity-70" />}
                       {t.type === 'ssh' ? <Server className="h-3.5 w-3.5 shrink-0 opacity-80" /> : <TerminalSquare className="h-3.5 w-3.5 shrink-0 opacity-80" />}
                       <span className={`min-w-0 flex-1 truncate ${t.status === 'disconnected' ? 'text-[var(--color-text-muted)] line-through' : ''}`}>{label}</span>
                       {t.env === 'prod' && <ProdBadge />}
                       {t.status === 'disconnected' && <span className="shrink-0 text-[10px] text-[var(--color-warn)]">{tr('已断开')}</span>}
-                    </button>
+                      {!isPinned(t.id) && (
+                        <button onClick={(e) => { e.stopPropagation(); closeTerm(t.id) }} title={tr('关闭终端')}
+                          className="shrink-0 rounded p-0.5 text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-danger)]"><X className="h-3 w-3" /></button>
+                      )}
+                    </div>
                   )
                 })}
               </div>
             )}
           </div>
         )}
+        {/* 跟随执行开关：关掉后 AI 执行时不再自动切标签 */}
+        <button onClick={() => { const v = !follow; setFollow(v); localStorage.setItem('term.follow', v ? '1' : '0') }}
+          title={follow ? tr('跟随执行：AI 执行时自动切到对应终端（点击关闭）') : tr('不跟随：AI 执行时保持当前终端（点击开启）')}
+          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md hover:bg-[var(--color-bg-hover)] ${follow ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-muted)]'}`}>
+          <LocateFixed className="h-3.5 w-3.5" />
+        </button>
         {/* 右侧图标区顺序：+号(带下拉) → 录制 / 广播 / 分屏 等 */}
         {/* +号菜单向左下展开（right-0），右侧还有两个按钮+内边距，不会超窗口右缘 */}
         <div ref={menuRef} className="relative shrink-0">
@@ -708,7 +758,8 @@ export function TerminalView() {
       )}
       {/* 所有 TerminalPane 平铺在同一 grid 下（换窗格不重挂载 xterm），按窗格下标放进网格格子；
           轨道按 sizes 占比，分割线是绝对定位的覆盖层；尺寸变化由 TerminalPane 内的 ResizeObserver 重新 fit */}
-      <div ref={splitRef} className="relative grid min-h-0 flex-1"
+      {fileTab && <div ref={setFileBodyEl} className={fileActive ? 'relative min-h-0 flex-1 overflow-hidden' : 'hidden'} />}
+      <div ref={splitRef} className={fileActive && fileTab ? 'absolute inset-0 invisible pointer-events-none' : 'relative grid min-h-0 flex-1'}
         style={{ gridTemplateColumns: tracks.cols.map((f) => `minmax(0,${f}fr)`).join(' '), gridTemplateRows: tracks.rows.map((f) => `minmax(0,${f}fr)`).join(' ') }}>
         {terms.length === 0 && bashMissing && (
           <div className="min-w-0">
@@ -749,7 +800,8 @@ export function TerminalView() {
                 hydrate={hydrated.has(t.id)}
                 broadcast={!!bcast?.has(t.id)}
                 // 来源自身被跳过（断开 / AI 占用）时也不往外发，免得自己没回显、别的终端却收到了
-                onInput={bcast?.has(t.id) && !skipped(t) ? (d) => fanout(t.id, d) : undefined} />
+                onInput={bcast?.has(t.id) && !skipped(t) ? (d) => fanout(t.id, d) : undefined}
+                onBusy={(b) => setBusyTerms((s) => { if (b === s.has(t.id)) return s; const n = new Set(s); if (b) n.add(t.id); else n.delete(t.id); return n })} />
               {dropOn === t.id && i >= 0 && (
                 <div style={{ gridRow: r + 1, gridColumn: c + 1 }}
                   className="pointer-events-none z-20 flex items-center justify-center bg-[color:color-mix(in_srgb,var(--color-accent)_10%,transparent)] ring-2 ring-inset ring-[var(--color-accent)]">
@@ -779,54 +831,123 @@ export function TerminalView() {
         })}
       </div>
       {/* 撰写栏（Alt+C 开关）在 footer 之上；底部常驻 footer：快速命令 + 撰写栏开关 + 最右主机状态标签 */}
-      <ComposeBar terms={terms} activeId={activeId} bcast={bcast} />
-      <QuickCommandBar terms={terms} activeId={activeId} bcast={bcast} lead={<ComposeToggle />} trailing={<HostStatsTags active={activeTerm} />} />
+      {/* 文件 tab 激活：底部换成文件状态栏（行号 / 编码 / 换行符）；撰写栏和快速命令隐藏但保留状态 */}
+      {fileActive && fileTab && <div ref={setFileStatusEl} className="flex h-6 shrink-0 items-center overflow-hidden border-t border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)]" />}
+      <div className={fileActive && fileTab ? 'hidden' : 'contents'}>
+        <ComposeBar terms={terms} activeId={activeId} bcast={bcast} />
+        <QuickCommandBar terms={terms} activeId={activeId} bcast={bcast} lead={<ComposeToggle />} trailing={<HostStatsTags active={activeTerm} />} />
+      </div>
       <SshConnectDialog open={sshOpen} onClose={() => setSshOpen(false)} onConnected={onSshConnected} />
       <TerminalDrawer open={drawer !== null} onClose={() => setDrawer(null)} xwide={drawer === 'database' || drawer === 'k8s'} widthClass={drawer === 'explorer' && explorerWide ? 'w-[560px] max-w-full' : undefined} wide={drawer === 'docker' || drawer === 'processes' || drawer === 'ports' || drawer === 'hostcheck' || drawer === 'systemd' || drawer === 'history' || drawer === 'alerts' || !!opsView}>
-        {drawer === 'hostcheck' && <HostCheckDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'cron' && <CronDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'disk' && <DiskUsageDrawer key={`${activeId}:${diskPath ?? ''}`} term={activeTerm} initialPath={diskPath} onClose={() => setDrawer(null)}
-          onReveal={(p) => { revealRoot.current = activeTerm?.type === 'ssh' || !/^[A-Za-z]:/.test(p) ? p : p.replace(/\//g, '\\'); setDrawer('explorer') }} />}
-        {drawer === 'firewall' && <FirewallDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'topology' && <TopologyDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'database' && <DatabaseDrawer key={activeHostKey} hostKey={activeHostKey} onClose={() => setDrawer(null)} />}
-        {drawer === 'k8s' && <K8sDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'docker' && <DockerDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'systemd' && <ServiceDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'processes' && <ProcessDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'ports' && <PortsDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />}
-        {drawer === 'alerts' && <AlertsDrawer onClose={() => setDrawer(null)} />}
-        {drawer === 'history' && <CommandHistoryDrawer hostKey={activeHostKey} hostLabel={activeHostLabel} activeTerminalId={activeId} onClose={() => setDrawer(null)} />}
-        {drawer === 'explorer' && !explorerReady && <div className="px-3 py-3 text-[11px] text-[var(--color-text-muted)]">{tr('正在读取终端当前目录…')}</div>}
-        {drawer === 'explorer' && explorerReady && (
-          <ExplorerDrawer
-            // 切主机/终端类型即重挂载：否则会先显示上一台主机缓存的目录树
-            key={activeTerm?.type === 'ssh' ? activeId : 'local'}
-            scope={activeTerm?.type === 'ssh' ? { terminalId: activeId } : 'local'}
-            rootPath={explorerRoot ?? (activeTerm?.type === 'ssh' ? '/' : undefined)}
-            hostKey={activeHostKey}
-            onWide={setExplorerWide}
-            memKey={`term:${activeId}`}
-            // 在终端中打开：往这个终端发 cd，按 shell 用各自的写法（cmd 跨盘要 /d；WSL 要换成 /mnt/盘符）
-            onOpenDual={activeTerm?.type === 'ssh' ? () => openDual(activeId) : undefined}
-            onCdHere={(dir) => { client.terminal.write(activeId, cdCommand(dir, activeTerm?.type === 'ssh' ? undefined : activeTerm?.shell ?? 'bash') + '\r').catch(() => {}); setDrawer(null) }}
-            termCwd={cwds[activeId]}
-            onGotoCwd={async () => getTermCwd(activeId) || await client.terminal.pwd(activeId).catch(() => '')}
-            onUpload={activeTerm?.type === 'ssh' ? undefined : setUploadPaths}
-            prod={activeTerm?.env === 'prod'}
-            onDownload={activeTerm?.type === 'ssh' ? async (remotePaths) => {
-              const dir = await client.system.pickDirectory()
-              if (dir) client.transfer.downloadMany({ terminalId: activeId }, remotePaths, dir).catch(() => {})
-            } : undefined}
-            // 拖拽上传：弹上传窗口（预填本终端 + 目标目录）；直传复用本终端的 SFTP，临时连接的主机也能传
-            onDropUpload={activeTerm?.type === 'ssh' ? (paths, dir) => {
-              setDropUpload({ paths, dir, hostId: hostIds.current.get(activeId) ?? activeTerm.hostId, terminalId: activeId, title: activeTerm.title, prod: activeTerm.env === 'prod' })
-            } : undefined}
-            onDiskUsage={(dir) => { setDiskPath(dir); setDrawer('disk') }}
-            onClose={() => setDrawer(null)}
-          />
+        {(drawer === 'hostcheck' || drawerSeen.hostcheck) && (
+          <div className={drawer === 'hostcheck' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <HostCheckDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'cron' || drawerSeen.cron) && (
+          <div className={drawer === 'cron' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <CronDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'disk' || drawerSeen.disk) && (
+          <div className={drawer === 'disk' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <DiskUsageDrawer key={`${activeId}:${diskPath ?? ''}`} term={activeTerm} initialPath={diskPath} onClose={() => setDrawer(null)}
+              onReveal={(p) => { revealRoot.current = activeTerm?.type === 'ssh' || !/^[A-Za-z]:/.test(p) ? p : p.replace(/\//g, '\\'); setDrawer('explorer') }} />
+          </div>
+        )}
+        {(drawer === 'firewall' || drawerSeen.firewall) && (
+          <div className={drawer === 'firewall' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <FirewallDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'topology' || drawerSeen.topology) && (
+          <div className={drawer === 'topology' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <TopologyDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'database' || drawerSeen.database) && (
+          <div className={drawer === 'database' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <DatabaseDrawer key={activeHostKey} hostKey={activeHostKey} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'k8s' || drawerSeen.k8s) && (
+          <div className={drawer === 'k8s' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <K8sDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'docker' || drawerSeen.docker) && (
+          <div className={drawer === 'docker' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <DockerDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'systemd' || drawerSeen.systemd) && (
+          <div className={drawer === 'systemd' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <ServiceDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'processes' || drawerSeen.processes) && (
+          <div className={drawer === 'processes' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <ProcessDrawer key={activeId} term={activeTerm} visible={drawer === 'processes'} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'ports' || drawerSeen.ports) && (
+          <div className={drawer === 'ports' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <PortsDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'alerts' || drawerSeen.alerts) && (
+          <div className={drawer === 'alerts' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <AlertsDrawer key={activeId} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'history' || drawerSeen.history) && (
+          <div className={drawer === 'history' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            <CommandHistoryDrawer key={activeHostKey} hostKey={activeHostKey} hostLabel={activeHostLabel} activeTerminalId={activeId} onClose={() => setDrawer(null)} />
+          </div>
+        )}
+        {(drawer === 'explorer' || drawerSeen.explorer) && (
+          <div className={drawer === 'explorer' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+            {!explorerReady
+              ? <div className="px-3 py-3 text-[11px] text-[var(--color-text-muted)]">{tr('正在读取终端当前目录…')}</div>
+              : (
+                <ExplorerDrawer
+                  // 切终端即重挂载：否则会先显示上一台主机缓存的目录树
+                  key={activeId}
+                  scope={activeTerm?.type === 'ssh' ? { terminalId: activeId } : 'local'}
+                  rootPath={explorerRoot ?? (activeTerm?.type === 'ssh' ? '/' : undefined)}
+                  hostKey={activeHostKey}
+                  onWide={setExplorerWide}
+                  memKey={`term:${activeId}`}
+                  // 在终端中打开：往这个终端发 cd，按 shell 用各自的写法（cmd 跨盘要 /d；WSL 要换成 /mnt/盘符）
+                  onOpenDual={activeTerm?.type === 'ssh' ? () => openDual(activeId) : undefined}
+                  onCdHere={(dir) => { client.terminal.write(activeId, cdCommand(dir, activeTerm?.type === 'ssh' ? undefined : activeTerm?.shell ?? 'bash') + '\r').catch(() => {}); setDrawer(null) }}
+                  termCwd={cwds[activeId]}
+                  onGotoCwd={async () => getTermCwd(activeId) || await client.terminal.pwd(activeId).catch(() => '')}
+                  onUpload={activeTerm?.type === 'ssh' ? undefined : setUploadPaths}
+                  prod={activeTerm?.env === 'prod'}
+                  onDownload={activeTerm?.type === 'ssh' ? async (remotePaths) => {
+                    const dir = await client.system.pickDirectory()
+                    if (dir) client.transfer.downloadMany({ terminalId: activeId }, remotePaths, dir).catch(() => {})
+                  } : undefined}
+                  // 拖拽上传：弹上传窗口（预填本终端 + 目标目录）；直传复用本终端的 SFTP，临时连接的主机也能传
+                  onDropUpload={activeTerm?.type === 'ssh' ? (paths, dir) => {
+                    setDropUpload({ paths, dir, hostId: hostIds.current.get(activeId) ?? activeTerm.hostId, terminalId: activeId, title: activeTerm.title, prod: activeTerm.env === 'prod' })
+                  } : undefined}
+                  onDiskUsage={(dir) => { setDiskPath(dir); setDrawer('disk') }}
+            onOpenFile={(scope, path) => { setFileTab({ scope, path }); setFileActive(true) }}
+                  onClose={() => setDrawer(null)}
+                />
+              )}
+          </div>
         )}
       </TerminalDrawer>
+      {/* 文件 tab 的正文：工具栏 portal 到右侧活动栏、状态栏 portal 到底部，都和终端面板共用一块区域 */}
+      {fileTab && fileBodyEl && (
+        <FileEditor key={`${fileTab.scope === 'local' ? 'local' : JSON.stringify(fileTab.scope)}:${fileTab.path}`}
+          scope={fileTab.scope} path={fileTab.path}
+          onClose={() => { setFileTab(null); setFileActive(false) }}
+          panel={{ containerEl: fileBodyEl, toolbarEl: fileToolbarEl, statusEl: fileStatusEl, hidden: !fileActive }} />
+      )}
       {uploadPaths && <UploadDialog localPaths={uploadPaths} onClose={() => setUploadPaths(null)} />}
       {dropUpload && <UploadDialog localPaths={dropUpload.paths} terminalId={dropUpload.terminalId} terminalTitle={dropUpload.title} terminalProd={dropUpload.prod} initialHostId={dropUpload.hostId} initialTarget={dropUpload.dir} onClose={() => setDropUpload(null)} />}
       <FileCompareDialog />
@@ -868,6 +989,9 @@ export function TerminalView() {
     {/* 右侧活动栏：打开侧边面板（抽屉从活动栏左侧滑出）+ 终端工具；依赖活动终端的无终端时隐藏。
         分四组：文件（资源管理器 / 命令历史 / 表格查看 / Git）→ 主机视图（体检 / 进程 / 服务 / 容器 / 端口 / 更多，仅支持的主机）
         → 告警与记录（告警 / 日志 / 会话日志 / 即时回放）→ 多机工具（连通性探测 / 批量执行 / 文件比对 / 运维手册 / 部署评审 / 接口调试）；传输固定在最下 */}
+    {fileActive && fileTab ? (
+      <div ref={setFileToolbarEl} className="relative z-50 flex w-[calc(2.25rem*var(--icon-zoom,1))] shrink-0 flex-col items-center gap-1 border-l border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] py-2 [&>button]:h-[var(--act-btn)] [&>button]:w-[var(--act-btn)] [&>button>svg]:h-4 [&>button>svg]:w-4" />
+    ) : (
     <ActivityBar side="right" bottom={<TransferButton />}>
       {terms.length > 0 && (
         <>
@@ -893,6 +1017,7 @@ export function TerminalView() {
         </>
       )}
     </ActivityBar>
+    )}
     </div>
   )
 }

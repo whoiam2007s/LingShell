@@ -1168,10 +1168,10 @@ export class DshController {
   // ── 会话 ────────────────────────────────────────────
   // 随机 id，删除后不复用：复用会撞上 dsh 磁盘上的旧日志（拒绝新建），还会继承旧会话的授权。
   // hidden：子代理会话——不写进会话列表（UI 上只从主会话的下拉里进去看）
-  async createSession(opts?: { title?: string; hidden?: boolean; modelProfileId?: string; thinking?: ThinkingLevel; agentId?: string }): Promise<SessionInfo> {
+  async createSession(opts?: { title?: string; workDir?: string; hidden?: boolean; modelProfileId?: string; thinking?: ThinkingLevel; agentId?: string }): Promise<SessionInfo> {
     const id = `sess_${randomUUID().slice(0, 8)}`
     const createdAt = new Date().toISOString()
-    const workDir = homedir()
+    const workDir = opts?.workDir ?? homedir()
     // 钉住哪套模型：默认取当前默认配置；「跟着某个会话走」的（子代理）由调用方把父会话的传进来
     // —— 以前一律用默认，会话切到别的模型后子代理还是用默认那套，与用户预期不符
     const modelProfileId = opts?.modelProfileId ?? this.cfg.resolveSettings().profileId
@@ -2488,11 +2488,14 @@ export class DshController {
       workDir: src.workDir,
       ...(src.modelProfileId ? { modelProfileId: src.modelProfileId } : {}),
       ...(src.thinking ? { thinking: src.thinking } : {}),
+      ...(src.agentId ? { agentId: src.agentId } : {}),
       // 摘要 + 最近几轮原文都记在 meta 上：主进程在第一条发言时拼成上下文块发一次（不再拷事件当种子）
       ...(digest.trim() ? { contextDigest: digest, digestSent: false, digestFrom: 'continue' as const } : {}),
       ...(preview.length ? { forkPreview: preview } : {}),
     }
     const info = await this.spawn(id, meta, false)
+    // 执行模式 / 授权策略跟着源会话走（meta 里没有这个字段，存在 AuthRegistry 里）
+    this.setExecMode(id, this.execModeOf(srcId))
     this.cfg.sessionStore?.upsert({ ...meta, title: info.title })
     return { session: info, digest: '' }
   }
@@ -2562,6 +2565,8 @@ export class DshController {
         ...(preview.length ? { forkPreview: preview } : {}),
       }
       const info = await this.spawn(id, meta, false)
+      // 执行模式 / 授权策略跟着源会话走（meta 里没有这个字段，存在 AuthRegistry 里）
+      this.setExecMode(id, this.execModeOf(sessionId))
       this.cfg.sessionStore?.upsert({ ...meta, title: info.title })
       // digest 记在 meta 上，由 sendTurn 在第一次发言时挂进消息；这里返回空串，免得界面再拼一遍
       return { session: info, text: p.text, digest: '' }

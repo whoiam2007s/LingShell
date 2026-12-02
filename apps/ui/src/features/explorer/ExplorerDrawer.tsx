@@ -87,7 +87,7 @@ const saveBm = (hostKey: string, list: string[]) => {
 // 浏览：后退/前进（Alt+←/→）、可点的面包屑（点空白处或 Ctrl+L 改路径）、排序、隐藏文件开关、详细信息列（开着时抽屉加宽，onWide 通知外层）、
 // 键盘（↑↓ 移动、Shift+↑↓ 扩选、→/← 展开/折叠、Enter 打开、Backspace 上一级、Ctrl+A 全选、F5 刷新、直接打字跳到同名开头的项）。
 // 文件操作：复制 / 剪切 / 粘贴（Ctrl+C / X / V，同名可选覆盖 / 跳过 / 保留两者）、复制一份、复制路径、属性（大小统计 + 校验和）、远程改属主、本地远程都能按名称 / 内容搜索。
-export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd, onGotoCwd, onUpload, onDownload, onDropUpload, onDiskUsage, onWide, onCdHere, onOpenDual, memKey, pane, onClose }: {
+export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd, onGotoCwd, onUpload, onDownload, onDropUpload, onDiskUsage, onWide, onCdHere, onOpenDual, onOpenFile, memKey, pane, onClose }: {
   scope: FsScope
   rootPath?: string
   hostKey?: string                                  // 书签按主机分组；缺省本地 'local'、远程按终端
@@ -101,6 +101,7 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
   onWide?: (wide: boolean) => void                  // 详细信息列开关：外层据此加宽抽屉
   onCdHere?: (dir: string) => void                  // 「在终端中打开」：所属终端 cd 过去（终端侧才有）
   onOpenDual?: () => void                           // 打开双栏窗口（远程才有）
+  onOpenFile?: (scope: FsScope, path: string) => void   // 终端区：把文件开成编辑器 tab（不传则退回弹窗）
   memKey?: string                                   // 记住最后停在的目录（见 explorerMemory.ts）：session:<id> / term:<id>
   // ── 双栏窗口里当一栏用 ──
   pane?: { title: string; active: boolean; onActivate: () => void; refreshSignal: number; onSelChange: (paths: string[], root: string) => void
@@ -133,7 +134,7 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
   const [confirmDel, setConfirmDel] = useState<{ paths: string[]; plan: DeletePlan } | null>(null)
   const [chmodFor, setChmodFor] = useState<{ paths: string[]; mode: number; anyDir: boolean } | null>(null)
   const [editing, setEditing] = useState<{ path: string; edit: boolean } | null>(null)   // 正在打开的文件：edit=true 直接进编辑模式（右键「编辑文件」），否则默认只读查看
-  const openFile = (p: string) => setEditing({ path: p, edit: false })   // 双击：统一弹窗的查看模式（md 渲染 / csv 表格 / 代码只读文本）
+  const openFile = (p: string) => { if (onOpenFile) onOpenFile(scope, p); else setEditing({ path: p, edit: false }) }   // 终端区走文件 tab，其他场景退回弹窗
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [anchor, setAnchor] = useState<string>()
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -891,8 +892,8 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
             const e = menu.entry
             return (
               <>
-                {!e.isDir && <MI onClick={() => setEditing({ path: e.path, edit: false })}>{tr('查看文件')}</MI>}
-                {!e.isDir && <MI onClick={() => setEditing({ path: e.path, edit: true })} kbd="Enter">{tr('编辑文件')}</MI>}
+                {!e.isDir && <MI onClick={() => { if (onOpenFile) onOpenFile(scope, e.path); else setEditing({ path: e.path, edit: false }) }}>{tr('查看文件')}</MI>}
+                {!e.isDir && <MI onClick={() => { if (onOpenFile) onOpenFile(scope, e.path); else setEditing({ path: e.path, edit: true }) }} kbd="Enter">{tr('编辑文件')}</MI>}
                 {isRemote && !e.isDir && <MI onClick={() => editExternal(e.path)}>{tr('用本地编辑器打开')}</MI>}
                 {isRemote && !winHost && !e.isDir && <MI onClick={() => { openLogViewer(scopeKey, { kind: 'file', path: e.path }); onClose() }}>{tr('实时查看（tail -f）')}</MI>}
                 {!isRemote && !e.isDir && <MI onClick={() => client.fs.openLocal(e.path)}>{tr('用系统程序打开')}</MI>}

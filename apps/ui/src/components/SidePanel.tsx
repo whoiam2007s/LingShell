@@ -131,7 +131,7 @@ export function SidePanel({ open, onClose, side, widthClass, widthKey, children 
           title={tr('拖动调整宽度，双击恢复默认')}
           className={`absolute top-0 z-20 h-full w-[5px] cursor-col-resize hover:bg-[var(--color-accent)]/35 active:bg-[var(--color-accent)]/55 ${isLeft ? 'right-0 translate-x-[2px]' : 'left-0 -translate-x-[2px]'}`}
         />
-        {open ? children : null}
+        {children}
       </div>
     </div>
   )

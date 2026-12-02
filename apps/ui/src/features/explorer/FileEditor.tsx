@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Save, Sparkles, Search, Pilcrow, ScanEye, WrapText, Eraser, ChevronUp, ChevronDown, CaseSensitive, WholeWord, Replace, ReplaceAll, AlertTriangle, Pencil, ExternalLink } from 'lucide-react'
+import { X, Save, Sparkles, Search, Pilcrow, ScanEye, WrapText, Eraser, ChevronUp, ChevronDown, CaseSensitive, WholeWord, Replace, ReplaceAll, AlertTriangle, Pencil, ExternalLink, FileDiff } from 'lucide-react'
 import { configKind, syntaxLangOf, highlightText, HIGHLIGHT_MAX, SUDO_NEED_PW, tk, tr, type ExplainItem, type FsScope, type TokKind } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { DiffView } from '../../components/DiffView.js'
@@ -44,7 +44,7 @@ const PREVIEWABLE = /\.(md|markdown|csv|tsv|pdf|png|jpe?g|gif|webp|bmp|svg)$/i
 /** 其中浏览器预览器要自己读字节的（readText 对它们必报「二进制文件」）：查看这些格式时不下发读文本 */
 const BINARY_PREVIEW = /\.(pdf|png|jpe?g|gif|webp|bmp)$/i
 
-export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, edit = false }: { scope: FsScope; path: string; onClose: () => void; onSudo?: () => void; onNeedPw?: () => void; retry?: number; edit?: boolean }) {
+export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, edit = false, panel }: { scope: FsScope; path: string; onClose: () => void; onSudo?: () => void; onNeedPw?: () => void; retry?: number; edit?: boolean; panel?: { containerEl: HTMLElement | null; toolbarEl: HTMLElement | null; statusEl: HTMLElement | null; hidden?: boolean } }) {
   const sudo = scope !== 'local' && !!scope.sudo
   const fmtErr = (e: unknown) => { const m = errMsg(e); if (m.includes(SUDO_NEED_PW)) { onNeedPw?.(); return m.replace(SUDO_NEED_PW, '') } return m }
   const deniedMsg = (m?: string) => !!m && !sudo && !!onSudo && /Permission denied|没有权限|EACCES|权限不够/i.test(m)   // i18n-ignore 匹配报错文本
@@ -114,6 +114,11 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
     const p = force ? undefined : checkSyntax(text, path)
     if (p) { setSyntaxWarn(p); return }
     setSyntaxWarn(undefined)
+    confirmSave()   // 直接写回，不再弹 diff 确认（要看改动用工具栏的 diff 按钮）
+  }
+  // 查看改动：当前编辑内容 vs 打开时（base）的 diff，只展示不保存
+  const viewDiff = () => {
+    if (base === undefined || busy) return
     setBusy(true); setErr(undefined)
     client.fs.diffText(scope, path, base, toDisk(text))
       .then((d) => setDiff(d || tr('（内容无变化）')))
@@ -316,8 +321,11 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
   // 捕获阶段拦 Ctrl+S / Ctrl+F / Ctrl+H / Ctrl+G / F3 / Esc：抢在抽屉的 Esc 关闭（window 冒泡监听）和终端之前
   const keys = useRef({ requestSave, requestClose, diff, ask, openFind, find, gotoLine, goMatch, syntaxWarn })
   keys.current = { requestSave, requestClose, diff, ask, openFind, find, gotoLine, goMatch, syntaxWarn }
+  // 面板收起（切回终端）时不能抢 Ctrl+S / Ctrl+F / Esc——编辑器仍挂载着保留未保存内容
+  const hiddenRef = useRef(!!panel?.hidden); hiddenRef.current = !!panel?.hidden
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (hiddenRef.current) return
       const k = keys.current
       const mod = e.ctrlKey || e.metaKey
       const stop = () => { e.preventDefault(); e.stopPropagation() }
@@ -371,14 +379,20 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
   const tool = (on: boolean) => `flex h-6 w-6 items-center justify-center rounded ${on ? 'bg-[var(--color-bg-raised)] text-[var(--color-accent)]' : 'text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]'}`
   const findIn = 'h-6 min-w-0 flex-1 rounded border border-[var(--color-border-default)] bg-[var(--color-bg-base)] px-2 text-[12px] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-accent)]'
   const stat = 'shrink-0 rounded px-1.5 hover:bg-[var(--color-bg-hover)]'
-  return createPortal((
-    <div data-file-editor className="fixed inset-0 z-[65] flex items-center justify-center bg-black/55 backdrop-blur-sm" onKeyDown={(e) => e.stopPropagation()}>
-      <div className="relative flex h-[85vh] w-[min(1100px,92vw)] flex-col overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] shadow-2xl">
-        <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--color-border-subtle)] px-3">
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-text-primary)]" title={path}>{dirty ? '● ' : ''}{path}</span>
-          {sudo && <span title={tr('以 root 身份读写（sudo）')} className="shrink-0 rounded bg-[var(--color-danger)] px-1.5 text-[10px] font-semibold leading-[18px] text-[var(--color-on-danger)]">sudo</span>}
-          {saved && !dirty && <span className="shrink-0 text-[11px] text-[var(--color-success)]">{tr('已保存（人工编辑不备份，不能一键还原）')}</span>}
-          {/* 这几个只在编辑时有意义：查看模式隐藏 */}
+  const header = (
+    <div className={panel ? 'flex w-full flex-col items-center gap-0.5 py-1 [&>button]:h-6 [&>button]:w-6 [&>button]:justify-center' : 'flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--color-border-subtle)] px-3'}>
+          {panel
+            ? <span title={dirty ? tr('有未保存的改动') : path} className={`text-[10px] ${dirty ? 'text-[var(--color-warn)]' : 'text-[var(--color-text-muted)]'}`}>{dirty ? '●' : ''}</span>
+            : <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-text-primary)]" title={path}>{dirty ? '● ' : ''}{path}</span>}
+          {!panel && sudo && <span title={tr('以 root 身份读写（sudo）')} className="shrink-0 rounded bg-[var(--color-danger)] px-1.5 text-[10px] font-semibold leading-[18px] text-[var(--color-on-danger)]">sudo</span>}
+          {!panel && saved && !dirty && <span className="shrink-0 text-[11px] text-[var(--color-success)]">{tr('已保存（人工编辑不备份，不能一键还原）')}</span>}
+          {/* 顺序：保存 → 编辑/查看 → diff → 查看辅助（查找 / 空白 / 不可见 / 换行 / 清理）→ 解释 → 系统打开 → 关闭 */}
+          {!readOnly && (panel
+            ? <button data-ed-save onClick={() => requestSave()} disabled={!dirty || busy} title={tr('保存（Ctrl+S）')} className={`${tool(dirty)} disabled:opacity-30`}><Save className="h-3.5 w-3.5" /></button>
+            : <button data-ed-save onClick={() => requestSave()} disabled={!dirty || busy} title={tr('保存（Ctrl+S）')}
+              className={`${btn} flex items-center gap-1 border border-transparent bg-[var(--color-accent)] text-[var(--color-bg-base)] hover:opacity-90 disabled:opacity-40`}><Save className="h-3.5 w-3.5" />{tr('保存')}</button>)}
+          <button data-ed-edit onClick={toggleEdit} title={readOnly ? tr('切换到编辑') : tr('切回查看（有未保存的改动会提示先保存）')} className={tool(!readOnly)}><Pencil className="h-3.5 w-3.5" /></button>
+          {!readOnly && <button data-ed-diff onClick={viewDiff} title={tr('查看改动（当前内容 vs 打开时的内容）')} className={tool(false)}><FileDiff className="h-3.5 w-3.5" /></button>}
           {base !== undefined && !readOnly && (
             <>
               <button data-ed-find title={tr('查找 / 替换（Ctrl+F / Ctrl+H）\n跳到行：Ctrl+G')} onClick={() => openFind(false)} className={tool(!!find)}><Search className="h-3.5 w-3.5" /></button>
@@ -390,14 +404,34 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
           )}
           {kind && base !== undefined && (
             <button data-explain-toggle onClick={() => { setExplain((v) => !v); setHl(undefined) }} title={tr('AI 逐段解释这个配置文件并提示风险（按内容缓存）')}
-              className={`${btn} ml-1 flex items-center gap-1 border ${explain ? 'border-[var(--color-accent)] bg-[var(--color-accent-bg)] text-[var(--color-accent)]' : 'border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}><Sparkles className="h-3.5 w-3.5" />{tr('解释')}</button>
+              className={`${btn} ml-1 flex items-center gap-1 border ${explain ? 'border-[var(--color-accent)] bg-[var(--color-accent-bg)] text-[var(--color-accent)]' : 'border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}><Sparkles className="h-3.5 w-3.5" />{!panel && tr('解释')}</button>
           )}
-          <button data-ed-edit onClick={toggleEdit} title={readOnly ? tr('切换到编辑') : tr('切回查看（有未保存的改动会提示先保存）')} className={tool(!readOnly)}><Pencil className="h-3.5 w-3.5" /></button>
           <button data-ed-external onClick={openExternal} title={tr('用系统默认软件打开')} className={tool(false)}><ExternalLink className="h-3.5 w-3.5" /></button>
-          {!readOnly && <button onClick={() => requestSave()} disabled={!dirty || busy} title={tr('保存（Ctrl+S）')}
-            className={`${btn} flex items-center gap-1 border border-transparent bg-[var(--color-accent)] text-[var(--color-bg-base)] hover:opacity-90 disabled:opacity-40`}><Save className="h-3.5 w-3.5" />{tr('保存')}</button>}
-          <button onClick={requestClose} title={tr('关闭（Esc）')} className="flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]"><X className="h-3.5 w-3.5" /></button>
-        </div>
+          <button onClick={requestClose} title={tr('关闭（Esc）')} className={`flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] ${panel ? 'mt-1 border-t border-[var(--color-border-subtle)] pt-1' : ''}`}><X className="h-3.5 w-3.5" /></button>
+    </div>
+  )
+  const status = base !== undefined ? (
+    <div data-ed-status className="flex h-6 shrink-0 items-center gap-1 border-t border-[var(--color-border-subtle)] px-2 text-[11px] text-[var(--color-text-muted)]">
+            <button title={tr('跳到行（Ctrl+G）')} onClick={() => { setFind(null); setGotoLine('') }} className={stat}>{tr('行 {line}，列 {col}', { line: lc.line, col: lc.col })}{cursor.selLen ? tr('（选中 {n} 字）', { n: cursor.selLen }) : ''}</button>
+            {note && <span data-ed-note className="min-w-0 truncate px-1 text-[var(--color-accent)]">{note}</span>}
+            <span className="ml-auto" />
+            {suspects.length > 0 && <button data-ed-suspects title={`${[...new Set(suspects.map((s) => tr(SUSPECT_LABEL[s.kind])))].join(tr('、'))}\n${tr('点击跳到下一处')}`} onClick={nextSuspect} className={`${stat} text-[var(--color-danger)]`}>{tr('可疑字符 {n}', { n: suspects.length })}</button>}
+            {trails.length > 0 && <span title={tr('行尾有多余的空格 / Tab（打开「显示空白字符」可以看到）')} className="shrink-0 px-1.5 text-[var(--color-warn)]">{tr('行尾空白 {n}', { n: trails.length })}</span>}
+            {mixedIndent && <button data-ed-mixed title={tr('有 {tabs} 行用 Tab 缩进、{spaces} 行用空格缩进（YAML 不允许 Tab）\n点击跳到少数那种的下一行', { tabs: ind.tabs, spaces: ind.spaces })} onClick={nextMixed} className={`${stat} text-[var(--color-warn)]`}>{tr('缩进混用')}</button>}
+            {eol0?.mixed && <span title={tr('原文件 {crlf} 行 CRLF、{lf} 行 LF；保存时统一成右边选的', { crlf: eol0.crlf, lf: eol0.lf })} className="shrink-0 px-1.5 text-[var(--color-warn)]">{tr('换行符混用')}</span>}
+            {text.startsWith('\uFEFF') && <span title={tr('文件开头有 BOM（有些程序读配置会出错，可一键清理）')} className="shrink-0 px-1.5 text-[var(--color-danger)]">BOM</span>}
+            <button data-ed-indent title={`${tr('按 Tab 键插入什么')}${yamlNoTab ? `\n${tr('YAML 不允许 Tab 缩进，这个文件按 Tab 键插入空格')}` : ''}\n${tr('点击切换：Tab → 空格 2 → 空格 4（会记住）')}`} onClick={nextUnit} className={stat}>{unit === '\t' ? 'Tab' : tr('空格 {n}', { n: unit.length })}{yamlNoTab ? tr('（YAML）') : ''}</button>
+            <button data-ed-eol title={tr('换行符：点击切换（保存时按这里写）')} onClick={() => setEol((v) => (v === 'lf' ? 'crlf' : 'lf'))} className={stat}>{eol === 'crlf' ? 'CRLF' : 'LF'}</button>
+            <span className="shrink-0 px-1.5">{LANG_LABEL[lang] ? tr(LANG_LABEL[lang]) : lang}</span>
+    </div>
+  ) : null
+  return (<>
+    {panel && !panel.hidden && panel.toolbarEl && createPortal(header, panel.toolbarEl)}
+    {panel && !panel.hidden && panel.statusEl && status && createPortal(status, panel.statusEl)}
+    {createPortal((
+    <div data-file-editor className={panel ? (panel.hidden ? 'hidden' : 'absolute inset-0 flex flex-col bg-[var(--color-bg-panel)]') : 'fixed inset-0 z-[65] flex items-center justify-center bg-black/55 backdrop-blur-sm'} onKeyDown={(e) => e.stopPropagation()}>
+      <div className={panel ? 'relative flex h-full min-h-0 w-full flex-col overflow-hidden' : 'relative flex h-[85vh] w-[min(1100px,92vw)] flex-col overflow-hidden rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] shadow-2xl'}>
+        {panel ? null : header}
         {find && (
           <div data-ed-findbar className="shrink-0 space-y-1 border-b border-[var(--color-border-subtle)] px-3 py-1.5">
             <div className="flex items-center gap-1">
@@ -486,32 +520,17 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
             {explain && kind && <ConfigExplainPanel path={path} kind={kind} text={text} activeLine={gutterLine} onPick={pick} onClose={() => { setExplain(false); setHl(undefined) }} />}
           </div>
         )}
-        {base !== undefined && (
-          <div data-ed-status className="flex h-6 shrink-0 items-center gap-1 border-t border-[var(--color-border-subtle)] px-2 text-[11px] text-[var(--color-text-muted)]">
-            <button title={tr('跳到行（Ctrl+G）')} onClick={() => { setFind(null); setGotoLine('') }} className={stat}>{tr('行 {line}，列 {col}', { line: lc.line, col: lc.col })}{cursor.selLen ? tr('（选中 {n} 字）', { n: cursor.selLen }) : ''}</button>
-            {note && <span data-ed-note className="min-w-0 truncate px-1 text-[var(--color-accent)]">{note}</span>}
-            <span className="ml-auto" />
-            {suspects.length > 0 && <button data-ed-suspects title={`${[...new Set(suspects.map((s) => tr(SUSPECT_LABEL[s.kind])))].join(tr('、'))}\n${tr('点击跳到下一处')}`} onClick={nextSuspect} className={`${stat} text-[var(--color-danger)]`}>{tr('可疑字符 {n}', { n: suspects.length })}</button>}
-            {trails.length > 0 && <span title={tr('行尾有多余的空格 / Tab（打开「显示空白字符」可以看到）')} className="shrink-0 px-1.5 text-[var(--color-warn)]">{tr('行尾空白 {n}', { n: trails.length })}</span>}
-            {mixedIndent && <button data-ed-mixed title={tr('有 {tabs} 行用 Tab 缩进、{spaces} 行用空格缩进（YAML 不允许 Tab）\n点击跳到少数那种的下一行', { tabs: ind.tabs, spaces: ind.spaces })} onClick={nextMixed} className={`${stat} text-[var(--color-warn)]`}>{tr('缩进混用')}</button>}
-            {eol0?.mixed && <span title={tr('原文件 {crlf} 行 CRLF、{lf} 行 LF；保存时统一成右边选的', { crlf: eol0.crlf, lf: eol0.lf })} className="shrink-0 px-1.5 text-[var(--color-warn)]">{tr('换行符混用')}</span>}
-            {text.startsWith('\uFEFF') && <span title={tr('文件开头有 BOM（有些程序读配置会出错，可一键清理）')} className="shrink-0 px-1.5 text-[var(--color-danger)]">BOM</span>}
-            <button data-ed-indent title={`${tr('按 Tab 键插入什么')}${yamlNoTab ? `\n${tr('YAML 不允许 Tab 缩进，这个文件按 Tab 键插入空格')}` : ''}\n${tr('点击切换：Tab → 空格 2 → 空格 4（会记住）')}`} onClick={nextUnit} className={stat}>{unit === '\t' ? 'Tab' : tr('空格 {n}', { n: unit.length })}{yamlNoTab ? tr('（YAML）') : ''}</button>
-            <button data-ed-eol title={tr('换行符：点击切换（保存时按这里写）')} onClick={() => setEol((v) => (v === 'lf' ? 'crlf' : 'lf'))} className={stat}>{eol === 'crlf' ? 'CRLF' : 'LF'}</button>
-            <span className="shrink-0 px-1.5">{LANG_LABEL[lang] ? tr(LANG_LABEL[lang]) : lang}</span>
-          </div>
-        )}
+        {panel ? null : status}
 
         {diff !== undefined && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/50">
-            <div className="w-[min(900px,88vw)] rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] p-4 shadow-2xl">
-              <div className="mb-2 text-[14px] font-semibold text-[var(--color-text-primary)]">{tr('确认保存改动')}</div>
-              <p className="mb-2 text-[12px] text-[var(--color-text-secondary)]">{tr('保存后会记一条「手动编辑」执行记录；人工编辑不写备份，所以不能一键还原（要退回请用编辑器撤销）。')}</p>
-              <DiffView diff={diff} maxHeight="max-h-[55vh]" />
-              <div className="mt-3 flex justify-end gap-2">
-                <button onClick={() => setDiff(undefined)} className={`${btn} border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]`}>{tr('取消')}</button>
-                <button onClick={() => confirmSave()} disabled={busy} autoFocus className={`${btn} border border-transparent bg-[var(--color-accent)] font-medium text-[var(--color-bg-base)] hover:opacity-90`}>{busy ? tr('保存中…') : tr('保存')}</button>
-              </div>
+          <div data-ed-diff-drawer className="absolute inset-y-0 right-0 z-20 flex w-[min(760px,80%)] flex-col border-l border-[var(--color-border-default)] bg-[var(--color-bg-panel)] shadow-2xl">
+            <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--color-border-subtle)] px-3">
+              <FileDiff className="h-4 w-4 text-[var(--color-accent)]" />
+              <span className="text-[13px] font-semibold text-[var(--color-text-primary)]">{tr('改动对比（打开时 → 现在）')}</span>
+              <button onClick={() => setDiff(undefined)} title={tr('关闭（Esc）')} className="ml-auto flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]"><X className="h-3.5 w-3.5" /></button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-auto p-3">
+              <DiffView diff={diff} maxHeight="max-h-full" />
             </div>
           </div>
         )}
@@ -532,7 +551,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
         )}
       </div>
     </div>
-  ), document.body)
+  ), panel && panel.containerEl ? panel.containerEl : document.body)}</>)
 
   function pick(x: ExplainItem) {
     setHl({ start: x.start, end: x.end })

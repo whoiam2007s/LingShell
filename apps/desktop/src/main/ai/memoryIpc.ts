@@ -75,9 +75,9 @@ export function registerMemory(d: {
 
   // 跑一次梳理（不落库）：手动 / 后台共用。单飞包装在下面（runConsolidate），
   // 先定义 once —— 常量在函数定义处就求值，别让 const 互相前向引用
-  const runConsolidateOnce = async (trigger: ConsolidatePlan['trigger']): Promise<ConsolidatePlan> => {
+  const runConsolidateOnce = async (trigger: ConsolidatePlan['trigger'], ids?: string[]): Promise<ConsolidatePlan> => {
     if (!d.complete) throw new Error(tr('这台机器上没有可用的模型通道，无法梳理'))
-    const all = cards()
+    const all = cards().filter((c) => !ids?.length || ids.includes(c.id))
     if (all.length < 2) throw new Error(tr('至少要有 2 张卡才值得整理'))
     const hosts = memoryHosts(d.hosts())
     const { system, user } = buildConsolidatePrompt(all, (k) => hosts.find((h) => h.hostKey === k)?.label ?? k)
@@ -101,8 +101,10 @@ export function registerMemory(d: {
     return { trigger, before: all.length, after: countAfter(parsed.actions, all.length), actions: parsed.actions }
   }
 
-  /** 单飞：正在跑就复用同一个 Promise（后台 tick 与手动点击撞上时只发一次模型请求） */
-  const runConsolidate = (trigger: ConsolidatePlan['trigger']): Promise<ConsolidatePlan> => {
+  /** 单飞：正在跑就复用同一个 Promise（后台 tick 与手动点击撞上时只发一次模型请求）；
+   *  选了部分卡片的手动整理不走单飞（否则会拿到「全部卡片」那次的结果）。 */
+  const runConsolidate = (trigger: ConsolidatePlan['trigger'], ids?: string[]): Promise<ConsolidatePlan> => {
+    if (ids?.length) return runConsolidateOnce(trigger, ids)
     if (inflight) return inflight
     inflight = runConsolidateOnce(trigger).finally(() => { inflight = null })
     return inflight
@@ -134,8 +136,11 @@ export function registerMemory(d: {
   d.handle('memory:consolidatePending', () => readState().pending ?? null)
   d.handle('memory:consolidatePendingClear', () => { const st = readState(); writeState({ ...st, pending: undefined }) })
   // 梳理：把全部卡片交给模型，产出合并 / 更新 / 删除清单（不落库，交界面勾选）
-  d.handle('memory:consolidate', async (_e, trigger) => {
-    const plan = await runConsolidate(trigger === 'size' || trigger === 'schedule' ? trigger : 'manual')
+  d.handle('memory:consolidate', async (_e, trigger, ids) => {
+    const plan = await runConsolidate(
+      trigger === 'size' || trigger === 'schedule' ? trigger : 'manual',
+      Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : undefined,
+    )
     // 界面手动跑过一次也算「最近梳理过」：清掉后台那份待处理，免得重复提示
     writeState({ lastAt: new Date().toISOString() })
     return plan
