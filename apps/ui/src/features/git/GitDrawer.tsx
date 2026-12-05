@@ -99,6 +99,14 @@ export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; 
     setDir(d); setDirDraft(d); refresh(d)
   }, [tid, refresh, initialDir])
   useEffect(() => { if (ok) void followTerm() }, [ok])
+  // 切会话时外层传来的目录会变，而且可能比挂载晚一拍（App 里是异步取终端的）：
+  // initialDir 变一次就跟着换一次仓库，不能只认挂载时那一次
+  const initDirRef = useRef(initialDir)
+  useEffect(() => {
+    if (!ok || initDirRef.current === initialDir) return
+    initDirRef.current = initialDir
+    void followTerm()
+  }, [ok, initialDir, followTerm])
   // 目录变了就重扫周边项目：本地走 fs 扫描，SSH 走该终端通道跑 find；同一目录 30 秒内用缓存
   useEffect(() => {
     if (!dir || !source) { setRepos([]); setReposTrunc(false); return }

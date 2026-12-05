@@ -115,16 +115,24 @@ function AppShell() {
   const explorerRoot = useMemo(() => validLastDir(getLastDir(`session:${activeId}`), false) ?? activeWorkDir, [activeId, activeWorkDir])
 
   // 左边活动栏的 Git / 数据库：跟「这个项目 / 这台机器」有关，但不依赖终端区停在哪。
-  // Git 默认以**对话工作目录**为仓库目录（同一个项目，省得每次再选一次）；只有 SSH 终端时用它自己的 cwd。
   const pickTerm = async (): Promise<TerminalInfo | undefined> => {
     const id = getActiveTerminal()?.id
     const terms = await client.terminal.list().catch(() => [])
     return terms.find((t) => t.id === id) ?? terms.find((t) => t.type === 'local')
   }
+  // Git 的目标：会话绑了工作目录就固定看本地这个项目（当前活动终端是 SSH 也不跑偏）；
+  // 没绑目录时才退回当前终端 / 首个本地终端的 cwd
+  const gitTarget = async (): Promise<{ term?: TerminalInfo; dir?: string }> => {
+    const id = getActiveTerminal()?.id
+    const terms = await client.terminal.list().catch(() => [] as TerminalInfo[])
+    const active = terms.find((t) => t.id === id)
+    const local = active?.type === 'local' ? active : terms.find((t) => t.type === 'local')
+    if (activeWorkDir && local) return { term: local, dir: activeWorkDir }
+    return { term: active ?? terms.find((t) => t.type === 'local'), dir: active?.type === 'local' ? activeWorkDir : undefined }
+  }
   const openGit = async () => {
     if (drawer === 'git') { setDrawer(null); return }
-    const term = await pickTerm()
-    setLeftGit({ term, dir: term?.type === 'local' ? activeWorkDir : undefined })
+    setLeftGit(await gitTarget())
     setDrawer('git')
   }
   const openDb = async () => {
@@ -136,8 +144,11 @@ function AppShell() {
   // Git 抽屉开着切会话：面板要跟着换到新会话的工作目录（leftGit 是打开时取的一次快照）
   useEffect(() => {
     if (drawer !== 'git') return
-    void pickTerm().then((term) => setLeftGit({ term, dir: term?.type === 'local' ? activeWorkDir : undefined }))
-    // pickTerm 每次渲染都是新函数，这里只按 drawer + 会话取一次，不放进依赖
+    // 连续切会话时旧请求可能晚回来，别让它把新会话的目录盖回去
+    let alive = true
+    void gitTarget().then((t) => { if (alive) setLeftGit(t) })
+    return () => { alive = false }
+    // gitTarget 每次渲染都是新函数，这里只按 drawer + 会话取一次，不放进依赖
   }, [drawer, activeId, activeWorkDir])
   // 命令面板（Ctrl+K）里的「Git 助手 / 数据库快查」也走这里，保证入口行为一致
   useEffect(() => onLeftDrawer((k) => { void (k === 'git' ? openGit() : openDb()) }), [drawer, activeWorkDir])
