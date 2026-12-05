@@ -6,6 +6,10 @@ const load = (): Record<string, string> => {
   try { const v = JSON.parse(localStorage.getItem(KEY) ?? '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {} } catch { return {} }
 }
 export const getLastDir = (key: string): string | undefined => load()[key] || undefined
+// 记住的目录能不能当初始根：本地面板里的 '/' 只是「没取到根」的兜底（Windows 下会被解析成当前盘根），
+// 旧版本把这种兜底也记了下来，读到要当作没有；远端 '/' 是正常的根，照用。
+export const validLastDir = (dir: string | undefined, isRemote: boolean): string | undefined =>
+  dir && (isRemote || dir !== '/') ? dir : undefined
 export function setLastDir(key: string, dir: string): void {
   const all = load()
   if (all[key] === dir) return

@@ -79,6 +79,20 @@ describe('SettingsStore', () => {
     expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toContain('"compactRatio": 85')
   })
 
+  it('服务分组（serviceId / service）往返不丢', () => {
+    const s = new SettingsStore(dir, mockEnc)
+    s.save({
+      provider: 'deepseek', model: 'm', baseUrl: 'u',
+      modelProfiles: [
+        { id: 'p1', name: 'S · m', serviceId: 'sv_1', service: 'S', provider: 'deepseek', model: 'm', baseUrl: 'u' } as any,
+        { id: 'p2', name: 'S · n', serviceId: 'sv_1', service: 'S', provider: 'deepseek', model: 'n', baseUrl: 'u' } as any,
+      ],
+      defaultProfileId: 'p1',
+    })
+    expect(s.get().modelProfiles?.map((x) => [x.serviceId, x.service, x.model])).toEqual([['sv_1', 'S', 'm'], ['sv_1', 'S', 'n']])
+    expect(readFileSync(join(dir, 'settings.json'), 'utf8')).toContain('serviceId')
+  })
+
   it('compactRatio 超出 20–95 视为没填，不落盘（不静默夹到边界）', () => {
     const s = new SettingsStore(dir, mockEnc)
     s.save({
@@ -209,6 +223,34 @@ describe('SettingsStore', () => {
     s.save({ provider: 'deepseek', model: 'deepseek-flash', baseUrl: 'https://x', system: DEFAULT_SYSTEM_SETTINGS })
     expect(s.get().modelProfiles).toHaveLength(3)
     expect(() => s.save({ ...s.get(), modelProfiles: [] })).toThrow()
+  })
+
+  it('同一服务下新勾选的模型沿用该服务已存的 Key（否则菜单里显示「未配置」）', () => {
+    const s = new SettingsStore(dir, mockEnc)
+    const base = { provider: 'deepseek', baseUrl: 'https://api.deepseek.com', serviceId: 'sv_1' }
+    s.save({ modelProfiles: [
+      { id: 'f', name: 'DeepSeek · deepseek-flash', model: 'deepseek-flash', ...base, apiKey: 'kk-shared' },
+      { id: 'p', name: 'DeepSeek · deepseek-v4-pro', model: 'deepseek-v4-pro', ...base },   // 新勾选的模型：界面拿不到明文 Key
+    ], defaultProfileId: 'f' } as never)
+    expect(s.get().modelProfiles!.map((x) => [x.id, x.hasApiKey])).toEqual([['f', true], ['p', true]])
+    expect(s.getProfileKey('p')).toBe('kk-shared')
+    // 别的服务没有填 Key 不借用：只有同 serviceId 才共享
+    s.save({ modelProfiles: [
+      { id: 'f', name: 'DeepSeek · deepseek-flash', model: 'deepseek-flash', ...base, apiKey: 'kk-shared' },
+      { id: 'x', name: 'Other', provider: 'deepseek', model: 'deepseek-chat', baseUrl: 'https://api.deepseek.com', serviceId: 'sv_2' },
+    ], defaultProfileId: 'f' } as never)
+    expect(s.getProfileKey('x')).toBe('')
+    // 已经落盘的坏数据（同一服务里新模型没有 Key）读出时也自动补齐，不用等下次保存
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({
+      provider: 'deepseek', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', defaultProfileId: 'f',
+      profiles: [
+        { id: 'f', name: 'DeepSeek · deepseek-flash', provider: 'deepseek', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', serviceId: 'sv_1', apiKeyPlain: 'kk-shared' },
+        { id: 'p', name: 'DeepSeek · deepseek-v4-pro', provider: 'deepseek', model: 'deepseek-v4-pro', baseUrl: 'https://api.deepseek.com', serviceId: 'sv_1' },
+      ],
+    }), 'utf8')
+    const s2 = new SettingsStore(dir, mockEnc)
+    expect(s2.get().modelProfiles!.map((x) => [x.id, x.hasApiKey])).toEqual([['f', true], ['p', true]])
+    expect(s2.getProfileKey('p')).toBe('kk-shared')
   })
 
   it('接口协议：已存配置缺省 → DeepSeek 视为 anthropic、其它 openai；三种协议都保留；非法值规整；只有偏离默认值才落盘', () => {

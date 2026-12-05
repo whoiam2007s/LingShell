@@ -1057,4 +1057,8 @@ export const chat: Record<string, string> = {
   'SQLite 暂不支持表列表，可直接在「查询」页签写 PRAGMA / sqlite_master': 'Table list is not supported for SQLite yet; run PRAGMA / sqlite_master in the Query tab instead',
   '计划进度条、推理等级滑杆的粒子动画': 'Particle animations in the plan progress bar and thinking slider',
   '关掉后这些地方只显示静态渐变，不再有粒子动画。由这里的开关决定，不跟随系统「减少动画」设置。': 'When off, those areas show a static gradient with no particle animation. Controlled by this switch, not by the system Reduce Motion setting.',
+  // ── 对话区模型菜单：按服务分组 ──
+  '展开「{name}」': 'Expand "{name}"',
+  '收起「{name}」': 'Collapse "{name}"',
+  '{n} 个模型': '{n} models',
 }

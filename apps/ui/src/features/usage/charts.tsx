@@ -64,6 +64,72 @@ export function DailyChart({ days, currency, className = 'h-36' }: { days: (Usag
   )
 }
 
+/** 多序列折线（按模型每日趋势）：每条线一个模型，null = 那天没有可算的数据（线断开）。鼠标停在某天看当天各线数值 */
+export function LineChart({ days, series, fmt, className = 'h-40' }: {
+  days: string[]
+  series: { key: string; label: string; color: string; points: (number | null)[] }[]
+  fmt: (n: number) => string
+  className?: string
+}) {
+  const [hover, setHover] = useState<number | null>(null)
+  const vals = series.flatMap((s) => s.points.filter((v): v is number => v !== null))
+  const max = Math.max(1, ...vals)
+  const n = Math.max(1, days.length), W = 100, H = 40, col = W / n
+  const x = (i: number) => (i + 0.5) * col
+  const y = (v: number) => H - (v / max) * H
+  // 悬停浮层：只列当天有值的模型，按值降序
+  const rows = hover === null ? [] : series
+    .map((s) => ({ s, v: s.points[hover] }))
+    .filter((r): r is { s: typeof series[number]; v: number } => r.v !== null && r.v !== undefined)
+    .sort((a, b) => b.v - a.v)
+  const left = hover === null ? 0 : ((hover + 0.5) / n) * 100
+  return (
+    <div className="relative" onMouseLeave={() => setHover(null)}>
+      <div className="mb-1 flex items-start justify-between gap-2">
+        <Legend items={series.map((s) => ({ label: s.label, color: s.color }))} />
+        <span className="shrink-0 text-[11px] tabular-nums text-[var(--color-text-muted)]">{tr('峰值 {n}', { n: fmt(max) })}</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" className={cn('w-full', className)} role="img" aria-label={tr('每日趋势折线图')}>
+        {[0.25, 0.5, 0.75].map((f) => <line key={f} x1={0} x2={W} y1={H * f} y2={H * f} stroke="var(--color-border-subtle)" strokeWidth={1} vectorEffect="non-scaling-stroke" strokeDasharray="2 3" />)}
+        {hover !== null && <line x1={x(hover)} x2={x(hover)} y1={0} y2={H} stroke="var(--color-border-default)" strokeWidth={1} vectorEffect="non-scaling-stroke" />}
+        {series.map((s) => {
+          // 连续的非 null 点连成一段折线，遇到 null 断开（不把缺数据画成 0）
+          const segs: string[] = []
+          let cur: string[] = []
+          s.points.forEach((v, i) => {
+            if (v === null) { if (cur.length) { segs.push(cur.join(' ')); cur = [] } return }
+            cur.push(`${x(i)},${y(v)}`)
+          })
+          if (cur.length) segs.push(cur.join(' '))
+          return segs.map((pts, j) => (
+            <polyline key={`${s.key}-${j}`} points={pts} fill="none" stroke={s.color} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" strokeLinecap="round" />
+          ))
+        })}
+        {series.map((s) => s.points.map((v, i) => (v === null || hover !== i ? null : <circle key={`${s.key}-${i}`} cx={x(i)} cy={y(v)} r={1.8} fill={s.color} />)))}
+        {days.map((_, i) => <rect key={i} x={i * col} y={0} width={col} height={H} fill="transparent" onMouseEnter={() => setHover(i)} />)}
+      </svg>
+      {hover !== null && (
+        <div style={{ left: `${left}%`, transform: `translateX(${left < 20 ? '0' : left > 80 ? '-100%' : '-50%'})` }}
+          className="pointer-events-none absolute top-6 z-10 whitespace-nowrap rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-raised)] px-2.5 py-1.5 text-[11px] leading-[1.6] text-[var(--color-text-secondary)] shadow-lg">
+          <div className="font-medium text-[var(--color-text-primary)]">{days[hover]}</div>
+          {rows.length
+            ? rows.map(({ s, v }) => (
+              <div key={s.key} className="flex items-center gap-1 tabular-nums">
+                <span className="inline-block h-2 w-2 shrink-0 rounded-sm" style={{ background: s.color }} />
+                <span className="max-w-[140px] truncate">{s.label}</span>
+                <span className="ml-auto pl-2 text-[var(--color-text-primary)]">{fmt(v)}</span>
+              </div>
+            ))
+            : <div className="text-[var(--color-text-muted)]">{tr('这天没有记录')}</div>}
+        </div>
+      )}
+      <div className="mt-0.5 flex justify-between text-[10px] text-[var(--color-text-muted)]">
+        <span>{days[0]}</span>{days.length > 2 && <span>{days[Math.floor(days.length / 2)]}</span>}{days.length > 1 && <span>{days[days.length - 1]}</span>}
+      </div>
+    </div>
+  )
+}
+
 /** 环形占比：中间显示悬停项（默认总量）。r=15.915 → 周长 100，dasharray 直接用百分比 */
 export function Donut({ items, total, unit = 'tokens' }: { items: { label: string; ratio: number; value: number; color: string }[]; total: string; unit?: string }) {
   const [hover, setHover] = useState<number | null>(null)

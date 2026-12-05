@@ -6,7 +6,7 @@ import { SessionDrawer } from './features/sessions/index.js'
 import { HistoryDrawer } from './features/sessions/index.js'
 import { AuthDrawer } from './features/auth/index.js'
 import { ExplorerDrawer } from './features/explorer/index.js'
-import { getLastDir } from './features/explorer/index.js'
+import { getLastDir, validLastDir } from './features/explorer/index.js'
 import { UploadDialog } from './features/explorer/index.js'
 import { DirSyncDialog } from './features/explorer/index.js'
 import { UsageModal } from './features/usage/index.js'
@@ -110,8 +110,9 @@ function AppShell() {
   const activeForkPreview = sessions.find((s) => s.id === activeId)?.forkPreview
   // 这份摘要是分叉来的还是接续来的（顶部卡片文案不同）
   const activeDigestFrom = sessions.find((s) => s.id === activeId)?.digestFrom
-  // 资源管理器：这个对话上次停在的目录，没有就用工作目录（每次打开 / 切对话时取一次）
-  const explorerRoot = useMemo(() => (drawer === 'explorer' ? getLastDir(`session:${activeId}`) ?? activeWorkDir : undefined), [drawer, activeId, activeWorkDir])
+  // 资源管理器：这个对话上次停在的目录，没有就用工作目录（切对话时重新取；不随抽屉开关变化，
+  // 否则抽屉一开一关 rootPath 就从 undefined 变具体值，隐藏挂载的实例不会跟着重置）
+  const explorerRoot = useMemo(() => validLastDir(getLastDir(`session:${activeId}`), false) ?? activeWorkDir, [activeId, activeWorkDir])
 
   // 左边活动栏的 Git / 数据库：跟「这个项目 / 这台机器」有关，但不依赖终端区停在哪。
   // Git 默认以**对话工作目录**为仓库目录（同一个项目，省得每次再选一次）；只有 SSH 终端时用它自己的 cwd。
@@ -132,6 +133,12 @@ function AppShell() {
     setDbHostKey(term?.type === 'ssh' ? (term.hostId ?? term.id) : 'local')
     setDrawer('database')
   }
+  // Git 抽屉开着切会话：面板要跟着换到新会话的工作目录（leftGit 是打开时取的一次快照）
+  useEffect(() => {
+    if (drawer !== 'git') return
+    void pickTerm().then((term) => setLeftGit({ term, dir: term?.type === 'local' ? activeWorkDir : undefined }))
+    // pickTerm 每次渲染都是新函数，这里只按 drawer + 会话取一次，不放进依赖
+  }, [drawer, activeId, activeWorkDir])
   // 命令面板（Ctrl+K）里的「Git 助手 / 数据库快查」也走这里，保证入口行为一致
   useEffect(() => onLeftDrawer((k) => { void (k === 'git' ? openGit() : openDb()) }), [drawer, activeWorkDir])
 
@@ -497,7 +504,7 @@ function AppShell() {
             {(drawer === 'explorer' || drawerSeen.explorer) && (
               <div className={drawer === 'explorer' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
                 <ExplorerDrawer key={`session:${activeId}`} scope="local" rootPath={explorerRoot} memKey={`session:${activeId}`} onWide={setExplorerWide} onUpload={setUploadPaths}
-                  onOpenFile={(scope, path) => { setDrawer(null); window.dispatchEvent(new CustomEvent('lingshell:open-file', { detail: { scope, path } })) }}
+                  onOpenFile={(scope, path, edit) => { setDrawer(null); window.dispatchEvent(new CustomEvent('lingshell:open-file', { detail: { scope, path, edit } })) }}
                   onClose={() => setDrawer(null)} />
               </div>
             )}

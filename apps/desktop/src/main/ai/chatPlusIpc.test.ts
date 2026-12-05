@@ -17,7 +17,7 @@ describe('createAskBroker', () => {
     const { b, sent, notify } = broker()
     const p = b.request(req)
     expect(sent[0]).toMatchObject({ type: 'ask:request', sessionId: 's1', question: '重启还是 reload？', deadlineMs: 60_000 })
-    expect(notify).toHaveBeenCalledWith('「会话A」AI 在等你选择', '重启还是 reload？')
+    expect(notify).toHaveBeenCalledWith('「会话A」AI 在等你选择', '重启还是 reload？', 's1')
     b.answer(askIdOf(sent), { selected: ['reload', '不存在'] })
     await expect(p).resolves.toEqual({ selected: ['reload'] })
     expect(sent[1]).toEqual({ type: 'ask:resolved', askId: askIdOf(sent), result: 'answered', answer: { selected: ['reload'] } })

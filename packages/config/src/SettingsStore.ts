@@ -18,6 +18,9 @@ export interface KeySlot { apiKeyCipher?: string; apiKeyPlain?: string }
 // 一套模型配置（磁盘形态）：key 按配置单独存
 export interface PersistedProfile extends KeySlot {
   id: string; name: string; provider: ProviderId; model: string; baseUrl: string; contextWindow?: number; compactRatio?: number
+  // 服务分组（同一端点 + 同一 Key 下的多个模型）：老数据没有，缺省各自成一个服务
+  serviceId?: string
+  service?: string
   protocol?: ModelProtocol   // 偏离提供商默认值时才落盘；缺省按 protocolOf 解读（DeepSeek = anthropic，其它 = openai）
   multimodal?: boolean       // 支持图片；缺省按模型名猜（multimodalOf）
   thinking?: ThinkingLevel   // 思考深度（低/中/高）；缺省 = 不设，DeepSeek 按「中」发
@@ -54,6 +57,22 @@ const isProvider = (v: unknown): v is ProviderId => PROVIDERS.some((x) => x.id =
 export const newProfileId = () => `mp_${randomUUID().replace(/-/g, '').slice(0, 10)}`
 
 /**
+ * 同一服务（serviceId）共享一份 Key：新勾选的模型会生成一条新配置，渲染层拿不到明文 Key，
+ * 保存时只会沿用「同 id」的旧 Key —— 结果是同一服务里老模型有 Key、新模型显示「未配置」。
+ * 这里把已存的 Key 补齐到缺 Key 的同服务配置（provider 相同的才补）；读、写两边都过一遍，老数据自然修复。
+ */
+const shareServiceKeys = (profiles: PersistedProfile[]): PersistedProfile[] => {
+  const src = new Map<string, PersistedProfile>()
+  for (const p of profiles) if (p.serviceId && hasKey(p) && !src.has(p.serviceId)) src.set(p.serviceId, p)
+  for (const p of profiles) {
+    if (!p.serviceId || hasKey(p)) continue
+    const from = src.get(p.serviceId)
+    if (from && from.provider === p.provider) Object.assign(p, pickSlot(from))
+  }
+  return profiles
+}
+
+/**
  * 取配置列表（含老配置迁移）。纯函数：
  *  - 已有 profiles → 原样（默认 id 不存在时取第一个）；
  *  - 老配置 → 当前那套成「默认」（id=default，带当前 provider 的 key）；其它 provider 已存的 key 各迁成一套
@@ -67,7 +86,7 @@ export function profilesOf(p: PersistedSettings | null): { profiles: PersistedPr
   if (clean.length) {
     const def = clean.some((x) => x.id === p!.defaultProfileId) ? p!.defaultProfileId! : clean[0].id
     // 官方已下线的 DeepSeek 旧模型 id 读出时换成新 id（文件不动，下次保存时落盘）
-    return { profiles: clean.map((x) => withCanonicalModel(x)), defaultProfileId: def }
+    return { profiles: shareServiceKeys(clean.map((x) => withCanonicalModel(x))), defaultProfileId: def }
   }
   const base = p ?? { ...DEFAULT_SETTINGS }
   const provider: ProviderId = isProvider(base.provider) ? base.provider : 'deepseek'
@@ -118,6 +137,9 @@ export function sanitizeProfile(x: unknown): PersistedProfile | undefined {
   const slot = pickSlot(p)
   return {
     id: p.id, name, provider: p.provider, model: canonicalModel(p.provider, model, baseUrl), baseUrl,
+    // 服务分组：serviceId 非法就丢掉（老数据没有，读取时按 id 各自成组）；服务名限长
+    ...(typeof p.serviceId === 'string' && MODEL_PROFILE_ID_RE.test(p.serviceId) ? { serviceId: p.serviceId } : {}),
+    ...(typeof p.service === 'string' && p.service.trim() ? { service: p.service.trim().slice(0, 60) } : {}),
     ...(typeof p.contextWindow === 'number' && Number.isFinite(p.contextWindow) ? { contextWindow: p.contextWindow } : {}),
     // 压缩阈值：范围外丢弃（与界面 / AI 的校验一致，20–95 的整数百分比）
     ...(typeof p.compactRatio === 'number' && Number.isFinite(p.compactRatio) && p.compactRatio >= 20 && p.compactRatio <= 95
@@ -136,6 +158,9 @@ function withCanonicalModel<T extends { provider: string; model: string; baseUrl
 
 const view = (x: PersistedProfile): ModelProfile => ({
   id: x.id, name: x.name, provider: x.provider, model: x.model, baseUrl: x.baseUrl, contextWindow: x.contextWindow ?? 0, hasApiKey: hasKey(x),
+  // 服务分组：老数据没有 serviceId，界面按 id 各自成组（见 modelProfiles.ts 的 serviceKeyOf）
+  ...(x.serviceId ? { serviceId: x.serviceId } : {}),
+  ...(x.service ? { service: x.service } : {}),
   // 压缩阈值不传回渲染层就会出现「改了自动保存、重开又变回 60%」——它是 ModelProfile 上的真实字段
   compactRatio: x.compactRatio,
   thinking: x.thinking, protocol: protocolOf(x.provider, x.protocol), multimodal: multimodalOf(x),
@@ -216,6 +241,7 @@ export class SettingsStore {
     if (settings.modelProfiles) {
       profiles = this.normalize(settings.modelProfiles, cur.profiles)
       if (!profiles.length) throw new Error(tr('至少保留一个模型配置'))
+      shareServiceKeys(profiles)
       const want = settings.defaultProfileId ?? defaultProfileId
       defaultProfileId = profiles.some((x) => x.id === want) ? want : profiles[0].id
     } else {
@@ -261,6 +287,9 @@ export class SettingsStore {
       const proto = protocolOf(provider, x.protocol)
       return {
         id, name: String(x.name ?? '').trim().slice(0, 60) || model, provider, model,
+        // 服务分组：serviceId 共用（同一服务下的多个模型）；非法就丢掉，界面按 id 各自成组
+        ...(typeof x.serviceId === 'string' && MODEL_PROFILE_ID_RE.test(x.serviceId) ? { serviceId: x.serviceId } : {}),
+        ...(typeof x.service === 'string' && x.service.trim() ? { service: x.service.trim().slice(0, 60) } : {}),
         baseUrl: String(x.baseUrl ?? '').trim() || meta.defaultBaseUrl,
         ...(Number.isFinite(cw) && cw > 0 ? { contextWindow: Math.floor(cw) } : {}),
         // 压缩阈值：只认 20–95（范围外的当没填，回落默认 60%），取整

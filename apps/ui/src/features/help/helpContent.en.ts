@@ -258,17 +258,17 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
   {
     id: 'models', title: 'Model settings and switching models', icon: Cpu, settings: 'model',
     blocks: [
-      { p: 'You can set up several models (different providers, or the same provider with different keys / models) and choose which one each session uses.' },
-      { h: 'Model profiles', p: '"Settings → Model settings" lists all profiles: name, "Default" badge, API protocol tag (Anthropic / OpenAI), provider · model, and whether a key is set.', steps: [
-        '"New profile": fill in "Name", "Provider", "API protocol", "Model", "API URL", "API key", and "Context window", then click "Create".',
-        'Click a profile or its "Edit" to open the form; changes save automatically. Leaving "API key" empty keeps the saved key; a new key saves only when you leave the field (a half-typed key isn\'t saved). After switching providers you must enter a new key for it to save, so the original key isn\'t lost.',
-        '"Duplicate": create a new profile from this one (reusing its key), often used to pair one key with different models.',
-        '"Set as default" (star): new sessions use the default profile; one-off calls such as natural-language commands and command explanations use it too.',
-        '"Delete": at least one profile must remain; sessions using it switch to the default profile.',
-        '"Test connection": sends a request only when clicked, tested with the selected "API protocol". OpenAI-compatible: lists models first (no tokens used), or sends a tiny chat request if the endpoint has no list; Anthropic Messages: sends a tiny request to `URL/v1/messages`. Failures show the reason (e.g. authentication failed, can\'t connect).',
+      { p: 'Models are managed by service: one service = one API URL + one key + one protocol, with all the models it provides underneath; each session picks one model.' },
+      { h: 'Services and models', p: '"Settings → Model settings" lists services: "Default" badge, API protocol tag (Anthropic / OpenAI), provider · model count, and whether a key is set.', steps: [
+        '"New service": fill in "Service name", "Provider", "API protocol", "API URL" and "API key", click "Fetch available models" next to the Model title to pull that service\'s models, tick the ones to use (select all), then click "Create".',
+        'Click a service to open the form; changes save automatically. All models under a service share the URL, key, protocol, thinking depth, image support and context window. Leaving "API key" empty keeps the saved key; a new key saves only when you leave the field (a half-typed key isn\'t saved). After switching providers you must enter a new key for it to save, and test again to fetch the model list.',
+        'One service can hold many models: after fetching they are all selected by default; untick any you do not need.',
+        'The default model is chosen in the dropdown above the service list: pick any model from any service (new sessions and one-off calls use it); if never set, the first model of the first service is used.',
+        '"Delete service": at least one service must remain; its models are removed too, and sessions using them switch to the default model.',
+        '"Fetch available models" (next to the Model title): sends a request only when clicked, reads the model list for ticking with the selected "API protocol". OpenAI-compatible / Responses: GET /models first (no tokens), then one tiny request to confirm chat works; Anthropic Messages: reads /v1/models, then POST `URL/v1/messages` with 1 token. Failures show the reason (e.g. authentication failed, cannot connect).',
       ], tips: [
-        'Each profile\'s key is encrypted separately with the system keychain, and the UI can\'t read back the plain text. A profile whose "Provider" changes doesn\'t keep the old key; enter it again.',
-        'Single-profile settings from older versions migrate automatically into a profile named "Default"; keys you previously saved for other providers each become their own profile.',
+        'Each service\'s key is encrypted separately with the system keychain, and the UI can\'t read back the plain text. A service whose "Provider" changes doesn\'t keep the old key; enter it again.',
+        'Profiles from older versions each become their own service (keeping their names); behavior is unchanged.',
         'DeepSeek offers "DeepSeek V4 Pro" (deepseek-v4-pro) and "DeepSeek V4.1 Flash" (deepseek-flash, supports images; officially upgraded in place to V4.1-Flash-1017 on 2026-10-17), both with a 1M context window. Retired official models (deepseek-chat, deepseek-reasoner, deepseek-v4-flash, deepseek-v4-flash-vision-exp) in profiles using the official URL switch to deepseek-flash automatically, keeping the key; profiles with self-hosted gateway URLs are left as they are.',
         '"Model settings" in config export ("Settings → Backup & diagnostics → Config export") includes all profiles; keys are exported only when you set an export password.',
       ] },
@@ -277,17 +277,17 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         '"OpenAI-compatible": requests go to `URL/chat/completions` with the key in `Authorization: Bearer`. When DeepSeek uses it, the official URL becomes `https://api.deepseek.com` automatically (an entered `/anthropic` is corrected too).',
         '"OpenAI Responses": requests go to `URL/responses` with the key in `Authorization: Bearer`.',
         'When unsure, click "Test connection": a 404 / 405 means the endpoint probably doesn\'t support the chosen protocol, and the result tells you which one to use.',
-        'The small tag next to each profile name in the list shows its protocol ("Anthropic" / "OpenAI" / "Responses").',
+        'The small tag next to each service name in the list shows its protocol ("Anthropic" / "OpenAI" / "Responses").',
       ], tips: [
-        'After you change the protocol (saved automatically), sessions using this profile call the model with the new protocol from the next turn, keeping the chat history; a turn the AI is working on isn\'t interrupted.',
+        'After you change the protocol (saved automatically), sessions using this service call the model with the new protocol from the next turn, keeping the chat history; a turn the AI is working on isn\'t interrupted.',
         'Profiles saved by older versions that don\'t have this option fall back to the default (DeepSeek = Anthropic Messages, others = OpenAI-compatible).',
       ] },
       { h: 'If the model doesn\'t support the Anthropic protocol', p: 'If your DeepSeek URL is a self-hosted or third-party gateway that only supports the OpenAI format, Anthropic protocol requests fail (typically HTTP 404 / 405, or a malformed response).', steps: [
-        'Edit the profile and click "Test connection". When a protocol mismatch is suspected, the result says "This URL may not support the Anthropic protocol" and a "Switch to OpenAI-compatible and retry" button appears.',
+        'Edit the service and click "Test connection". When a protocol mismatch is suspected, the result says "This URL may not support the Anthropic protocol" and a "Switch to OpenAI-compatible and retry" button appears.',
         'Click "Switch to OpenAI-compatible and retry" (or set "API protocol" to "OpenAI-compatible" manually and test again); the change saves automatically.',
       ], tips: ['Conversely, if "OpenAI-compatible" returns 404 / 405, the URL may be missing a segment (such as `/v1`), or the gateway may only support the Anthropic protocol; try switching back to "Anthropic Messages".'] },
-      { h: 'Thinking depth (off / low / medium / high)', p: 'Each model profile can set a default thinking depth, and a session can override it. All four levels are available for every model, and the "sent as" value is shown next to them. Switching models resets the depth to the new profile\'s default; overrides are per session and never follow you across sessions.', steps: [
-        '"Settings → Model settings → edit a profile → Thinking depth": saved into that profile and used by sessions that follow it; close the settings and come back and your choice is still there.',
+      { h: 'Thinking depth (off / low / medium / high)', p: 'Each service can set a default thinking depth (shared by all its models), and a session can override it. All four levels are available for every model, and the "sent as" value is shown next to them. Switching models resets the depth to the new model\'s default; overrides are per session and never follow you across sessions.', steps: [
+        '"Settings → Model settings → edit a service → Thinking depth": saved into that service and used by sessions that follow it; close the settings and come back and your choice is still there.',
         'In the chat, click the model button in the bottom bar: the four buttons at the bottom of the panel are the override for **this session** and are marked "· this session"; click "Follow profile" to clear it and go back to the profile default (marked "· follows profile"). Switching models here also clears the override and follows the new profile default.',
         'The session-level choice is stored with the session: it survives restarts and switching away and back. Two sessions on the same model keep their own levels independently.',
       ], tips: [
@@ -295,8 +295,8 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'Registered vendors keep their official mapping (e.g. DeepSeek: off = thinking explicitly disabled, low = `low`, medium = `high`, high = `max`); unregistered providers (including OpenAI-compatible, Anthropic and local endpoints) send `low / medium / high` as OpenAI\'s `reasoning_effort`. Choosing "off" sends no thinking parameter at all.',
         'A higher level thinks longer — slower and more expensive; use high for troubleshooting and planning, low or off is fine for quick Q&A.',
       ] },
-      { h: 'Switching models', p: 'Switching affects only the current session (saved with the session, kept after restart; sessions never affect each other). After switching, this session\'s thinking depth resets to the new profile\'s default:', steps: [
-        'Click the model button in the bottom bar to show all model profiles, then pick one (the current one is checked).',
+      { h: 'Switching models', p: 'Switching affects only the current session (saved with the session, kept after restart; sessions never affect each other). After switching, this session\'s thinking depth resets to the new model\'s default:', steps: [
+        'Click the model button in the bottom bar: models are grouped by service (collapsible), each item shows "service name · model id" - pick one (the current one is checked).',
       ], tips: [
         'Switch while idle and the next message uses the new model; switching while the AI is working doesn\'t interrupt the turn and takes effect after it ends ("(next turn)" appears next to the model name).',
         'Chat history is kept and the new model picks up from there. Usage stats record the model each request actually used.',
@@ -776,10 +776,11 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
       { steps: [
         'Click the bar chart icon "Usage" on the right of the title bar (or search "Open usage" in the command palette). Pick a range at the top: Today / 7 days / 30 days / All; "Refresh" recalculates.',
         '"Overview": cards for requests, input / cached / output tokens, and estimated cost, plus a daily tokens trend chart, source share, model share, and top 5 sessions; click any of them to jump to the detailed view.',
-        '"By day", "By source", "By session", "By model": a chart on top (hover for values) and a detail table below; click headers to sort. In "By session", click a session name to open it.',
+        '"By day", "By source", "By session", "By model": a chart on top (hover for values) and a detail table below; click headers to sort. In "By session", click a session name to open it. "By model" also has a "Daily trend by model" line chart — one line per model, switchable between total tokens / output / requests / output rate (only the top 8 models by tokens are drawn).',
         'To see cost: in "Prices" on the left, choose a currency, enter input / cache hit / output prices (per 1M tokens) for the models you use, and click "Save prices".',
       ], tips: [
         'Prices are empty by default; official prices aren\'t built in (they change and discounts vary by provider). Without prices it shows "No price set".',
+        '"Output rate" = that day\'s output tokens ÷ request duration (tok/s). It is an average for the day (including time-to-first-token and thinking) and only counts requests that recorded a duration; older records have none, so those days have no point (the line breaks) instead of being drawn as zero.',
         'The four bottom-bar metrics — tok/s, cache rate, total tokens, context — each explain themselves on hover: tok/s gives this request\'s speed / output / thinking (the thinking line is hidden when there is no real value) / duration; cache rate gives input (hit + miss), hit and miss; total gives request count, input / output / total tokens and cost; context gives used / window (percentage) and the auto-compaction threshold (60% by default).',
         '"By session" lists only the top 20 sessions by tokens; sources are Chat / Scheduled inspections / Other (one-off calls outside sessions, such as natural-language commands).',
         'Records are stored locally and kept for the last 180 days; prices are exported with "Export config".',

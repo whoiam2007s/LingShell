@@ -33,7 +33,7 @@ import { ExplorerDrawer } from '../explorer/index.js'
 import { FileEditor } from '../explorer/index.js'
 import type { FsScope } from '@lingshell/shared'
 import { DualPane } from '../explorer/index.js'
-import { getLastDir } from '../explorer/index.js'
+import { getLastDir, validLastDir } from '../explorer/index.js'
 import { UploadDialog } from '../explorer/index.js'
 import { loadTermPrefs, useTermPrefs, useTermBadges, BADGE_CLS } from '../../lib/termPrefs.js'
 import { copyBuffer, saveBuffer } from './pane/BufferExport.js'
@@ -89,6 +89,8 @@ const MODES: [SplitMode, string, typeof Square][] = [
 
 export function TerminalView() {
   const [terms, setTerms] = useState<TerminalInfo[]>([])
+  // 资源管理器 effect 里要知道这个终端是本地还是 SSH（决定记住的 '/' 能不能用），ref 避免把 terms 放进依赖
+  const termsRef = useRef(terms); termsRef.current = terms
   const [hydrated, setHydrated] = useState<Set<string>>(new Set())   // 渲染页重载时接管的终端（回填滚动区）
   const [view, setView] = useState<PaneView>(EMPTY_VIEW)
   const activeId = focusedId(view)
@@ -118,7 +120,7 @@ export function TerminalView() {
   // 正在执行命令的终端（提示符非 idle）：标签文字加发光呼吸
   const [busyTerms, setBusyTerms] = useState<Set<string>>(new Set())
   // 文件 tab：在终端区打开的文件（和终端 tab 平级）。右侧活动栏换成文件工具栏、底部换成文件状态栏
-  const [fileTab, setFileTab] = useState<{ scope: FsScope; path: string } | null>(null)
+  const [fileTab, setFileTab] = useState<{ scope: FsScope; path: string; edit?: boolean } | null>(null)
   const [fileActive, setFileActive] = useState(false)
   const [fileBodyEl, setFileBodyEl] = useState<HTMLDivElement | null>(null)
   const [fileToolbarEl, setFileToolbarEl] = useState<HTMLDivElement | null>(null)
@@ -126,9 +128,9 @@ export function TerminalView() {
   // 别的面板（左侧会话资源管理器）要打开文件时发这个事件，统一落到终端区的文件 tab
   useEffect(() => {
     const onOpen = (e: Event) => {
-      const d = (e as CustomEvent<{ scope: FsScope; path: string } | undefined>).detail
+      const d = (e as CustomEvent<{ scope: FsScope; path: string; edit?: boolean } | undefined>).detail
       if (!d?.path) return
-      setFileTab({ scope: d.scope, path: d.path }); setFileActive(true)
+      setFileTab({ scope: d.scope, path: d.path, edit: d.edit }); setFileActive(true)
     }
     window.addEventListener('lingshell:open-file', onOpen)
     return () => window.removeEventListener('lingshell:open-file', onOpen)
@@ -362,7 +364,7 @@ export function TerminalView() {
     revealRoot.current = null
     if (want) { setExplorerRoot(want); setExplorerReady(true); return }
     // 这个终端上次停在的目录（用户自己点过去的）优先；第一次打开才取终端当前目录
-    const mem = getLastDir(`term:${activeId}`)
+    const mem = validLastDir(getLastDir(`term:${activeId}`), termsRef.current.find((t) => t.id === activeId)?.type === 'ssh')
     if (mem) { setExplorerRoot(mem); setExplorerReady(true); return }
     let alive = true
     setExplorerRoot(null); setExplorerReady(false)
@@ -934,7 +936,7 @@ export function TerminalView() {
                     setDropUpload({ paths, dir, hostId: hostIds.current.get(activeId) ?? activeTerm.hostId, terminalId: activeId, title: activeTerm.title, prod: activeTerm.env === 'prod' })
                   } : undefined}
                   onDiskUsage={(dir) => { setDiskPath(dir); setDrawer('disk') }}
-            onOpenFile={(scope, path) => { setFileTab({ scope, path }); setFileActive(true) }}
+            onOpenFile={(scope, path, edit) => { setFileTab({ scope, path, edit }); setFileActive(true) }}
                   onClose={() => setDrawer(null)}
                 />
               )}
@@ -943,8 +945,8 @@ export function TerminalView() {
       </TerminalDrawer>
       {/* 文件 tab 的正文：工具栏 portal 到右侧活动栏、状态栏 portal 到底部，都和终端面板共用一块区域 */}
       {fileTab && fileBodyEl && (
-        <FileEditor key={`${fileTab.scope === 'local' ? 'local' : JSON.stringify(fileTab.scope)}:${fileTab.path}`}
-          scope={fileTab.scope} path={fileTab.path}
+        <FileEditor key={`${fileTab.scope === 'local' ? 'local' : JSON.stringify(fileTab.scope)}:${fileTab.path}:${fileTab.edit ? 'e' : 'v'}`}
+          scope={fileTab.scope} path={fileTab.path} edit={fileTab.edit}
           onClose={() => { setFileTab(null); setFileActive(false) }}
           panel={{ containerEl: fileBodyEl, toolbarEl: fileToolbarEl, statusEl: fileStatusEl, hidden: !fileActive }} />
       )}

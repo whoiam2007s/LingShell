@@ -16,7 +16,7 @@ import { openLogViewer } from '../logs/index.js'
 
 import { openDirInVscode } from '../../components/VscodeRemote.js'
 import { attachPathsToChat, LOCAL_PATHS_MIME } from '../../lib/localPaths.js'
-import { setLastDir } from './explorerMemory.js'
+import { setLastDir, validLastDir } from './explorerMemory.js'
 import { useClip, setClip, PasteConflictDialog, PropsDialog, ChownDialog, SudoDialog } from './ExplorerDialogs.js'
 import { baseName, isInside, SUDO_NEED_PW, tk, tr, DIR_BACKUP_DIR, DIR_BACKUP_EXCLUDES, type ConflictPolicy, type ContentHit } from '@lingshell/shared'
 import { trx } from '../../lib/trx.js'
@@ -101,7 +101,7 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
   onWide?: (wide: boolean) => void                  // 详细信息列开关：外层据此加宽抽屉
   onCdHere?: (dir: string) => void                  // 「在终端中打开」：所属终端 cd 过去（终端侧才有）
   onOpenDual?: () => void                           // 打开双栏窗口（远程才有）
-  onOpenFile?: (scope: FsScope, path: string) => void   // 终端区：把文件开成编辑器 tab（不传则退回弹窗）
+  onOpenFile?: (scope: FsScope, path: string, edit?: boolean) => void   // 终端区：把文件开成编辑器 tab（不传则退回弹窗）
   memKey?: string                                   // 记住最后停在的目录（见 explorerMemory.ts）：session:<id> / term:<id>
   // ── 双栏窗口里当一栏用 ──
   pane?: { title: string; active: boolean; onActivate: () => void; refreshSignal: number; onSelChange: (paths: string[], root: string) => void
@@ -119,6 +119,9 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
   const errOf = (e: unknown) => { const m = errMsg(e); if (m.includes(SUDO_NEED_PW)) { setSudoAsk(true); return m.replace(SUDO_NEED_PW, '') } return m }
   const denied = (m?: string) => !!m && isRemote && !sudoMode && !winHost && /没有权限|Permission denied|EACCES/i.test(m)   // i18n-ignore 匹配报错文本
   const [root, setRoot] = useState(rootPath ?? '/')
+  // 抽屉是常驻挂载的（收起只隐藏）：rootPath 变了（切会话 / 切终端 / 重新打开）要把 root 跟过去，
+  // 否则会一直显示上一个上下文加载出来的目录
+  useEffect(() => { if (rootPath) setRoot(rootPath) }, [rootPath])
   const [hist, setHist] = useState<{ list: string[]; i: number }>(() => ({ list: [rootPath ?? '/'], i: 0 }))
   const [children, setChildren] = useState<Record<string, DirEntry[]>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})   // 列目录失败的原因（按目录），显示在该目录下并可重试
@@ -134,7 +137,13 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
   const [confirmDel, setConfirmDel] = useState<{ paths: string[]; plan: DeletePlan } | null>(null)
   const [chmodFor, setChmodFor] = useState<{ paths: string[]; mode: number; anyDir: boolean } | null>(null)
   const [editing, setEditing] = useState<{ path: string; edit: boolean } | null>(null)   // 正在打开的文件：edit=true 直接进编辑模式（右键「编辑文件」），否则默认只读查看
-  const openFile = (p: string) => { if (onOpenFile) onOpenFile(scope, p); else setEditing({ path: p, edit: false }) }   // 终端区走文件 tab，其他场景退回弹窗
+  // 双击：能编辑的文本 / 代码 / 配置直接进编辑模式；图片 / Markdown / CSV / PDF 先预览（可点铅笔切编辑）
+  const PREVIEWABLE = /\.(md|markdown|csv|tsv|pdf|png|jpe?g|gif|webp|bmp|svg)$/i
+  const openFile = (p: string) => {
+    const edit = !PREVIEWABLE.test(p)
+    if (onOpenFile) onOpenFile(scope, p, edit)
+    else setEditing({ path: p, edit })
+  }
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [anchor, setAnchor] = useState<string>()
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -234,8 +243,8 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
   }
   // 上一级：选中刚离开的目录，方便接着往下走
   const goUp = () => { const up = parentPath(root); if (up !== root) goTo(up, root) }
-  // 记住停在的目录（下次打开回到这里）；只记打得开的
-  useEffect(() => { if (memKey && children[root]) setLastDir(memKey, root) }, [memKey, root, !!children[root]])
+  // 记住停在的目录（下次打开回到这里）；只记打得开的。本地 '/' 只是「没取到根」的兜底，不能记（见 validLastDir）
+  useEffect(() => { if (memKey && children[root] && validLastDir(root, isRemote)) setLastDir(memKey, root) }, [memKey, root, !!children[root], isRemote])
   // 外层给的根变了（打开时取到终端 pwd、从别处「定位」过来）：重新开始，不算一步可后退的历史
   useEffect(() => { setHist({ list: [rootPath ?? '/'], i: 0 }); goTo(rootPath ?? '/', undefined, true) }, [rootPath])
   // 刷新：根和所有已展开的目录就地重读（不清空，避免闪「加载中」、不丢展开状态）
@@ -892,8 +901,8 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
             const e = menu.entry
             return (
               <>
-                {!e.isDir && <MI onClick={() => { if (onOpenFile) onOpenFile(scope, e.path); else setEditing({ path: e.path, edit: false }) }}>{tr('查看文件')}</MI>}
-                {!e.isDir && <MI onClick={() => { if (onOpenFile) onOpenFile(scope, e.path); else setEditing({ path: e.path, edit: true }) }} kbd="Enter">{tr('编辑文件')}</MI>}
+                {!e.isDir && <MI onClick={() => { if (onOpenFile) onOpenFile(scope, e.path, false); else setEditing({ path: e.path, edit: false }) }}>{tr('查看文件')}</MI>}
+                {!e.isDir && <MI onClick={() => { if (onOpenFile) onOpenFile(scope, e.path, true); else setEditing({ path: e.path, edit: true }) }} kbd="Enter">{tr('编辑文件')}</MI>}
                 {isRemote && !e.isDir && <MI onClick={() => editExternal(e.path)}>{tr('用本地编辑器打开')}</MI>}
                 {isRemote && !winHost && !e.isDir && <MI onClick={() => { openLogViewer(scopeKey, { kind: 'file', path: e.path }); onClose() }}>{tr('实时查看（tail -f）')}</MI>}
                 {!isRemote && !e.isDir && <MI onClick={() => client.fs.openLocal(e.path)}>{tr('用系统程序打开')}</MI>}

@@ -1,5 +1,5 @@
 // 用量统计弹窗的纯逻辑（可测）：菜单定义、补零的每日序列、排序、占比（尾部并入「其它」）、打开弹窗的窗口事件
-import { dayKey, rangeStart, tk, type UsageSummary, type UsageTotals } from '@lingshell/shared'
+import { dayKey, rangeStart, tk, totalTokens, type ModelDayTotals, type UsageSummary, type UsageTotals } from '@lingshell/shared'
 
 export type UsageView = 'overview' | 'daily' | 'source' | 'session' | 'model' | 'prices'
 export const USAGE_VIEWS: { id: UsageView; label: string }[] = [
@@ -50,4 +50,44 @@ export function shares<T extends { label: string; value: number }>(items: T[], t
   const out: { label: string; value: number; ratio: number; item?: T }[] = head.map((x) => ({ label: x.label, value: x.value, ratio: x.value / sum, item: x }))
   if (rest > 0) out.push({ label: tk('其它'), value: rest, ratio: rest / sum })   // 显示处 tr()
   return out
+}
+
+// ── 按模型：每日折线图 ──
+// tokens / 输出 / 请求数直接按天累加；输出速率 = 当天该模型的 output ÷ 带耗时记录的 ms 合计（tok/s）。
+// 速率只统计记了 ms 的请求：早期版本没记耗时，那天就没有点（null，线断开），不能当 0 画。
+export type ModelMetric = 'tokens' | 'output' | 'requests' | 'rate'
+export const MODEL_METRICS: { id: ModelMetric; label: string }[] = [
+  { id: 'tokens', label: tk('tokens 合计') }, { id: 'output', label: tk('输出 tokens') },
+  { id: 'requests', label: tk('请求数') }, { id: 'rate', label: tk('输出速率') },
+]
+
+export interface ModelSeriesRow {
+  key: string                  // provider + model，线用
+  label: string                // 模型名（图例）
+  points: (number | null)[]    // 与 days 一一对应；null = 那天没有可算的数据（速率）
+  total: number                // 范围内的合计（速率不加总，恒 0）
+}
+
+/** 把「模型 × 日」摊成折线序列：天数轴与「按日趋势」一致（补零），只画 tokens 最多的 top 个模型 */
+export function modelSeries(sum: UsageSummary, metric: ModelMetric, options: { top?: number; now?: Date } = {}): { days: string[]; rows: ModelSeriesRow[] } {
+  const { top = 8, now = new Date() } = options
+  const days = fillDays(sum, now).map((d) => d.day)
+  const byModel = new Map<string, Map<string, ModelDayTotals>>()
+  for (const md of sum.modelDays ?? []) {
+    const k = `${md.provider}\n${md.model}`
+    const m = byModel.get(k) ?? byModel.set(k, new Map()).get(k)!
+    m.set(md.day, md)
+  }
+  const rows = sum.models.slice(0, top).map((p): ModelSeriesRow => {
+    const byDay = byModel.get(`${p.provider}\n${p.model}`)
+    const points = days.map((d): number | null => {
+      const md = byDay?.get(d)
+      if (metric === 'rate') return md && md.msReqs > 0 && md.ms > 0 ? (md.output / md.ms) * 1000 : null
+      if (!md) return 0
+      return metric === 'tokens' ? totalTokens(md) : metric === 'output' ? md.output : md.requests
+    })
+    const total = metric === 'rate' ? 0 : metric === 'tokens' ? totalTokens(p) : metric === 'output' ? p.output : p.requests
+    return { key: `${p.provider}\n${p.model}`, label: p.model, points, total }
+  })
+  return { days, rows }
 }

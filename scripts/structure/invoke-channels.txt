@@ -304,6 +304,7 @@ mobile:revoke
 mobile:revokeAll
 mobile:setEnabled
 mobile:status
+modelProfiles:list
 modelProfiles:test
 portForward:deleteSaved
 portForward:list
