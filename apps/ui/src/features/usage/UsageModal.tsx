@@ -7,8 +7,8 @@ import { USAGE_RANGES, PROVIDERS, cacheHitRate, fmtTokens, fmtCost, totalTokens,
 import { client } from '../../client/index.js'
 import { cn } from '../../lib/cn.js'
 import { HelpTip, BTN2 } from '../../components/ui/form.js'
-import { USAGE_VIEWS, USAGE_OPEN_EVENT, SOURCES, fillDays, shares, type UsageView } from './usageData.js'
-import { DailyChart, Donut, BarList, SortTable, totalsCols, PALETTE, type Col } from './charts.js'
+import { USAGE_VIEWS, USAGE_OPEN_EVENT, SOURCES, fillDays, shares, modelSeries, MODEL_METRICS, type UsageView, type ModelMetric } from './usageData.js'
+import { DailyChart, LineChart, Donut, BarList, SortTable, totalsCols, PALETTE, type Col } from './charts.js'
 import { PriceEditor, errText } from './PriceEditor.js'
 import { usageDigest } from '@lingshell/shared'
 import { askAiChip } from '../../lib/askAi.js'
@@ -244,6 +244,10 @@ function SessionView({ sum, titles, onOpenSession }: { sum: UsageSummary; titles
 }
 
 function ModelView({ sum }: { sum: UsageSummary }) {
+  const [metric, setMetric] = useState<ModelMetric>('tokens')
+  const { days, rows } = modelSeries(sum, metric)
+  const hasRate = rows.some((r) => r.points.some((v) => v !== null))
+  const fmt = (n: number) => (metric === 'rate' ? `${n.toFixed(1)} tok/s` : metric === 'requests' ? tr('{n} 次', { n }) : fmtTokens(n))
   const cols: Col<ModelRow>[] = [
     { key: 'model', label: tr('模型'), left: true, sort: (r) => r.model, render: (r) => <span className="inline-block max-w-[200px] truncate align-bottom" title={r.model}>{r.model}</span> },
     { key: 'provider', label: tr('提供商'), left: true, sort: (r) => providerLabel(r.provider), render: (r) => <span className="text-[var(--color-text-secondary)]">{providerLabel(r.provider)}</span> },
@@ -252,6 +256,18 @@ function ModelView({ sum }: { sum: UsageSummary }) {
   if (!sum.models.length) return <Card title={tr('模型占比')}><Empty /></Card>
   return (
     <>
+      <Card title={tr('模型每日趋势')} tip={tr('按天展示各模型的用量，只画 tokens 最多的 8 个模型。输出速率 = 当天的输出 tokens ÷ 请求耗时，只统计记了耗时的请求（早期版本的记录没有耗时）。')}>
+        <div className="mb-2 flex flex-wrap items-center gap-1">
+          {MODEL_METRICS.map((m) => (
+            <button key={m.id} data-model-metric={m.id} onClick={() => setMetric(m.id)}
+              className={cn('rounded px-2 py-0.5 text-[11px]', metric === m.id ? 'bg-[var(--color-bg-raised)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]')}>{tr(m.label)}</button>
+          ))}
+          {metric === 'rate' && !hasRate && (
+            <span className="ml-1 text-[11px] text-[var(--color-text-muted)]">{tr('这个范围里没有带耗时的记录，暂时画不出速率（早期版本没记耗时，新请求会开始记录）')}</span>
+          )}
+        </div>
+        {rows.length ? <LineChart days={days} series={rows.map((r, i) => ({ ...r, color: PALETTE[i % 5] }))} fmt={fmt} /> : <Empty />}
+      </Card>
       <Card title={tr('模型占比（tokens）')}>
         <Donut items={modelShares(sum)} total={fmtTokens(totalTokens(sum.totals))} />
       </Card>

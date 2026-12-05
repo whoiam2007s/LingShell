@@ -83,6 +83,8 @@ export interface AiApi {
   // 会话级切换模型：setSessionModel 空闲时立即生效、回合进行中返回 pending（下一回合生效）；profileId 空 = 跟随默认配置
   modelProfiles: {
     test(profile: import('../types.js').ModelProfile): Promise<import('../types.js').ModelTestResult>
+    // 「获取可用列表」：只读模型列表（GET {地址}/models，404/405 再试 /v1/models），不发对话请求
+    list(input: { id?: string; keyFrom?: string; provider: string; baseUrl: string; protocol?: import('../types.js').ModelProtocol; apiKey?: string }): Promise<import('../types.js').ModelTestResult>
     sessionModel(sessionId: string): Promise<{ profileId?: string; pending: boolean }>
     setSessionModel(sessionId: string, profileId?: string): Promise<{ pending: boolean }>
     // 会话级思考深度：只影响本会话（不动模型配置里的默认值）；回合进行中改会在下一回合生效。

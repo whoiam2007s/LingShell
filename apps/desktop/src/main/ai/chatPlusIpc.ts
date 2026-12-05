@@ -7,7 +7,7 @@ const ASK_TIMEOUT_MS = 10 * 60_000
 
 export interface AskBrokerDeps {
   send(ev: AppEvent): void
-  notify?(title: string, body: string): void
+  notify?(title: string, body: string, sessionId?: string): void
   sessionTitle(id: string): string
   unattended(sessionId: string): boolean
   timeoutMs?: number
@@ -35,7 +35,7 @@ export function createAskBroker(d: AskBrokerDeps) {
         signal?.addEventListener('abort', onAbort, { once: true })
         pending.set(askId, { req, done: finish })
         d.send({ type: 'ask:request', askId, deadlineMs: ms, ...req })
-        d.notify?.(tr('「{title}」AI 在等你选择', { title: d.sessionTitle(req.sessionId) }), req.question)
+        d.notify?.(tr('「{title}」AI 在等你选择', { title: d.sessionTitle(req.sessionId) }), req.question, req.sessionId)
       })
     },
     /** 界面回答：answer 为 null 或全空 = 跳过。已超时 / 已答过的忽略（幂等） */

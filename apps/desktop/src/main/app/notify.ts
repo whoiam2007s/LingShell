@@ -16,9 +16,9 @@ export function userWatching(win: BrowserWindow): boolean {
   return !win.isDestroyed() && win.isFocused() && !win.isMinimized() && win.isVisible()
 }
 
-export function notifyIfUnfocused(win: BrowserWindow, title: string, body: string): void {
+export function notifyIfUnfocused(win: BrowserWindow, title: string, body: string, onClick?: () => void): void {
   if (userWatching(win) && !isLocked()) return   // 锁定界面也算「没人在看内容」：照常提醒（notify 内部会换成通用文案）
-  notify(win, title, body)
+  notify(win, title, body, onClick)
 }
 
 // 同一内容短时间内只弹一次：一轮里多个授权 / 多条告警命中不会刷出一串相同通知

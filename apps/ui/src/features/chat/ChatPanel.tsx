@@ -5,7 +5,6 @@ import { useConversation, type ContextState, type ConvItem, type SessionPhase, t
 import { SessionFlowDrawer } from './SessionFlowDrawer.js'
 import { groupTurns, windowStart, type Turn } from './groupTurns.js'
 import { onOpenPathPreview } from '../../lib/chatBus.js'
-import { FileEditor } from '../explorer/index.js'
 import { MessageItem, MsgActionsContext, MarkdownBody, type MsgActions } from './items/MessageItem.js'
 import { ToolSessionContext } from '../auth/index.js'
 import { ReasoningItem } from './items/ReasoningItem.js'
@@ -41,7 +40,7 @@ import { PlanStepBar } from './PlanStepBar.js'
 import { WorkDirPicker } from './WorkDirPicker.js'
 import { UsageStrip } from './UsageStrip.js'
 import { compactErrorText } from './compactError.js'
-import { useModelProfiles, profileOf } from '../../lib/modelProfiles.js'
+import { useModelProfiles, profileOf, displayNameOf } from '../../lib/modelProfiles.js'
 import { logger } from '../../lib/logger.js'
 import { AttachmentChips } from './AttachmentChips.js'
 import { useAttachments } from './useAttachments.js'
@@ -111,8 +110,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   const taRef = useRef<HTMLTextAreaElement>(null)
   // 会话流程图弹窗（标题栏「⋯」→ 会话流程图）
   const [flowOpen, setFlowOpen] = useState(false)
-  // 对话里点文件路径 → 弹原生预览（本地文件；不支持的格式在预览里可「用系统程序打开」）
-  const [peekPath, setPeekPath] = useState<string>()
+  // 对话里点文件路径 → 在终端区打开文件 tab（不再弹窗）
   const [peekNote, setPeekNote] = useState('')
   const peekTimer = useRef<number | undefined>(undefined)
   const flashPeek = (msg: string) => { setPeekNote(msg); window.clearTimeout(peekTimer.current); peekTimer.current = window.setTimeout(() => setPeekNote(''), 2600) }
@@ -124,12 +122,15 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
       : p
     // 只支持本地文件：会话可以同时对多台主机干活，文本里的路径没有主机归属，
     // 远端路径（/etc/nginx/nginx.conf 这类）在这里点不开，提示里说明白别让人以为坏了。
-    // 不存在也别弹窗：消息里的示例路径、还没创建的文件很常见，弹个错误框很吵
+    // 不存在也别弹窗：消息里的示例路径、还没创建的文件很常见，弹个错误框很吵。
+    // 可编辑的文本 / 代码 / 配置直接进编辑模式；图片 / Markdown / CSV / PDF 先预览。
+    const preview = /\.(md|markdown|csv|tsv|pdf|png|jpe?g|gif|webp|bmp|svg)$/i.test(abs)
+    const open = () => { window.dispatchEvent(new CustomEvent('lingshell:open-file', { detail: { scope: 'local', path: abs, edit: !preview } })) }
     void client.fs.stats('local', [abs]).then((s) => {
-      if (s.files > 0) setPeekPath(abs)
+      if (s.files > 0) open()
       else if (s.dirs > 0) flashPeek(tr('这是目录，用资源管理器打开：{p}', { p: abs }))
       else flashPeek(tr('本地没有这个文件（远端主机上的文件请在终端里查看）：{p}', { p: abs }))
-    }).catch(() => setPeekPath(abs))
+    }).catch(open)
   }), [workDir])
   // 流程图里展开子代理用：打开时拉一次这个会话派过的子代理（与导出会话同源）
   const [flowSubs, setFlowSubs] = useState<SubagentView[]>([])
@@ -816,7 +817,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   const compactHintNode = showCompactHint ? (
     <div data-compact-hint className="mx-3 mb-1 flex items-center gap-2 rounded-md border border-[color:color-mix(in_srgb,var(--color-warn)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-warn)_10%,transparent)] px-2 py-1 text-[11.5px]">
       <span className="min-w-0 flex-1 text-[var(--color-text-secondary)]">{tr('上下文已用 {used}%，到 {at}% 会自动压缩。', { used: usedPct, at: compactAtPct })}</span>
-      <button onClick={() => { setCompactHintOff(activeSessionId); void client.agent.compact(activeSessionId).catch(() => {}) }} disabled={busy}
+      <button onClick={() => { setCompactHintOff(activeSessionId); dismissContextPrompt(); void client.agent.compact(activeSessionId).catch(() => {}) }} disabled={busy}
         className="shrink-0 rounded bg-[var(--color-accent)] px-2 py-0.5 text-[11px] text-[var(--color-bg-base)] disabled:opacity-40">{tr('立即压缩')}</button>
       <button onClick={() => setCompactHintOff(activeSessionId)} title={tr('本会话不再提示')}
         className="shrink-0 text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text-primary)]"><X className="h-3 w-3" /></button>
@@ -887,8 +888,8 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
           title={sessionTitle} subagents={flowSubs} onClose={() => setFlowOpen(false)} />
       )}
 
-      {/* 点对话里的文件路径 → 原生预览（本地文件；图片/md/csv/pdf 在应用内看，其它可「用系统程序打开」） */}
-      {peekPath && <FileEditor scope="local" path={peekPath} onClose={() => setPeekPath(undefined)} />}
+      {/* 点对话里的文件路径 → 在终端区打开文件 tab（可编辑的进编辑模式，图片/md/csv/pdf 先预览） */}
+
       {peekNote && (
         <div className="pointer-events-none fixed left-1/2 top-14 z-[70] -translate-x-1/2 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] px-3 py-1.5 text-[12px] text-[var(--color-text-secondary)] shadow-lg">
           {peekNote}
@@ -1011,7 +1012,7 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
             thinking={thinkLevel} note={models.note} onPick={models.onPick} onPickThinking={pickThinking} onManage={models.onManage}
             onViewUsage={() => openUsagePanel()} />
           : null}
-        usage={activeSessionId ? <UsageChip sessionId={activeSessionId} usage={usage} stats={stats ?? lastStats ?? undefined} busy={busy} /> : null}
+        usage={activeSessionId ? <UsageChip sessionId={activeSessionId} usage={usage} stats={stats ?? lastStats ?? undefined} busy={busy} onCompact={dismissContextPrompt} /> : null}
         mode={activeSessionId ? <ModeChip mode={execMode} onPick={pickExecMode} onTogglePreview={() => preview.set(!preview.on)} /> : null}
       />
       {/* `!命令` 的确认：与撰写栏 / 终端粘贴同一个确认框（危险行标红、隐藏字符显示占位） */}
@@ -1305,7 +1306,7 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
 // 本会话累计 tokens（用量统计）：每次请求后 contextUsage 变 → 重新取一次；改了单价也重取（花费跟着变）
 // 头部用量小标签：「本会话累计 tokens · 上下文进度条 %」合成一个，悬停看明细，点击立即压缩上下文。
 // 累计 tokens 每次请求后（contextUsage 变）重取；改了单价也重取（花费跟着变）
-function UsageChip({ sessionId, usage, stats, busy }: { sessionId: string; usage?: { inputTokens: number; limit: number; window?: number; compactAt?: number }; stats?: TurnStats; busy?: boolean }) {
+function UsageChip({ sessionId, usage, stats, busy, onCompact }: { sessionId: string; usage?: { inputTokens: number; limit: number; window?: number; compactAt?: number }; stats?: TurnStats; busy?: boolean; onCompact?: () => void }) {
   const [t, setT] = useState<(UsageTotals & { currency: UsageCurrency }) | null>(null)
   const [priceTick, setPriceTick] = useState(0)
   // 点击标签 = 立即压缩上下文（会话空闲时才有意义；忙时 dsh 会报 busy）
@@ -1316,6 +1317,7 @@ function UsageChip({ sessionId, usage, stats, busy }: { sessionId: string; usage
     if (compacting) return
     // 本轮还在跑：控制器会排队等它结束，但界面只剩一个转圈、看不到任何解释 —— 直接让人等完再点
     if (busy) { setNote({ ok: false, text: tr('本轮还在跑，等结束再点一次压缩') }); return }
+    onCompact?.()   // 手动压缩：收起「正在自动压缩」提示条
     setCompacting(true)
     setNote({ ok: true, text: tr('正在压缩上下文…') })
     client.agent.compact(sessionId).then(
@@ -1393,7 +1395,8 @@ function useSessionModel(sessionId: string, busy: boolean, onManage?: () => void
   useEffect(() => { setNote(undefined) }, [sessionId])
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(undefined), 4000); return () => clearTimeout(t) }, [note])
   const onPick = (id: string) => {
-    const name = mp.profiles.find((p) => p.id === id)?.name ?? id
+    const picked = mp.profiles.find((p) => p.id === id)
+    const name = picked ? displayNameOf(picked) : id
     client.modelProfiles.setSessionModel(sessionId, id)
       .then((r) => {
         setSt({ profileId: id, pending: r.pending }); setNote({ ok: true, text: r.pending ? tr('本回合结束后改用「{name}」', { name }) : tr('已切换到「{name}」', { name }) })

@@ -1,7 +1,7 @@
 // 测试连接：本机回环假服务（node:http），不请求任何真实服务
 import { describe, it, expect, afterAll } from 'vitest'
 import { createServer, type Server } from 'node:http'
-import { testModelConnection, registerModelProfiles } from './modelProfilesIpc.js'
+import { testModelConnection, listModelIds, registerModelProfiles } from './modelProfilesIpc.js'
 
 const seen: { url: string; auth: string; body: string }[] = []
 // /models：带 nomodels 的路径回 404（端点不提供模型列表）；Bearer bad 回 401；/chat/completions 回 200（或 model=bad 时 400）
@@ -23,6 +23,8 @@ const server: Server = createServer((req, res) => {
     }
     if (req.url?.endsWith('/models')) {
       if (req.url.includes('nomodels')) { res.writeHead(404); return res.end('{}') }
+      // v1only：只有 /v1/models 有列表，/models 回 404（验证回退）
+      if (req.url.includes('v1only') && !req.url.endsWith('/v1/models')) { res.writeHead(404); return res.end('{}') }
       return res.end(JSON.stringify({ data: [{ id: 'm1' }, { id: 'm2' }] }))
     }
     // OpenAI Responses：/noresponses 下回 404（端点不支持该协议）；其余回一个最小 Responses 结构
@@ -39,9 +41,10 @@ const base = new Promise<string>((r) => server.listen(0, '127.0.0.1', () => r(`h
 afterAll(() => { server.close() })
 
 describe('testModelConnection', () => {
-  it('模型列表里有：通过；没有：通过但提示核对模型 id', async () => {
+  it('模型列表里有：通过并带回模型列表；没有：通过但提示核对模型 id', async () => {
     const b = await base
-    expect(await testModelConnection({ provider: 'openai-compatible', model: 'm1', baseUrl: `${b}/v1/`, apiKey: 'sk-ok' })).toMatchObject({ ok: true })
+    const ok = await testModelConnection({ provider: 'openai-compatible', model: 'm1', baseUrl: `${b}/v1/`, apiKey: 'sk-ok' })
+    expect(ok).toMatchObject({ ok: true, models: ['m1', 'm2'] })
     expect(seen.at(-1)).toMatchObject({ url: '/v1/models', auth: 'Bearer sk-ok' })
     const r = await testModelConnection({ provider: 'openai-compatible', model: 'zzz', baseUrl: b, apiKey: 'sk-ok' })
     expect(r.ok).toBe(true)
@@ -104,7 +107,8 @@ describe('testModelConnection：Anthropic Messages 协议', () => {
     const fake = (async (u: string) => { urls.push(String(u)); return new Response(JSON.stringify({ data: [] })) }) as unknown as typeof fetch
     await testModelConnection({ provider: 'deepseek', model: 'm', baseUrl: 'https://api.deepseek.com/anthropic', apiKey: 'k', protocol: 'openai' }, fake)
     await testModelConnection({ provider: 'deepseek', model: 'm', baseUrl: '', apiKey: 'k' }, fake)
-    expect(urls).toEqual(['https://api.deepseek.com/models', 'https://api.deepseek.com/anthropic/v1/messages'])
+    // anthropic 分支会先顺带读 /v1/models（读不到不影响结论），再 POST 极小请求
+    expect(urls).toEqual(['https://api.deepseek.com/models', 'https://api.deepseek.com/anthropic/v1/models', 'https://api.deepseek.com/anthropic/v1/messages'])
   })
   it('非 DeepSeek 提供商选 anthropic 就按 Messages 协议测（三种协议一律放开）', async () => {
     const b = await base
@@ -135,6 +139,32 @@ describe('testModelConnection：OpenAI Responses 协议', () => {
     expect(seen.at(-1)!.url).toBe('/nomodels/chat/completions')
     expect(await testModelConnection({ provider: 'anthropic', model: 'claude', baseUrl: `${b}/am`, apiKey: 'sk-ok', protocol: 'openai-responses' })).toMatchObject({ ok: true })
     expect(seen.at(-1)!.url).toBe('/am/models')   // 协议一律放开：选了 Responses 就按 Responses 测（不再强制回 Messages）
+  })
+})
+
+describe('listModelIds（获取可用列表）', () => {
+  it('用表单地址原样拼 /models，返回模型 id 列表（不发对话请求）', async () => {
+    const b = await base
+    const before = seen.length
+    const r = await listModelIds({ provider: 'openai-compatible', baseUrl: `${b}/v1/`, apiKey: 'sk-ok' })
+    expect(r).toMatchObject({ ok: true, models: ['m1', 'm2'] })
+    expect(seen.length).toBe(before + 1)   // 只有一次列表请求
+    expect(seen.at(-1)).toMatchObject({ url: '/v1/models', auth: 'Bearer sk-ok', body: '' })
+  })
+  it('/models 404 时回退 /v1/models（Anthropic 风格端点）', async () => {
+    const b = await base
+    const r = await listModelIds({ provider: 'openai-compatible', baseUrl: `${b}/v1only`, apiKey: 'sk-ok' })
+    expect(r.models).toEqual(['m1', 'm2'])
+    expect(seen.slice(-2).map((x) => x.url)).toEqual(['/v1only/models', '/v1only/v1/models'])
+  })
+  it('Key 错：认证失败；两条路径都没列表：提示没有模型列表', async () => {
+    const b = await base
+    const r = await listModelIds({ provider: 'openai-compatible', baseUrl: b, apiKey: 'sk-bad' })
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('认证失败')
+    const n = await listModelIds({ provider: 'openai-compatible', baseUrl: `${b}/nomodels`, apiKey: 'sk-ok' })
+    expect(n).toMatchObject({ ok: false, protocolMismatch: true })
+    expect(n.error).toContain('没有模型列表')
   })
 })
 

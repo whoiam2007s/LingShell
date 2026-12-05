@@ -50,6 +50,17 @@ export interface UsageSummary {
   sessions: (UsageTotals & { sessionId: string; unattended: boolean })[]   // 按 tokens 降序，最多 topN
   models: (UsageTotals & { provider: string; model: string })[]   // 按 tokens 降序
   bySource: { chat: UsageTotals; inspection: UsageTotals; other: UsageTotals }
+  /** 模型 × 日（只含出现过的组合），折线图用；ms / msReqs 只累计带耗时记录的请求（旧记录没有 ms） */
+  modelDays: ModelDayTotals[]
+}
+
+/** 模型 × 日的一格：输出速率 = ms 累计里的 output / ms */
+export interface ModelDayTotals extends UsageTotals {
+  provider: string
+  model: string
+  day: string
+  ms: number        // 带耗时记录的累计毫秒
+  msReqs: number    // 带耗时记录的请求数（0 = 这一天没有可算速率的数据）
 }
 
 const emptyTotals = (): UsageTotals => ({ requests: 0, input: 0, cacheRead: 0, output: 0, unpriced: 0 })
@@ -99,6 +110,7 @@ export function summarizeUsage(records: UsageRecord[], prices: UsagePrices, rang
   const days = new Map<string, UsageTotals & { day: string }>()
   const sessions = new Map<string, UsageTotals & { sessionId: string; unattended: boolean }>()
   const models = new Map<string, UsageTotals & { provider: string; model: string }>()
+  const modelDays = new Map<string, ModelDayTotals>()
   const bySource = { chat: emptyTotals(), inspection: emptyTotals(), other: emptyTotals() }
   for (const r of records) {
     if (from && Date.parse(r.at) < from) continue
@@ -108,6 +120,11 @@ export function summarizeUsage(records: UsageRecord[], prices: UsagePrices, rang
     add(days.get(d) ?? days.set(d, { ...emptyTotals(), day: d }).get(d)!, r, cost)
     const mk = `${r.provider}\n${r.model}`
     add(models.get(mk) ?? models.set(mk, { ...emptyTotals(), provider: r.provider, model: r.model }).get(mk)!, r, cost)
+    // 模型 × 日：折线图的数据；ms 只累计带耗时的请求（老版本记录没有 ms，不能当 0 算）
+    const mdKey = `${mk}\n${d}`
+    const md = modelDays.get(mdKey) ?? modelDays.set(mdKey, { ...emptyTotals(), provider: r.provider, model: r.model, day: d, ms: 0, msReqs: 0 }).get(mdKey)!
+    add(md, r, cost)
+    if (r.ms && r.ms > 0) { md.ms += r.ms; md.msReqs++ }
     add(!r.sessionId ? bySource.other : r.unattended ? bySource.inspection : bySource.chat, r, cost)
     if (r.sessionId) {
       const s = sessions.get(r.sessionId) ?? sessions.set(r.sessionId, { ...emptyTotals(), sessionId: r.sessionId, unattended: !!r.unattended }).get(r.sessionId)!
@@ -120,6 +137,7 @@ export function summarizeUsage(records: UsageRecord[], prices: UsagePrices, rang
     sessions: [...sessions.values()].sort(byTokens).slice(0, topN),
     models: [...models.values()].sort(byTokens),
     bySource,
+    modelDays: [...modelDays.values()].sort((a, b) => a.model.localeCompare(b.model) || a.day.localeCompare(b.day)),
   }
 }
 

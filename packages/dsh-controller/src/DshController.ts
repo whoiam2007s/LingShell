@@ -199,6 +199,7 @@ interface Live {
   lastUsed: number        // 最近使用时间（LRU 释放用）
   turning: boolean        // 有一轮正在跑
   compacting?: boolean    // 正在（自动）压缩：手动压缩要避开，否则引擎会判 busy / surface changed
+  manualCompacting?: boolean  // 手动压缩进行中：界面已经点了压缩，不再弹「正在自动压缩」提示条
   turn?: unknown          // 正在跑的 dsh 轮次（turn/start 记、turn/end 清）：执行记录据此标 turnId（按回合撤销）
   reqFirstAt?: number     // 本次模型请求首个输出增量的到达时间（未用；保留给 TTFT）
   reqStartAt?: number     // 本次模型请求开始时间（step/start）—— 速率的分母
@@ -1664,7 +1665,11 @@ export class DshController {
     if (ev.type === 'step/start') { s.steps++; s.reqStartAt = Date.now(); s.reqFirstAt = undefined; s.thinkChars = 0; if (live) this.maybeSuggestReset(id, s) }
     else if (ev.type === 'turn/start') { s.reqStartAt = Date.now(); s.reqFirstAt = undefined }
     else if (ev.type === 'turn/end') { s.reqStartAt = undefined; s.reqFirstAt = undefined }
-    else if (ev.type === 'compaction/start' && live) { s.compacting = true; this.emit({ type: 'agent:contextCompacting', sessionId: id }) }
+    else if (ev.type === 'compaction/start' && live) {
+      s.compacting = true
+      // 手动压缩是用户自己点的，界面已有「正在压缩上下文…」，不再弹「正在自动压缩…」那条提示
+      if (!s.manualCompacting) this.emit({ type: 'agent:contextCompacting', sessionId: id })
+    }
     else if (ev.type === 'compaction/summary') s.lastSummary = textBlocks(ev.data?.summary) || s.lastSummary
     else if (ev.type === 'compaction/end') {
       s.compacting = false
@@ -2348,6 +2353,7 @@ export class DshController {
     // 这里提前拦下并说清楚原因，免得用户对着看不懂的报错反复点。
     if (live.ctxTokens > 0 && live.ctxTokens < 8_000)
       throw new Error(tr('上下文还很短（约 {n}K tokens），不用压缩', { n: Math.max(1, Math.round(live.ctxTokens / 1000)) }))
+    live.manualCompacting = true
     try {
       const out = await engine.compactNow(live.handle.agent as any, new AbortController().signal)
       return !!out
@@ -2355,6 +2361,8 @@ export class DshController {
       // 失败原因原样抛给界面（界面负责翻译），同时留一条 warn 日志便于排查
       this.cfg.log?.('warn', 'manual compaction failed', { sessionId, error: String(e).slice(0, 300) })
       throw e
+    } finally {
+      live.manualCompacting = false
     }
   }
 

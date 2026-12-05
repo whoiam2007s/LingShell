@@ -56,6 +56,7 @@ export function createAiIpc(): AiApi {
     },
     modelProfiles: {
       test: (p) => window.electronAPI.invoke('modelProfiles:test', p) as ReturnType<AppClient['modelProfiles']['test']>,
+      list: (p) => window.electronAPI.invoke('modelProfiles:list', p) as ReturnType<AppClient['modelProfiles']['list']>,
       sessionModel: (sid) => window.electronAPI.invoke('agent:getModel', sid) as ReturnType<AppClient['modelProfiles']['sessionModel']>,
       setSessionModel: (sid, pid) => window.electronAPI.invoke('agent:setModel', sid, pid) as ReturnType<AppClient['modelProfiles']['setSessionModel']>,
       setSessionThinking: (sid, level) => window.electronAPI.invoke('agent:setSessionThinking', sid, level) as ReturnType<AppClient['modelProfiles']['setSessionThinking']>,

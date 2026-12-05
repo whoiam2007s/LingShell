@@ -440,6 +440,10 @@ export interface AppSettings {
 export interface ModelProfile {
   id: string                // 小写字母数字下划线（引擎路由名 / key 环境变量由它派生）
   name: string
+  // 服务分组：同一个服务（= 同一端点 + 同一 Key + 同一协议）下的多个模型共用这些公共设置，
+  // 每个模型仍是独立的一套配置（会话选中的是具体模型）。缺省 = 这条配置独自成一个服务（老数据）。
+  serviceId?: string
+  service?: string          // 服务名（界面分组标题；新建服务时填，如「DeepSeek 官方」）
   provider: ProviderId
   model: string
   baseUrl: string
@@ -580,7 +584,7 @@ export const thinkingIndexOf = (level?: ThinkingLevel): number => {
 export const MODEL_PROFILE_ID_RE = /^[a-z0-9_]{1,40}$/
 // 测试连接的结果：ok=false 时 error 是给人看的原因；warning = 连上了但有需要注意的地方（如模型列表里没有该模型）
 // protocolMismatch = 疑似端点不支持所选协议（404/405/格式不对），界面据此给「改用 OpenAI 兼容并重试」
-export interface ModelTestResult { ok: boolean; error?: string; warning?: string; ms?: number; protocolMismatch?: boolean }
+export interface ModelTestResult { ok: boolean; error?: string; warning?: string; ms?: number; protocolMismatch?: boolean; models?: string[] }
 
 export const DEFAULT_SETTINGS: AppSettings = {
   provider: 'deepseek',

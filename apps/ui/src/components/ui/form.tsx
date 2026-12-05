@@ -68,11 +68,12 @@ export function Section({ title, tip, actions, children, className }: { title?: 
  * 设置行。label 简短（≤ 12 字左右），hint 一句话灰字（可选），tip 是完整说明（问号 hover）。
  * 控件默认靠右；wide=true 时控件另起一行占满（文本框、多行输入、规则列表等）。
  */
-export function Row({ label, hint, tip, children, wide, danger }: { label: React.ReactNode; hint?: React.ReactNode; tip?: React.ReactNode; children?: React.ReactNode; wide?: boolean; danger?: boolean }) {
+export function Row({ label, hint, tip, children, wide, danger, actions }: { label: React.ReactNode; hint?: React.ReactNode; tip?: React.ReactNode; children?: React.ReactNode; wide?: boolean; danger?: boolean; actions?: React.ReactNode }) {
   const head = (
     <div className="min-w-0 flex-1">
       <div className={cn('flex items-center gap-1.5 text-[12.5px]', danger ? 'text-[var(--color-danger)]' : 'text-[var(--color-text-primary)]')}>
         <span>{label}</span>{tip && <HelpTip>{tip}</HelpTip>}
+        {actions && <span className="ml-auto flex shrink-0 items-center gap-1.5">{actions}</span>}
       </div>
       {hint && <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">{hint}</div>}
     </div>

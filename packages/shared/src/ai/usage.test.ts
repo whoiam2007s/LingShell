@@ -54,6 +54,21 @@ describe('usage 计算', () => {
     expect(summarizeUsage(records, PRICES, 'all', NOW).totals.requests).toBe(5)
   })
 
+  it('模型 × 日：按天分格，耗时只累计带 ms 的记录（老记录不参与速率）', () => {
+    const rs = [
+      rec({ at: at(0), model: 'm1', output: 100, ms: 1000 }),
+      rec({ at: at(0, 12), model: 'm1', output: 300, ms: 3000 }),
+      rec({ at: at(0, 13), model: 'm1', output: 50 }),                   // 早期记录：没有耗时
+      rec({ at: at(1), model: 'm2', output: 10, ms: 500 }),
+    ]
+    const s = summarizeUsage(rs, DEFAULT_USAGE_PRICES, '7d', NOW)
+    const today = s.modelDays.find((x) => x.day === '2026-10-13' && x.model === 'm1')!
+    expect(today).toMatchObject({ requests: 3, output: 450, msReqs: 2, ms: 4000 })
+    expect(s.modelDays.map((x) => `${x.model}@${x.day}`)).toEqual(['m1@2026-10-13', 'm2@2026-10-12'])   // 按模型、日期升序
+    // 范围外的记录不进 modelDays，与 totals 口径一致
+    expect(summarizeUsage(rs, DEFAULT_USAGE_PRICES, 'today', NOW).modelDays.some((x) => x.day === '2026-10-12')).toBe(false)
+  })
+
   it('花费只累计已设单价的请求，并记未设单价的次数；全没设 = undefined', () => {
     const s = summarizeUsage(records, PRICES, 'today', NOW)
     expect(s.totals.cost).toBeCloseTo((100 * 2 + 300 * 0.5 + 50 * 8) / 1e6)

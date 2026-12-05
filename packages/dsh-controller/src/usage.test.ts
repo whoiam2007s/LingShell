@@ -56,4 +56,26 @@ describe.skipIf(!hasZstd)('DshController 用量钩子', () => {
     c.track('s4', s4, end(), true)
     expect(s4.ctxTokens).toBe(90_000)            // 计量抛错也不影响压缩本身
   })
+
+  // 手动压缩是用户自己点的（界面已有「正在压缩上下文…」），不该再弹「正在自动压缩…」那条提示
+  it('手动压缩期间不发「正在自动压缩」事件，自动压缩照发', async () => {
+    const { DshController } = await import('./DshController.js')
+    const c = new DshController({} as never) as any
+    const got: unknown[] = []
+    c.onEvent((ev: unknown) => got.push(ev))
+    const mk = () => ({ provider: 'qwen', model: 'qwen-plus', window: 131072, ctxTokens: 0, steps: 0, compactions: 0, handle: { agent: { session: {} } } }) as any
+    const start = { type: 'compaction/start', seq: 1, time: 0 }
+
+    const auto = mk()
+    c.track('auto', auto, start, true)
+    expect(auto.compacting).toBe(true)
+    expect(got).toEqual([{ type: 'agent:contextCompacting', sessionId: 'auto' }])
+
+    got.length = 0
+    const manual = mk()
+    manual.manualCompacting = true
+    c.track('manual', manual, start, true)
+    expect(manual.compacting).toBe(true)          // 仍然记着在压缩（手动压缩要避开）
+    expect(got).toEqual([])                       // 但界面不用再弹提示
+  })
 })

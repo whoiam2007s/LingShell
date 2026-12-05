@@ -9,7 +9,7 @@ const totals = (over: Partial<UsageTotals> = {}): UsageTotals => ({
 const sum = (over: Partial<UsageSummary> = {}): UsageSummary => ({
   range: '7d', currency: 'CNY',
   totals: totals({ requests: 10, input: 1000, cacheRead: 6000, output: 500 }),
-  days: [], sessions: [], models: [],
+  days: [], sessions: [], models: [], modelDays: [],
   bySource: { chat: totals({ requests: 8 }), inspection: totals({ requests: 2 }), other: totals() },
   ...over,
 })

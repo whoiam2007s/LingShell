@@ -301,6 +301,7 @@ mobile.revoke → mobile:revoke
 mobile.revokeAll → mobile:revokeAll
 mobile.setEnabled → mobile:setEnabled
 mobile.status → mobile:status
+modelProfiles.list → modelProfiles:list
 modelProfiles.sessionModel → agent:getModel
 modelProfiles.sessionThinking → agent:sessionThinking
 modelProfiles.setSessionModel → agent:setModel

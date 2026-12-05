@@ -77,7 +77,7 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
       const ev = { type: 'auth:request' as const, approvalId, deadlineMs: APPROVAL_TIMEOUT_MS, ...req }
       pendingCards.set(approvalId, { sid: req.sessionId, ev })
       send(ev)
-      if (sys().notifyDesktop !== false) notifyIfUnfocused(win, tr('「{title}」等待你授权', { title: sessionTitle(req.sessionId) }), req.command ?? (req.needed === 'read' ? tr('读取终端') : tr('写入终端')))
+      if (sys().notifyDesktop !== false) notifyIfUnfocused(win, tr('「{title}」等待你授权', { title: sessionTitle(req.sessionId) }), req.command ?? (req.needed === 'read' ? tr('读取终端') : tr('写入终端')), () => send({ type: 'inspection:openSession', sessionId: req.sessionId }))
     })
   }
 
@@ -108,7 +108,7 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
       const ev = { type: 'plan:request' as const, approvalId, deadlineMs: APPROVAL_TIMEOUT_MS, ...req }
       pendingCards.set(approvalId, { sid: req.sessionId, ev })
       send(ev)
-      if (sys().notifyDesktop !== false) notifyIfUnfocused(win, tr('「{title}」等待你审批计划', { title: sessionTitle(req.sessionId) }), tr('{title}（{n} 步）', { title: req.title, n: req.steps.length }))
+      if (sys().notifyDesktop !== false) notifyIfUnfocused(win, tr('「{title}」等待你审批计划', { title: sessionTitle(req.sessionId) }), tr('{title}（{n} 步）', { title: req.title, n: req.steps.length }), () => send({ type: 'inspection:openSession', sessionId: req.sessionId }))
     })
   }
 
@@ -188,7 +188,7 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
   const fleetOpenUnattended = hostRunner(fleetDeps, true)
 
   // AI 提问卡（ask_user，见 chatPlusIpc.ts）：发卡等回答，超时 / 停止 = 未回答
-  const askBroker = createAskBroker({ send, notify: (t, b) => { if (sys().notifyDesktop !== false) notifyIfUnfocused(win, t, b) }, sessionTitle, unattended: (sid) => unattended.has(sid) })
+  const askBroker = createAskBroker({ send, notify: (t, b, sid) => { if (sys().notifyDesktop !== false) notifyIfUnfocused(win, t, b, sid ? () => send({ type: 'inspection:openSession', sessionId: sid }) : undefined) }, sessionTitle, unattended: (sid) => unattended.has(sid) })
   // Skill 库在下面 registerSkills 里创建（它要接进已建好的 controller），这里先给个持有者：
   // controller 的 configEntities 闭包要用它，调用发生在用户交互之后，那时早已填上
   const skillsRef: { current?: LocalSkills } = {}
