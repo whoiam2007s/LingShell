@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 
 // 仿 VS Code 的竖向活动栏：贴在工作区外侧，放打开侧边面板/工具的图标按钮，省出头部空间
-// relative z-50：抽屉是 z-40（TerminalDrawer / SessionDrawer），活动栏上的弹出菜单必须压在抽屉之上，
-// 否则抽屉开着时点「更多视图」看不到菜单项（菜单被抽屉盖住）。
+// relative z-50：抽屉是 z-40（TerminalDrawer / SessionDrawer），活动栏上的弹出菜单（如终端 tab 的右键菜单）
+// 必须压在抽屉之上，否则抽屉开着时菜单会被盖住。
 export function ActivityBar({ side, children, bottom }: { side: 'left' | 'right'; children: ReactNode; bottom?: ReactNode }) {
   return (
     <div data-activity-bar={side}

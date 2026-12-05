@@ -82,7 +82,6 @@ export function ProcessDrawer({ term, onClose, visible }: { term?: TerminalInfo;
   const askAi = (r: ProcRow) => {
     const chip = procChip(term?.title ?? '', r)
     void askAiChip({ ctx: 'proc', name: chip.name, text: chip.text, question: tr('这个进程是干什么的？占这么多资源正常吗、要不要处理') })
-    onClose()
   }
   const ask = (row: ProcRow, sig: ProcSignal) => { setTyped(''); setConfirm({ row, sig }) }
   const doSignal = () => {

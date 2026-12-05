@@ -6,7 +6,6 @@ import { ConfirmDialog } from '../common/index.js'
 import { Checkbox } from '../../components/ui/Checkbox.js'
 import { dockerSupported, processSupported, portsSupported, tk, tr } from '@lingshell/shared'
 import { trx } from '../../lib/trx.js'
-import { emitPanelOpened, onPanelOpened } from '../../lib/panelBus.js'
 import { PortsDrawer } from './drawers/PortsDrawer.js'
 import { HostCheckDrawer } from '../hostcheck/index.js'
 import { Stethoscope } from 'lucide-react'
@@ -57,7 +56,7 @@ import { ReplayButton, ReplayHost } from './pane/InstantReplay.js'
 import { AlertsDrawer } from './drawers/AlertsDrawer.js'
 import { useAlertHits } from './alertHits.js'
 import { Siren } from 'lucide-react'
-import { MoreViewsButton, isOpsView, opsViewsFor, type OpsView } from '../opsviews/index.js'
+import { HostOpsButtons, isOpsView, opsViewsFor, type OpsView } from '../opsviews/index.js'
 import { DatabaseDrawer } from '../database/index.js'
 import { DiskUsageDrawer } from '../opsviews/index.js'
 import { VscodeRemoteHost } from '../../components/VscodeRemote.js'
@@ -104,9 +103,8 @@ export function TerminalView() {
   const [hosts, setHosts] = useState<HostSummary[]>([])
   // 终端 id → hostId（仅来自「已保存主机」的 SSH 有），用于布局持久化以便重启重连
   const hostIds = useRef<Map<string, string>>(new Map())
-  const [explorerWide, setExplorerWide] = useState(false)   // 资源管理器开着详细信息列时抽屉加宽
   const [dual, setDual] = useState<{ terminalId: string; root: string } | null>(null)   // 双栏文件管理（SSH 终端）
-  const openDual = (id: string) => { setDrawer(null); setDual({ terminalId: id, root: getTermCwd(id) || '/' }) }
+  const openDual = (id: string) => setDual({ terminalId: id, root: getTermCwd(id) || '/' })
   const [drawer, setDrawer] = useState<'history' | 'explorer' | 'docker' | 'processes' | 'ports' | 'hostcheck' | 'systemd' | 'alerts' | 'git' | OpsView | null>(null)
   // 抽屉收起时保留挂载（滚动 / 搜索 / 选中都不丢）；第一次打开才挂载，避免一上来就发一堆请求。
   // 终端 / 主机变了时各抽屉的 key 变化 → 重建，按新终端重置。
@@ -136,9 +134,7 @@ export function TerminalView() {
     return () => window.removeEventListener('lingshell:open-file', onOpen)
   }, [])
   const alertUnread = useAlertHits().unread   // 告警汇总未读数（活动栏角标）
-  // 左右抽屉互斥：右侧打开时广播一声（App 收到会把左侧收起）；左侧打开时这里把自己关掉
-  useEffect(() => { if (drawer) emitPanelOpened('right') }, [drawer])
-  useEffect(() => onPanelOpened((side) => { if (side === 'left') setDrawer(null) }), [])
+  // 左右面板各自独立（都内联占一列，同时开着互不影响）：只有在面板里点关闭、或再点一次活动栏同一个图标才收起
   const opsView = isOpsView(drawer) ? drawer : null   // 「更多视图」里的抽屉
   const [diskPath, setDiskPath] = useState<string | undefined>()   // 磁盘占用抽屉预填的目录（体检「分析占用」/ 资源管理器右键）
   const [uploadPaths, setUploadPaths] = useState<string[] | null>(null)
@@ -556,17 +552,20 @@ export function TerminalView() {
     : activeTerm.detail ? tr('{name}（{detail}）', { name: activeTerm.title, detail: activeTerm.detail }) : activeTerm.title
 
   const dBtn = (k: NonNullable<typeof drawer>) => ({ active: drawer === k, onClick: () => setDrawer((d) => d === k ? null : k) })
-  // 主机视图（体检 / 进程 / 服务 / 容器 / 端口 / 更多）：都依赖当前终端，留在这一列
+  // 主机视图（体检 / 进程 / 服务 / 容器 / 端口 / 磁盘 / 定时任务 / 防火墙 / 服务拓扑 / Kubernetes）：都依赖当前终端，留在这一列
   const sup = (f: (type: TerminalInfo['type'], os: TerminalInfo['os']) => boolean) => !!activeTerm && f(activeTerm.type, activeTerm.os)
   const loc = activeTerm?.type === 'local'   // 本机视图：本地终端也有进程 / 容器 / 端口（看的是本机）
-  const hostViews = [
+  // 右侧活动栏的顺序：① 文件 ② 主机现状 ③ 深度排查 ④ 告警与记录 ⑤ 多机与工具（传输队列固定在最下）
+  // ② 主机现状：连上机器几乎都会看一眼的（体检 / 进程 / 服务 / 容器 / 端口）
+  const statusViews = [
     sup(hostCheckSupported) && <ActBtn key="hc" title={tr('主机体检')} {...dBtn('hostcheck')}><Stethoscope className="h-4 w-4" /></ActBtn>,
     (loc || sup(processSupported)) && <ActBtn key="ps" title={loc ? tr('进程（本机）') : tr('进程')} {...dBtn('processes')}><Cpu className="h-4 w-4" /></ActBtn>,
     sup(systemdSupported) && <ActBtn key="sd" title={tr('服务（systemd）')} {...dBtn('systemd')}><ServerCog className="h-4 w-4" /></ActBtn>,
     (loc || sup(dockerSupported)) && <ActBtn key="dk" title={loc ? tr('容器视图（本机 Docker）') : tr('容器视图（Docker）')} {...dBtn('docker')}><Container className="h-4 w-4" /></ActBtn>,
     (loc || sup(portsSupported)) && <ActBtn key="pt" title={loc ? tr('监听端口（本机：谁占了端口）') : tr('监听端口（转发到本机）')} {...dBtn('ports')}><EthernetPort className="h-4 w-4" /></ActBtn>,
-    opsViewsFor(activeTerm).length > 0 && <MoreViewsButton key="more" term={activeTerm} active={opsView} onPick={(v) => { if (v === 'disk') setDiskPath(undefined); setDrawer(v) }} />,
   ].filter(Boolean)
+  // ③ 深度排查：低频、按需点（磁盘占用 / 定时任务 / 防火墙 / 服务拓扑 / Kubernetes），由 HostOpsButtons 平铺成图标
+  const hasOpsViews = opsViewsFor(activeTerm).length > 0
   // tab 溢出检测：「…」按钮只在真放不下时出现（用 DOM 的 scrollWidth 判断，标题长短变化也算）
   const tabStripRef = useRef<HTMLDivElement>(null)
   const [tabsOverflow, setTabsOverflow] = useState(false)
@@ -589,8 +588,9 @@ export function TerminalView() {
     window.addEventListener('keydown', onKey)
     return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('keydown', onKey) }
   }, [tabListOpen])
+  // relative：传输队列是 absolute inset-x-0 bottom-0，要挂在整个终端区上，而不是只挂在终端那一列
   return (
-    <div data-onboarding="terminal-area" className="flex h-full">
+    <div data-onboarding="terminal-area" className="relative flex h-full">
     <div className="relative flex h-full min-w-0 flex-1 flex-col bg-[var(--color-bg-base)]">
       <div className="flex h-10 shrink-0 items-center border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-1.5">
         {/* tab 列表：横向滚动，隐藏滚动条；tab 不压缩 */}
@@ -840,7 +840,11 @@ export function TerminalView() {
         <QuickCommandBar terms={terms} activeId={activeId} bcast={bcast} lead={<ComposeToggle />} trailing={<HostStatsTags active={activeTerm} />} />
       </div>
       <SshConnectDialog open={sshOpen} onClose={() => setSshOpen(false)} onConnected={onSshConnected} />
-      <TerminalDrawer open={drawer !== null} onClose={() => setDrawer(null)} xwide={drawer === 'database' || drawer === 'k8s'} widthClass={drawer === 'explorer' && explorerWide ? 'w-[560px] max-w-full' : undefined} wide={drawer === 'docker' || drawer === 'processes' || drawer === 'ports' || drawer === 'hostcheck' || drawer === 'systemd' || drawer === 'history' || drawer === 'alerts' || !!opsView}>
+      {/* 日志面板是 absolute 定位，靠这层 relative 容器定位，必须留在终端内容里（宽度也跟着终端列） */}
+      <LogViewerHost terms={terms} />
+    </div>
+    {/* 侧边面板：内联占一列，排在终端与右侧活动栏之间；收起时保留挂载。宽度统一 450（TerminalDrawer 默认值） */}
+    <TerminalDrawer inline open={drawer !== null} onClose={() => setDrawer(null)}>
         {(drawer === 'hostcheck' || drawerSeen.hostcheck) && (
           <div className={drawer === 'hostcheck' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
             <HostCheckDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
@@ -863,7 +867,9 @@ export function TerminalView() {
           </div>
         )}
         {(drawer === 'topology' || drawerSeen.topology) && (
-          <div className={drawer === 'topology' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+          // 这里必须用 hidden（display:none）而不是 invisible：React Flow 给节点挂行内 visibility: visible，
+          // 会覆盖祖先的 visibility:hidden，导致切到别的面板后拓扑图还浮在上面。
+          <div className={drawer === 'topology' ? 'absolute inset-0' : 'absolute inset-0 hidden pointer-events-none'}>
             <TopologyDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
           </div>
         )}
@@ -918,11 +924,10 @@ export function TerminalView() {
                   scope={activeTerm?.type === 'ssh' ? { terminalId: activeId } : 'local'}
                   rootPath={explorerRoot ?? (activeTerm?.type === 'ssh' ? '/' : undefined)}
                   hostKey={activeHostKey}
-                  onWide={setExplorerWide}
                   memKey={`term:${activeId}`}
                   // 在终端中打开：往这个终端发 cd，按 shell 用各自的写法（cmd 跨盘要 /d；WSL 要换成 /mnt/盘符）
                   onOpenDual={activeTerm?.type === 'ssh' ? () => openDual(activeId) : undefined}
-                  onCdHere={(dir) => { client.terminal.write(activeId, cdCommand(dir, activeTerm?.type === 'ssh' ? undefined : activeTerm?.shell ?? 'bash') + '\r').catch(() => {}); setDrawer(null) }}
+                  onCdHere={(dir) => { client.terminal.write(activeId, cdCommand(dir, activeTerm?.type === 'ssh' ? undefined : activeTerm?.shell ?? 'bash') + '\r').catch(() => {}) }}
                   termCwd={cwds[activeId]}
                   onGotoCwd={async () => getTermCwd(activeId) || await client.terminal.pwd(activeId).catch(() => '')}
                   onUpload={activeTerm?.type === 'ssh' ? undefined : setUploadPaths}
@@ -958,10 +963,7 @@ export function TerminalView() {
       <MultiLogDialog />
       <ConnProbeDialog />
       <ApiDebugDialog terms={terms} />
-      <LogViewerHost terms={terms} />
       <ReplayHost />
-      {/* 传输队列：终端区底部抽屉 */}
-      <TransferPanel />
       {dual && (() => { const t = terms.find((x) => x.id === dual.terminalId); return t ? <DualPane key={dual.terminalId} terminalId={dual.terminalId} title={t.title} hostKey={activeHostKey} prod={t.env === 'prod'} remoteRoot={dual.root} onClose={() => setDual(null)} /> : null })()}
       <TableViewerHost />
       {tabMenu && (
@@ -987,10 +989,13 @@ export function TerminalView() {
         <TmuxCloseDialog jobs={tmuxAsk.jobs} unknown={tmuxAsk.unknown} onCancel={() => setTmuxAsk(null)}
           onKill={() => { closeTerm(tmuxAsk.id, 'kill'); setTmuxAsk(null) }} onKeep={() => { closeTerm(tmuxAsk.id, 'keep'); setTmuxAsk(null) }} />
       )}
-    </div>
-    {/* 右侧活动栏：打开侧边面板（抽屉从活动栏左侧滑出）+ 终端工具；依赖活动终端的无终端时隐藏。
-        分四组：文件（资源管理器 / 命令历史 / 表格查看 / Git）→ 主机视图（体检 / 进程 / 服务 / 容器 / 端口 / 更多，仅支持的主机）
-        → 告警与记录（告警 / 日志 / 会话日志 / 即时回放）→ 多机工具（连通性探测 / 批量执行 / 文件比对 / 运维手册 / 部署评审 / 接口调试）；传输固定在最下 */}
+    {/* 传输队列是全局的（不限某个终端），横跨整个终端区：absolute inset-x-0 + 这层容器已是 relative；
+        z-35 盖在侧边面板上，活动栏 z-50 仍压在它上面可点 */}
+    <TransferPanel />
+    {/* 右侧活动栏：打开侧边面板（面板内联在活动栏左侧一列，和终端并排）+ 终端工具；依赖活动终端的无终端时隐藏。
+        五组：① 文件（资源管理器 / 双栏 / 命令历史）② 主机现状（体检 / 进程 / 服务 / 容器 / 端口）
+        → ③ 深度排查（磁盘 / 定时任务 / 防火墙 / 服务拓扑 / Kubernetes）④ 告警与记录（告警 / 日志 / 会话日志 / 即时回放）
+        → ⑤ 多机与工具（连通性探测 / 批量执行 / 文件比对 / 运维手册）；传输队列固定在底部 */}
     {fileActive && fileTab ? (
       <div ref={setFileToolbarEl} className="relative z-50 flex w-[calc(2.25rem*var(--icon-zoom,1))] shrink-0 flex-col items-center gap-1 border-l border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] py-2 [&>button]:h-[var(--act-btn)] [&>button]:w-[var(--act-btn)] [&>button>svg]:h-4 [&>button>svg]:w-4" />
     ) : (
@@ -1000,7 +1005,11 @@ export function TerminalView() {
           <ActBtn title={tr('资源管理器')} {...dBtn('explorer')}><FolderTree className="h-4 w-4" /></ActBtn>
           {activeTerm?.type === 'ssh' && <ActBtn title={tr('双栏文件管理\n左边本机、右边这台服务器，拖过去就上传 / 下载')} onClick={() => openDual(activeId)}><Columns2 className="h-4 w-4" /></ActBtn>}
           <ActBtn title={tr('命令历史')} {...dBtn('history')}><History className="h-4 w-4" /></ActBtn>
-          {hostViews.length > 0 && <><ActSep />{hostViews}</>}
+          {/* ② 主机现状（连上机器几乎都会看） */}
+          {statusViews.length > 0 && <><ActSep />{statusViews}</>}
+          {/* ③ 深度排查（低频、按需点） */}
+          {hasOpsViews && <><ActSep /><HostOpsButtons key="ops" term={activeTerm} active={opsView} onPick={(v) => { if (v === 'disk') setDiskPath(undefined); setDrawer(v) }} /></>}
+          {/* ④ 告警与记录 */}
           <ActSep />
             <ActBtn title={alertUnread ? tr('告警（{n} 条未读）', { n: alertUnread }) : tr('告警：关键字告警命中的行')} {...dBtn('alerts')}>
               <Siren className="h-4 w-4" />
@@ -1011,6 +1020,7 @@ export function TerminalView() {
               <ActBtn title={tr('打开本终端的会话日志')} onClick={() => client.sessionLogs.openTerminal(activeId).catch((e) => setTermError(tr('打开日志失败：{msg}', { msg: errText(e) })))}><FileText className="h-4 w-4" /></ActBtn>
             )}
             {activeTerm && <ReplayButton id={activeTerm.id} />}
+            {/* ⑤ 多机与工具（跨主机的批量动作） */}
             <ActSep />
             <ActBtn title={tr('连通性探测：多台源主机 × 多个目标，测 DNS / TCP / HTTP')} onClick={() => paletteSend({ type: 'connProbe', source: activeTerm?.hostId ? `host:${activeTerm.hostId}` : `term:${activeId}` })}><Radar className="h-4 w-4" /></ActBtn>
             <BatchExecButton />

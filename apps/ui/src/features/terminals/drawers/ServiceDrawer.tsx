@@ -89,9 +89,8 @@ export function ServiceDrawer({ term, onClose }: { term?: TerminalInfo; onClose:
     const text = status?.name === r.name && status.text ? status.text : await client.systemd.status(tid, r.name).catch((e) => tr('（读取 status 失败：{msg}）', { msg: errText(e) }))
     const chip = svcChip(term?.title ?? '', r, text)
     void askAiChip({ ctx: 'svc', name: chip.name, text: chip.text, question: tr('这个服务为什么起不来 / 有哪些隐患？怎么查怎么修') })
-    onClose()
   }
-  const viewLog = (r: SvcRow) => { openLogViewer(tid, { kind: 'journal', unit: r.name }); onClose() }
+  const viewLog = (r: SvcRow) => { openLogViewer(tid, { kind: 'journal', unit: r.name }) }
 
   const header = (
     <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--color-border-subtle)] px-3">

@@ -1291,7 +1291,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     blocks: [
       { p: 'See at a glance which scheduled tasks a Linux host has and when they run, and create new ones from a single sentence. Linux SSH terminals only.' },
       { h: 'Open', steps: [
-        'Switch to an SSH terminal and click "More views" (four-square icon) in the right activity bar → "Scheduled tasks", or search "Scheduled tasks" in the command palette.',
+        'Switch to an SSH terminal and click the "Scheduled tasks" icon (calendar icon) in the right activity bar, or search "Scheduled tasks" in the command palette.',
         'Grouped by source: the current user\'s crontab (editable), root\'s crontab, `/etc/crontab` and `/etc/cron.d/*` (read-only), and finally systemd timers (`systemctl list-timers`).',
         'Each entry is translated into plain language ("Daily at 03:00", "Every 5 minutes", "Weekdays at 09:30", "Monthly on the 1st at 00:00"; forms like `@daily` are recognized too). On the right are the next run time (host local time) and how far away it is; the line below shows the original expression, command and user. Tasks commented out with # are marked "Commented out".',
       ] },
@@ -1484,7 +1484,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     blocks: [
       { p: 'Turns firewalld / ufw / nftables / iptables rules into one table: direction, action (allow / deny), protocol, port, source, and a plain-language note (e.g. "Allow any address to access 22/tcp"). Read-only; rules are never changed. Linux SSH terminals only.' },
       { steps: [
-        'Switch to an SSH terminal and click "More views" → "Firewall" in the right activity bar, or search "Firewall rules" in the command palette.',
+        'Switch to an SSH terminal and click the "Firewall" icon (shield icon) in the right activity bar, or search "Firewall rules" in the command palette.',
         'Each detected tool gets a tab; the one actually in effect is marked "Active" and selected by default (firewalld running > ufw enabled > nftables has rules > iptables). The lines above show default policies (e.g. "Inbound default: drop").',
         '"Raw output" shows the original command output (`firewall-cmd --list-all`, `ufw status verbose`, `nft list ruleset`, `iptables -S` / `-L -n -v`).',
         'Type a question in the top box, e.g. "Why can\'t port 8080 be reached from outside?": if it contains a port number, rules for that port are highlighted and you see whether anything is listening on it. Click "Ask AI" to put the question, raw rules and listening status into the chat input (processed by "Redact before sending to AI", not sent automatically).',
@@ -1539,7 +1539,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     blocks: [
       { p: 'Draws connections between processes / containers on a Linux host as a graph: entry points (services listening on external addresses) on the left, internal services in the middle, databases / middleware and external addresses on the right. An arrow A → B means A is connected to that port on B; thicker lines mean more connections. Read-only, Linux SSH terminals only.' },
       { steps: [
-        'Switch to an SSH terminal and click "More views" → "Service topology" in the right activity bar, or search "Service topology" in the command palette.',
+        'Switch to an SSH terminal and click the "Service topology" icon (network icon) in the right activity bar, or search "Service topology" in the command palette.',
         'Click a node to highlight its connections; below it lists the PID, listening addresses, counts of external inbound / local inbound / outbound connections, and each relationship. Click empty space to deselect. "Refresh" at the top right collects again.',
         'Connections to addresses outside the host are grouped into "External address:port" nodes (e.g. an external database). Docker containers are shown by name (recognized via port mappings or container networks).',
       ], tips: [
@@ -1685,7 +1685,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     blocks: [
       { p: 'After a disk alert, see in one screen which directories and files are using space, and find files that are "deleted but still held open by a process". Read-only: it only uses du / find / df / lsof to measure and never deletes anything. Works in local terminals (measured with Git Bash) and Linux / macOS SSH terminals.' },
       { steps: [
-        'Open it from "More views" → "Disk usage" in the right activity bar; "Analyze usage" on a disk item in host health check "Issues found" (goes straight to that partition); right-click a directory in Explorer → "Analyze disk usage"; or search "Disk usage analysis" in the command palette.',
+        'Open it from the "Disk usage" icon (hard-drive icon) in the right activity bar; "Analyze usage" on a disk item in host health check "Issues found" (goes straight to that partition); right-click a directory in Explorer → "Analyze disk usage"; or search "Disk usage analysis" in the command palette.',
         '"Directory usage" tab: subdirectories and files in the current directory sorted by size, with bars showing their share. Click a directory to drill down; click a segment of the path above or "↑" to go up, or type a directory in the path box and press Enter. The top shows the partition\'s used percentage and free space.',
         '"50 largest files": files over 50MB under the current directory (same partition), largest first.',
         '"Common hogs" (Linux only): how much system logs, journal, Docker, package caches, core files, temp directories and ~/.cache take, with suggested cleanup commands.',
@@ -1795,7 +1795,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     blocks: [
       { p: 'Uses the `mysql` / `psql` / `redis-cli` / `mongosh` already installed on the host (or this machine), or `docker exec` into a database container, to view sessions, lock waits, aggregated slow queries, table sizes, replication status and schema, and to run read-only queries. For Redis: overview, clients, keys, slow log, big keys and memory. SQLite needs no client: pick a local `.db` file, queries go through a built-in read-only path, and a backup is just the whole file gzipped. Queries use a separate channel, so they don\'t flood your terminal or enter command history. No database drivers need to be installed in LingShell.' },
       { steps: [
-        'Click "More views" → "Database" in the right activity bar (also available for local terminals), or search "Database quick query" in the command palette.',
+        'Click the "Database" icon in the left activity bar (also available for local terminals), or search "Database quick query" in the command palette.',
         'First time, click "New connection": choose the "Host" (where commands run; for an SSH host, open its terminal first), "Type", and "Connection method" ("Local client" or "Docker container" + container name), address / port (empty = client default, connects locally), user and database; pick the "Password" from the secret vault. With type SQLite there is no address / user / password — just enter the database file path. Click "Test connection"; once you see the version number, "Save".',
         'The dropdown at the top left switches connections; "Database" on the right switches the current database (MySQL / PostgreSQL list all databases; Redis lists db0–db15 with key counts; each connection remembers the last one used). MySQL / PostgreSQL tabs: "Sessions" (processlist / pg_stat_activity, idle hidden by default, ≥ 10 s marked yellow, lock waiters red), "Lock waits" (who waits on whom), "Slow queries", "Table sizes" (top N tables), "Replication", "Query", "Schema".',
         'Common result table actions: click a column header to sort (again to reverse, a third time to clear); drag a header\'s right edge to resize. "Filter results" above keeps only rows containing the keyword. "Copy" offers tab-separated (paste straight into Excel) / CSV / Markdown / INSERT statements; "Export CSV" saves to a file (opens in Excel without garbled text). Click a cell to select it and Ctrl+C to copy; right-click to copy the cell / whole row / INSERT for this row. Over 1000 rows are shown in batches; results over 1.5MB return only the first rows, with a notice.',
@@ -1830,7 +1830,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     blocks: [
       { p: 'Like k9s: views the cluster with kubectl on the machine of the current terminal (an SSH host with kubectl installed, or this machine). Lists Pods / Deployments / StatefulSets / Services / Ingresses / Events by context and namespace, with unhealthy ones (CrashLoopBackOff, Pending, not ready, frequent restarts) pinned to the top in red. All queries run in the background (kubectl … -o json), so they don\'t flood your terminal.' },
       { steps: [
-        'Switch to an SSH terminal (Linux / macOS) or a local terminal and click "More views" → "Kubernetes" in the right activity bar, or search "Kubernetes view" in the command palette. Without kubectl or a kubeconfig, the drawer explains how to install / configure it; click "Detect again" once set up.',
+        'Switch to an SSH terminal (Linux / macOS) or a local terminal and click the "Kubernetes" icon (box icon) in the right activity bar, or search "Kubernetes view" in the command palette. Without kubectl or a kubeconfig, the drawer explains how to install / configure it; click "Detect again" once set up.',
         'Two dropdowns in the title bar: context on the left (defaults to the kubeconfig current context, marked "Default"), namespace on the right ("All namespaces" available). The context is only added to this view\'s commands (--context) and never changes the kubeconfig default; each host remembers your last choice.',
         'Tabs above switch resource types; the box filters by name / status, and "Unhealthy only" keeps just the problem ones. Click a row to see describe / YAML below; Pods also have "Logs" (last 500 lines, choose a container, check "Previous container (--previous)" for logs from before the restart).',
         'Pod: "Follow logs" streams kubectl logs -f in the log panel (local terminals open a new terminal tab instead); "Exec into container" opens a new terminal tab running kubectl exec -it (bash if available, otherwise sh); "Forward to local" starts forwarding after you enter a port.',
@@ -1861,9 +1861,9 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     id: 'layout', title: 'Layout: activity bars, drawers and the input box', icon: AppWindow,
     blocks: [
       { h: 'Two activity bars', p: 'There are two vertical icon bars, split by what they manage rather than where they sit:', steps: [
-        '**Left (next to the chat)**: Explorer (chat working directory), History, Session permissions / execution log, Memory base | Table viewer, Git, Database, API debugger, Deploy review. The last five relate to "this project / this machine" but don\'t depend on which terminal is active, so they live here.',
-        '**Right (in the terminal area)**: Explorer (current terminal directory), Dual-pane files, Command history | Host health check, Processes, Services, Containers, Listening ports, More views (disk / cron / firewall / service topology / Kubernetes) | Alerts, Logs, Session log, Instant replay | Connectivity probe, Batch run, File compare, Runbooks | the transfer queue at the bottom.',
-        'Drawers slide out from the bar that owns them: the left bar\'s drawers come out at the chat panel\'s right edge (Git, Database, History, Permissions, Memory base), the right bar\'s drawers cover the terminal area\'s right edge. Click the same icon again to close.',
+        '**Left (next to the chat)**, three groups: (1) Files & project — Explorer (chat working directory), Git; (2) History & records — History, Session permissions / execution log, Memory base; (3) Data & tools — Database, Table viewer, API debugger, Deploy review. The last group relates to "this project / this machine" but doesn\'t depend on which terminal is active, so it lives here.',
+        '**Right (in the terminal area)**, five groups: (1) Files — Explorer (current terminal directory), Dual-pane files, Command history; (2) Host status — Host health check, Processes, Services, Containers, Listening ports; (3) Deep dive — Disk usage, Scheduled tasks, Firewall, Service topology, Kubernetes; (4) Alerts & records — Alerts, Logs, Session log, Instant replay; (5) Multi-host & tools — Connectivity probe, Batch run, File compare, Runbooks. The transfer queue is at the bottom.',
+        'Drawers open next to their bar, side by side with the chat / terminal (they no longer float on top): the left bar\'s drawers sit between the activity bar and the chat (Git, Database, History, Permissions, Memory base), the right bar\'s between the terminal and the activity bar. Click the same icon again to close; drag the drawer\'s inner edge to resize, double-click to reset the width.',
         'Every icon has a tooltip saying what it does and what it needs (e.g. "Linux SSH only", "local terminal shows local Docker"); hover first when unsure.',
       ], tips: [
         'Icons never wrap or collapse; when the window is short they simply continue downwards.',

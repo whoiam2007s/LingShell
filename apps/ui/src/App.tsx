@@ -26,7 +26,6 @@ import { SessionProvider, useSession } from './lib/sessionContext.js'
 import { useResizable } from './lib/useResizable.js'
 import { isAction, loadKeybindings } from './lib/keybindings.js'
 import { closePalette, paletteCtx, paletteSend } from './lib/paletteBus.js'
-import { emitPanelOpened, onPanelOpened } from './lib/panelBus.js'
 import { onSendToChat, onSendToNewChat, takeNewChatSend, sendToChat } from './lib/sendToChat.js'
 import type { SessionPhase } from './features/chat/index.js'
 import { tr, type SessionMeta, type TerminalInfo } from '@lingshell/shared'
@@ -90,14 +89,10 @@ function AppShell() {
   // 左边活动栏的 Git 抽屉：进去时带哪个终端 + 起始目录（本地终端默认用对话工作目录）
   const [leftGit, setLeftGit] = useState<{ term?: TerminalInfo; dir?: string }>({})
   const [dbHostKey, setDbHostKey] = useState('local')   // 数据库抽屉按 hostKey 分连接：随当前终端走，没有就本地
-  const [explorerWide, setExplorerWide] = useState(false)   // 资源管理器开着详细信息列时抽屉加宽
   const [delTarget, setDelTarget] = useState<{ id: string; title: string } | null>(null)
   const [historyQuery, setHistoryQuery] = useState<string>()   // 命令面板「搜索历史会话内容」带进历史抽屉的词
   useEffect(() => { if (drawer !== 'history') setHistoryQuery(undefined) }, [drawer])
-  // 左右抽屉互斥：左侧打开时广播一声（TerminalView 收到会把右侧收起）；
-  // 右侧打开时这里把自己关掉。只广播「打开」，避免两边互相触发。
-  useEffect(() => { if (drawer) emitPanelOpened('left') }, [drawer])
-  useEffect(() => onPanelOpened((side) => { if (side === 'right') setDrawer(null) }), [])
+  // 左右面板各自独立（都内联占一列，同时开着互不影响）：只有在面板里点关闭、或再点一次活动栏同一个图标才收起
   const [uploadPaths, setUploadPaths] = useState<string[] | null>(null)   // 会话侧资源管理器（本地 FS）要上传的项，同终端本地侧逻辑
 
   const setActiveId = (id: string) => { setActiveIdState(id); setCtxSession(id) }
@@ -169,7 +164,7 @@ function AppShell() {
     return list
   }
 
-  // 重连历史会话（懒加载：只重连选中的）。切换即收起抽屉。
+  // 重连历史会话（懒加载：只重连选中的）。切换会话不收起面板（面板就在对话旁边，收起来反而丢上下文）。
   // 快速连点 A→B：A 的重连晚到时不能覆盖 B 的 phase/layout → 只认最后一次请求
   const selectSeq = useRef(0)
   // 最近一个成功打开的会话：重连失败时「返回上一个会话」回到它
@@ -177,7 +172,6 @@ function AppShell() {
   const selectSession = async (id: string) => {
     const seq = ++selectSeq.current
     setActiveId(id)
-    setDrawer(null)
     setPhase({ phase: 'starting' })
     try {
       await client.agent.reconnectSession(id)
@@ -437,23 +431,26 @@ function AppShell() {
         {hostPanel && <HostPanel key={`${hostPanel.tab}:${hostPanel.save ?? ''}`} initialTab={hostPanel.tab} saveWorkspace={hostPanel.save}
           onClose={() => setHostPanel(null)} onEditHosts={() => openSettingsAt('ssh')}
           onNewHost={() => { setSettingsTab('ssh'); setSettingsFocus(undefined); setSshNewHostSeq(Date.now()); setShowSettings(true) }} />}
-        {/* 会话面板（对话 + header 都在 ChatPanel 内）。宽度可拖拽（含左侧活动栏），抽屉浮层贴活动栏右侧滑出 */}
+        {/* 会话面板（对话 + header 都在 ChatPanel 内）。宽度可拖拽（含左侧活动栏），侧边面板内联在活动栏与对话之间，与对话并排 */}
         <div className="flex h-full shrink-0 overflow-hidden" style={{ width: chatWidth }}>
         <ActivityBar side="left">
-          {/* 顺序与右侧终端活动栏一致：资源管理器 → 历史；资源管理器/授权依赖当前会话，无会话时隐藏 */}
+          {/* 左侧活动栏分三组：① 文件与项目 ② 历史与记录 ③ 数据与工具；资源管理器 / 授权依赖当前会话，无会话时隐藏 */}
+          {/* ① 文件与项目：跟着当前会话的工作目录走 */}
           {activeId && <ActBtn title={tr('资源管理器（会话工作目录）')} active={drawer === 'explorer'} onClick={() => setDrawer((d) => (d === 'explorer' ? null : 'explorer'))}><FolderTree className="h-4 w-4" /></ActBtn>}
+          <ActBtn title={tr('Git：这个对话的工作目录（改动 / 分支 / 历史 / 储藏 / 同步）')} active={drawer === 'git'} onClick={() => void openGit()}><GitBranch className="h-4 w-4" /></ActBtn>
+          {/* ② 历史与记录：过程留痕（会话历史 / 权限与执行记录 / 长期记忆） */}
+          <ActSep />
           <ActBtn title={tr('历史会话')} active={drawer === 'history'} onClick={() => setDrawer((d) => (d === 'history' ? null : 'history'))}><History className="h-4 w-4" /></ActBtn>
           {activeId && <ActBtn title={tr('会话授权 / 执行记录')} active={drawer === 'auth'} onClick={() => setDrawer((d) => (d === 'auth' ? null : 'auth'))}><ShieldCheck className="h-4 w-4" /></ActBtn>}
           <ActBtn title={tr('记忆库（主机 / 分组 / 全局记忆卡）')} onClick={() => openMemory()}><BookMarked className="h-4 w-4" /></ActBtn>
+          {/* ③ 数据与工具：跟「这个项目 / 这台机器」有关，但不依赖终端区停在哪 */}
           <ActSep />
-          {/* 工具：跟「这个项目 / 这台机器」有关，但不依赖终端区停在哪，所以从终端那条活动栏挪到这边 */}
-          <ActBtn title={tr('表格查看：选一个文件（CSV / TSV / JSON）按表格看')} onClick={() => void pickAndOpenTable().catch((e) => log.warn('table pick failed', e))}><Table2 className="h-4 w-4" /></ActBtn>
-          <ActBtn title={tr('Git：这个对话的工作目录（改动 / 分支 / 历史 / 储藏 / 同步）')} active={drawer === 'git'} onClick={() => void openGit()}><GitBranch className="h-4 w-4" /></ActBtn>
           <ActBtn title={tr('数据库：MySQL / PostgreSQL / Redis / MongoDB 查询、表结构、慢查询')} active={drawer === 'database'} onClick={() => void openDb()}><Database className="h-4 w-4" /></ActBtn>
+          <ActBtn title={tr('表格查看：选一个文件（CSV / TSV / JSON）按表格看')} onClick={() => void pickAndOpenTable().catch((e) => log.warn('table pick failed', e))}><Table2 className="h-4 w-4" /></ActBtn>
           <ActBtn title={tr('接口调试：从本机或某台主机发 HTTP 请求')} onClick={() => paletteSend({ type: 'apiDebug' })}><Code2 className="h-4 w-4" /></ActBtn>
           <ActBtn title={tr('部署评审：解读部署文档、找风险、目标主机预检、出评审报告')} onClick={() => openDeployReview()}><ClipboardCheck className="h-4 w-4" /></ActBtn>
         </ActivityBar>
-        <div data-onboarding="chat-panel" className="relative h-full min-w-0 flex-1 overflow-hidden">
+        <div data-onboarding="chat-panel" className="relative order-2 h-full min-w-0 flex-1 overflow-hidden">
           <ChatPanel
             activeSessionId={activeId}
             sessions={sessions}
@@ -480,9 +477,9 @@ function AppShell() {
             onFirstUserMessage={onFirstUserMessage}
             onOpenSession={async (id) => { await refreshSessions(); await selectSession(id) }}
           />
-          {/* 右滑抽屉（历史/授权）：绝对定位浮层，覆盖会话面板右侧，不占布局 */}
-          <SessionDrawer open={drawer !== null} onClose={() => setDrawer(null)}
-            widthClass={drawer === 'explorer' ? (explorerWide ? 'w-[520px]' : undefined) : drawer === 'database' ? 'w-[680px] max-w-full' : drawer === 'git' ? 'w-[600px] max-w-full' : 'w-[440px]'}>
+        </div>
+        {/* 侧边面板：内联占一列、贴左活动栏（order 让它排在对话前），不覆盖对话；收起时保留挂载。宽度统一 450（SessionDrawer 默认值） */}
+        <SessionDrawer inline className="order-1" open={drawer !== null} onClose={() => setDrawer(null)}>
             {(drawer === 'history' || drawerSeen.history) && (
               <div className={drawer === 'history' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
                 <HistoryDrawer
@@ -514,13 +511,12 @@ function AppShell() {
             )}
             {(drawer === 'explorer' || drawerSeen.explorer) && (
               <div className={drawer === 'explorer' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-                <ExplorerDrawer key={`session:${activeId}`} scope="local" rootPath={explorerRoot} memKey={`session:${activeId}`} onWide={setExplorerWide} onUpload={setUploadPaths}
-                  onOpenFile={(scope, path, edit) => { setDrawer(null); window.dispatchEvent(new CustomEvent('lingshell:open-file', { detail: { scope, path, edit } })) }}
+                <ExplorerDrawer key={`session:${activeId}`} scope="local" rootPath={explorerRoot} memKey={`session:${activeId}`} onUpload={setUploadPaths}
+                  onOpenFile={(scope, path, edit) => { window.dispatchEvent(new CustomEvent('lingshell:open-file', { detail: { scope, path, edit } })) }}
                   onClose={() => setDrawer(null)} />
               </div>
             )}
-          </SessionDrawer>
-        </div>
+        </SessionDrawer>
         </div>
         {/* 可拖拽分割线：调整会话面板 ↔ 终端 宽度 */}
         <div onMouseDown={onSplitDrag} title={tr('拖动调整宽度')}

@@ -51,11 +51,9 @@ export function CommandHistoryDrawer({ hostKey, hostLabel, activeTerminalId, onC
   // 「问 AI」：单条问「这条干什么 / 失败怎么查」，批量问「这段操作在干什么、有没有危险步骤」
   const askEntry = (e: CommandHistoryEntry) => {
     void askAiChip({ ctx: 'history', ...historyEntryChip({ host: hostLabel, entry: e }), question: tr('这条命令是做什么的？如果失败了该怎么查') })
-    onClose()
   }
   const askBatch = () => {
     void askAiChip({ ctx: 'history', ...historyBatchChip({ host: hostLabel, entries: shown }), question: tr('归纳这段操作在干什么，哪些是危险或不可逆的') })
-    onClose()
   }
   // 导出：只导出当前筛选出来的（来源 / 当前终端）结果，列 = 时间、主机、终端、来源、命令。
   // 命令历史本身不记退出码（那是执行记录的字段），要退出码请去执行记录导出。

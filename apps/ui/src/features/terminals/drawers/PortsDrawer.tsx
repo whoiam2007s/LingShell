@@ -80,7 +80,6 @@ export function PortsDrawer({ term, onClose }: { term?: TerminalInfo; onClose: (
       }),
       question: tr('这个端口该不该对外？有哪些风险，怎么收紧'),
     })
-    onClose()
   }
   const askBatch = () => {
     void askAiChip({
@@ -92,7 +91,6 @@ export function PortsDrawer({ term, onClose }: { term?: TerminalInfo; onClose: (
       }),
       question: tr('哪些端口对外暴露、风险排序，怎么收紧'),
     })
-    onClose()
   }
 
   const header = (

@@ -86,7 +86,6 @@ export function DockerDrawer({ term, onClose }: { term?: TerminalInfo; onClose: 
   const hostLabel = () => (local ? tr('where|本机') : tr('「{title}」上', { title: term?.title ?? '' }))
   const askChip = (chip: { name: string; text: string }, question: string) => {
     void askAiChip({ ctx: 'container', name: chip.name, text: chip.text, question })
-    onClose()
   }
   const askContainer = (c: DockerContainer) => {
     const st = stats ? statFor(stats, c) : undefined
