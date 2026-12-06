@@ -455,10 +455,20 @@ export function TerminalPane({ info, active, focused, style, onFocus, onInput, b
       setQs(items)
     }
     const offQsScroll = term.onScroll(() => setQs(null))   // 内容滚动了，提示位置对不上
-    // 「回到底部」：viewportY 落后于 baseY 就说明用户往上翻着看
-    const syncBottom = () => { const b = term.buffer.active; setAtBottom(b.viewportY >= b.baseY) }
-    const offBottom = term.onScroll(syncBottom)
-    syncBottom()
+    // 「回到底部」：viewportY 落后于 baseY 就说明用户往上翻着看。
+    // follow = 用户是否停在底部（跟随输出）。xterm 在「输出连续涌入、容器 resize、标签从隐藏恢复」这些时机
+    // 并不保证自己贴底，视图就会停在上面、只能手点回到底部；所以输出解析完 / 行列变化后再确认一次：
+    // 本来在跟随就贴回去，用户主动往上翻了就不打扰。
+    let follow = true
+    const atBottomRaw = () => { const b = term.buffer.active; return b.viewportY >= b.baseY }
+    const offBottom = term.onScroll(() => { follow = atBottomRaw(); setAtBottom(follow) })
+    const keepBottom = () => {
+      if (follow) term.scrollToBottom()   // 已经在底部时是无操作，差几行时贴回去
+      setAtBottom(atBottomRaw())
+    }
+    const offParsed = term.onWriteParsed(keepBottom)
+    const offTermResize = term.onResize(keepBottom)
+    setAtBottom(true)
     const posNow = (): Pos => ({ m: term.registerMarker(0), col: term.buffer.active.cursorX })
     const tracker = new ShellMarkTracker<Pos>({ onCommand: (c) => addCmd(c), onDrop: (p) => p.m.dispose() })
     const offProbe = registerPromptProbe(info.id, () => tracker.promptState().kind)   // 运维手册视图：没见过提示符时先补一个回车
@@ -782,7 +792,7 @@ export function TerminalPane({ info, active, focused, style, onFocus, onInput, b
     // fit 改了行列 → 同步给后端 PTY（之前从没接上，PTY 一直停在 80x30）
     term.onResize(({ cols, rows }) => { client.terminal.resize(info.id, cols, rows).catch(() => {}) })
     return () => {
-      offReplay(); offRuler(); offLinks.dispose(); offQsScroll.dispose(); offBottom.dispose(); for (const d of alertMarks) d.dispose()
+      offReplay(); offRuler(); offLinks.dispose(); offQsScroll.dispose(); offBottom.dispose(); offParsed.dispose(); offTermResize.dispose(); for (const d of alertMarks) d.dispose()
       clearTimeout(predTimer); aiOffs.forEach((f) => f())
       el.removeEventListener('mousemove', onSelMove); el.removeEventListener('mousedown', onSelDown, true); el.removeEventListener('mouseup', onSelUp, true)
       el.removeEventListener('dragstart', onDragStart); el.removeEventListener('dragend', onDragEnd)
