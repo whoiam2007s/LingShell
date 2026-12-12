@@ -358,6 +358,8 @@ export const files: Record<string, string> = {
   '仍然保存': 'Save anyway',
   '用 sudo 保存': 'Save with sudo',
   '无法打开：{err}': 'Cannot open: {err}',
+  '这个文件不能在应用内预览，已用系统默认程序打开': 'This file can\'t be previewed in the app; it was opened with the system default program',
+  '用系统程序打开失败：{err}': 'Failed to open with the system program: {err}',
   '跳到行（Ctrl+G）': 'Go to line (Ctrl+G)',
   '行 {line}，列 {col}': 'Ln {line}, Col {col}',
   '（选中 {n} 字）': ' ({n} selected)',

@@ -63,6 +63,9 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
   const [base, setBase] = useState<string>()      // 打开时（或上次保存后）的磁盘原文，用于并发修改检测
   const [text, setText] = useState('')
   const [loadErr, setLoadErr] = useState<string>()
+  // 不支持应用内预览（二进制 / 没有内置预览器）时：直接交给系统默认程序打开，不再显示红字报错
+  const [extOpened, setExtOpened] = useState(false)
+  const externalTried = useRef(false)
   const [err, setErr] = useState<string>()
   const [note, setNote] = useState('')
   const [diff, setDiff] = useState<string>()       // 非 undefined = 显示保存确认
@@ -104,7 +107,19 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
     setLoadErr(undefined)
     client.fs.readText(scope, path)
       .then((t) => { setBase(t); setText(normalizeEolText(t)) })
-      .catch((e: unknown) => setLoadErr(fmtErr(e)))
+      .catch((e: unknown) => {
+        const msg = fmtErr(e)
+        // 打不开（二进制 / 没有内置预览器）：直接交给系统默认程序，别让用户对着一行报错
+        if (!externalTried.current && /二进制|不支持按文本|不支持预览/.test(msg)) {
+          externalTried.current = true
+          client.preview.openExternal(scope, path).then(
+            () => { setExtOpened(true); setLoadErr(undefined) },
+            (err: unknown) => setLoadErr(tr('用系统程序打开失败：{err}', { err: fmtErr(err) })),
+          )
+          return
+        }
+        setLoadErr(msg)
+      })
   }, [sudo, retry, binaryView])
 
   // ── 保存 ──
@@ -493,6 +508,8 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
           // 查看模式优先走预览器：md / csv 把已经读好的正文传下去（切编辑还要用），不再重复读一次；
           // 图片 / PDF 没读文本，由预览器自己读字节
           <PreviewBody scope={scope} path={path} text={binaryView ? undefined : text} />
+        ) : extOpened ? (
+          <div data-editor-external className="p-5 text-[12.5px] text-[var(--color-text-muted)]">{tr('这个文件不能在应用内预览，已用系统默认程序打开')}</div>
         ) : loadErr ? (
           <div data-editor-loaderr className="p-4 text-[12.5px] text-[var(--color-danger)]">{tr('无法打开：{err}', { err: loadErr })}
             {deniedMsg(loadErr) && <button data-sudo-open onClick={onSudo} className="ml-3 rounded border border-[var(--color-danger)] px-2 py-0.5 text-[11px] hover:bg-[color:color-mix(in_srgb,var(--color-danger)_15%,transparent)]">{tr('用 sudo 打开')}</button>}</div>
