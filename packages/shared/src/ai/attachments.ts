@@ -183,3 +183,12 @@ export function splitContextBlocks(text: string): { text: string; ctxs: ContextA
   }
   return { text: ctxs.length ? rest.trimEnd() : text, ctxs }
 }
+
+/**
+ * 反解：去掉消息末尾追加的路径块 / 上下文块，只留用户原话。
+ * 顺序必须与追加顺序相反（withPathsBlock 包在 withContextBlocks 外面）。
+ * 用途：主进程回显的 user_message 文本是「原话 + 这些块」，界面拿它跟本地乐观气泡配对时要先还原。
+ */
+export function stripAttachmentsBlocks(text: string): string {
+  return splitContextBlocks(splitPathsBlock(text).text).text
+}

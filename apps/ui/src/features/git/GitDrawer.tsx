@@ -24,6 +24,8 @@ const PROGRESS_LABEL: Record<GitInProgress, string> = { merge: tk('正在合并'
 // 中止确认用的动作名（中文 = PROGRESS_LABEL 去掉「正在」）
 const PROGRESS_NOUN: Record<GitInProgress, string> = { merge: tk('op|合并'), rebase: tk('op|变基'), 'cherry-pick': tk('op|拣选'), revert: tk('op|还原') }
 
+// 来源终端的特殊值：跟随「当前对话」那台终端（切会话时重置回它）
+const FOLLOW = '__follow__'
 // Git 面板（参照 VS Code / IDEA）：当前终端所在目录的仓库（本地 / SSH 都行）。
 // 顶部：分支、领先 / 落后、抓取 / 拉取 / 推送；四页：更改（暂存、丢弃、提交、AI 写说明）/ 分支（含标签）/ 历史（提交图）/ 储藏。
 // 读走独立通道（不在终端里刷屏）；写操作都是手动点的，危险的先确认，都记执行记录。切终端时由外层 key 重挂载。
@@ -31,6 +33,8 @@ const PROGRESS_NOUN: Record<GitInProgress, string> = { merge: tk('op|合并'), r
 export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; onClose: () => void; initialDir?: string }) {
   // 来源终端：默认用打开面板时的当前终端，之后可以在路径框左边的下拉里切（本地 ↔ 远程）
   const [source, setSource] = useState<TerminalInfo | undefined>(term)
+  // 默认「当前对话」：跟随打开面板时的当前终端；只有手动选了某台终端才固定下来
+  const [follow, setFollow] = useState(true)
   const [terms, setTerms] = useState<TerminalInfo[]>([])
   useEffect(() => {
     client.terminal.list().then((list) => {
@@ -127,10 +131,8 @@ export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; 
       .finally(() => { if (alive) setRepoBusy(false) })
     return () => { alive = false }
   }, [dir, source?.id, source?.type, repoVersion])
-  // 切换来源终端：重置到那台终端当前的目录（先读提示符上报的缓存，没有再主动探一次）
-  const pickSource = (id: string) => {
-    const t = terms.find((x) => x.id === id)
-    if (!t || t.id === source?.id) return
+  // 切到某台终端：重置到那台终端当前的目录（先读提示符上报的缓存，没有再主动探一次）
+  const switchTo = (t: TerminalInfo) => {
     setSource(t)
     setRepos([]); setReposTrunc(false); setRepoOpen(false)
     const cached = getTermCwd(t.id)
@@ -141,6 +143,22 @@ export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; 
       if (p) refresh(p, t.id)
     }).catch(() => { setDir(''); setDirDraft('') })
   }
+  const pickSource = (id: string) => {
+    // 选回「当前对话」：重新跟随当前终端，并把仓库目录重置回它的当前目录
+    if (id === FOLLOW) { setFollow(true); if (term) switchTo(term); return }
+    const t = terms.find((x) => x.id === id)
+    if (!t) return
+    setFollow(false)
+    if (t.id === source?.id) return
+    switchTo(t)
+  }
+  // 「当前对话」跟随当前终端：切会话时外层会重挂载（默认就是这个选项），这里补同一会话内 term 变化的情况
+  const switchRef = useRef(switchTo)
+  switchRef.current = switchTo
+  useEffect(() => {
+    if (!follow || !term || term.id === source?.id) return
+    switchRef.current(term)
+  }, [follow, term, source?.id])
   const pickRepo = (p: string) => { setRepoOpen(false); setDir(p); setDirDraft(p); refresh(p) }
   const repoRow = (r: GitRepoHit, text: string, badge?: string) => (
     <button key={r.path} onClick={() => pickRepo(r.path)} title={r.path}
@@ -246,9 +264,9 @@ export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; 
     <div className="flex h-full flex-col" data-git-drawer>
       {header}
       <div className="flex shrink-0 items-center gap-1 border-b border-[var(--color-border-subtle)] px-3 py-1.5">
-        {/* 来源：当前已打开的终端（本地 / SSH）；切换后路径变成那台终端当前的目录 */}
-        <Select size="sm" value={source?.id ?? ''} onValueChange={pickSource} className="max-w-[128px] shrink-0"
-          options={terms.length ? terms.map((t) => ({ value: t.id, label: t.title })) : [{ value: '', label: tr('没有可用终端') }]}
+        {/* 来源：默认「当前对话」（跟随当前终端，切会话自动回到它）；也可以钉住某一台终端 */}
+        <Select size="sm" value={follow ? FOLLOW : (source?.id ?? '')} onValueChange={pickSource} className="max-w-[128px] shrink-0"
+          options={[{ value: FOLLOW, label: tr('当前对话') }, ...(terms.length ? terms.map((t) => ({ value: t.id, label: t.title })) : [{ value: '', label: tr('没有可用终端') }])]}
           aria-label={tr('选择终端（本地 / 远程）')} title={tr('选择终端（本地 / 远程）')} />
         <Input size="sm" value={dirDraft} onChange={(e) => setDirDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { setDir(dirDraft); refresh(dirDraft) } }}
           placeholder={tr('仓库目录（回车读取）')} title={tr('仓库里的任意目录；默认取终端当前目录')} className="font-mono text-[11px]" data-git-dir />

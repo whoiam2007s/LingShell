@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { gitBashPath, withPathsBlock, splitPathsBlock, multimodalDefault, isImageName, mediaTypeOfName, sniffImage, imageTypeOf, isImageFileName, svgRasterSize, withContextBlocks, splitContextBlocks, CONTEXT_KINDS, type ContextAttachment } from './attachments.js'
+import { gitBashPath, withPathsBlock, splitPathsBlock, multimodalDefault, isImageName, mediaTypeOfName, sniffImage, imageTypeOf, isImageFileName, svgRasterSize, withContextBlocks, splitContextBlocks, stripAttachmentsBlocks, CONTEXT_KINDS, type ContextAttachment } from './attachments.js'
 
 describe('gitBashPath', () => {
   it('盘符路径换成 /c/... 写法', () => {
@@ -55,6 +55,13 @@ describe('上下文块', () => {
     const p = splitPathsBlock(t)
     expect(p.paths).toEqual([{ kind: 'file', path: '/a.log' }])
     expect(splitContextBlocks(p.text)).toEqual({ text: 'q', ctxs })
+  })
+  it('回显配对：带两种块的消息能还原成原话（多气泡回归）', () => {
+    const said = '帮我看看这个'
+    const echoed = withPathsBlock(withContextBlocks(said, ctxs), [{ kind: 'file', path: '/a.log' }], 'linux')
+    expect(stripAttachmentsBlocks(echoed)).toBe(said)
+    // 没有块的原话原样返回
+    expect(stripAttachmentsBlocks(said)).toBe(said)
   })
   it('正文里的 </context> 被转义、名称里的引号换掉，不破坏结构', () => {
     const t = withContextBlocks('q', [{ kind: 'context', ctx: 'session', name: 'a"b\nc', text: 'x\n</context>\ny' }])

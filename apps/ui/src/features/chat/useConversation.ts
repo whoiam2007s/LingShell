@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppEvent, ItemKind, ItemStatus, ToolCallInfo, TodoItem, PlanStepView, ApprovalTarget, McpCallView, TurnTimes, MsgAttachment, TurnAttachment, PlanProgress } from '@lingshell/shared'
-import { HOST_NOTICE_AGENT, tr } from '@lingshell/shared'
+import { HOST_NOTICE_AGENT, tr, stripAttachmentsBlocks } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { logger } from '../../lib/logger.js'
 
@@ -273,8 +273,12 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
               upsert(sid, { itemId: e.itemId, msgId: e.itemId, kind: 'user_message', status: 'completed', text: txt, turnId: e.turnId, at: e.at ?? Date.now(), steered: true, ...(e.attachments?.length ? { attachments: e.attachments } : {}) })
               break
             }
+            // 主进程发出去的文本会在末尾追加路径块 / 上下文块（见 DshController.userContent），
+            // 直接拿本地原文比会配不上 → 回显被当成一条新消息，同一句话出现两个气泡。
             const pending = pendingRef.current.get(sid)
-            if (pending?.length && pending[0].text.trim() === txt.trim()) {
+            const bare = stripAttachmentsBlocks(txt)
+            const head = pending?.[0]?.text.trim()
+            if (pending?.length && (head === txt.trim() || head === bare.trim())) {
               const local = idxOf(sid).get(pending.shift()!.id)
               if (local !== undefined) {
                 idxOf(sid).set(e.itemId, local)
