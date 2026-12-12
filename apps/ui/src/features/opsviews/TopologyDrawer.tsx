@@ -63,7 +63,7 @@ const nodeTypes = { topo: TopoNodeBox, col: ColLabel }
 
 // 服务拓扑：当前 SSH 终端所在主机（Linux）上进程 / 容器之间谁连谁（ss 已建立连接 + 监听 + docker 网络推导，只读）。
 // 三列：入口在左、内部服务居中、数据库 / 外部在右；react-flow 渲染，连线是流动虚线，点节点看端口与连接数、相关连线高亮
-export function TopologyDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function TopologyDrawer({ term, onClose, visible = true }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const ok = !!term && portsSupported(term.type, term.os)
   const tid = term?.id ?? ''
   const [topo, setTopo] = useState<Topology>()
@@ -86,7 +86,8 @@ export function TopologyDrawer({ term, onClose }: { term?: TerminalInfo; onClose
     }).catch((e) => { if (n === seq.current) setErr(errText(e)) })
       .finally(() => { if (n === seq.current) setLoading(false) })
   }, [ok, tid])
-  useEffect(() => { refresh() }, [refresh])
+  // 收起（被别的抽屉盖住）时不拉数据：抽屉是常驻挂载的，切终端会整体重挂载，隐藏的也一起重跑首拉
+  useEffect(() => { if (visible) refresh() }, [refresh, visible])
 
   const lay = useMemo(() => (topo ? layoutTopology(topo, { nodeW: W, nodeH: H, colGap: GAP, rowGap: 14, pad: 10 }) : undefined), [topo])
   const pos = useMemo(() => new Map(lay?.nodes.map((n) => [n.id, n]) ?? []), [lay])

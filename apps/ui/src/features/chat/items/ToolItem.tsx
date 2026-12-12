@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { memo, useEffect, useMemo, useState } from 'react'
 import { Terminal, FileEdit, FileText, Download, Upload, Wrench, Timer, Loader2, Check, X, ChevronRight, Plug, LocateFixed } from 'lucide-react'
 import { LINGSHELL_TOOLS, gotoAiMark } from '../../terminals/index.js'
 import { openPathPreview } from '../../../lib/chatBus.js'
@@ -46,7 +46,7 @@ function parseFleetResult(output?: string): FleetOut | undefined {
 }
 
 // 工具调用卡片：显示工具名 + 参数（命令）+ 耗时 + 状态徽章 + 可展开结果。live = 所在回合仍在进行
-export function ToolItem({ item, live = false }: { item: ConvItem; live?: boolean }) {
+function ToolItemInner({ item, live = false }: { item: ConvItem; live?: boolean }) {
   const [open, setOpen] = useState(false)
   const tool = item.tool
   const name = tool?.name ?? tr('工具')
@@ -72,11 +72,14 @@ export function ToolItem({ item, live = false }: { item: ConvItem; live?: boolea
     : ''
   const preview = name === 'spawn_subagent' && subTitle ? subTitle : name === 'wait' && input?.seconds ? tr('等待 {n} 秒', { n: String(input.seconds) }) + (input.reason ? ` · ${String(input.reason)}` : '') : preview0
   const output = tool?.output
-  // write_file 结果带 diff：展开时按对比视图展示，而不是一坨 JSON
-  const fileWrite = name === 'write_file' ? parseWriteResult(output) : undefined
-  const multi = name === 'exec_on_terminals' ? parseMultiResult(output) : undefined
-  const fleet = name === 'run_on_hosts' ? parseFleetResult(output) : undefined
-  const sub = name === 'spawn_subagent' ? parseSubResult(output) : undefined
+  // 工具输出常是几十 KB 的 JSON：解析结果随 output 缓存，别每次父组件重渲（流式 delta、击键）都重跑一遍
+  const parsed = useMemo(() => ({
+    fileWrite: name === 'write_file' ? parseWriteResult(output) : undefined,
+    multi: name === 'exec_on_terminals' ? parseMultiResult(output) : undefined,
+    fleet: name === 'run_on_hosts' ? parseFleetResult(output) : undefined,
+    sub: name === 'spawn_subagent' ? parseSubResult(output) : undefined,
+  }), [name, output])
+  const { fileWrite, multi, fleet, sub } = parsed
   const explain = typeof input?.explain === 'string' ? input.explain.trim() : ''
   // 模型还在流式生成这个工具的参数：卡片先出来（虚线框），参数到齐才切到执行中
   const preparing = item.phase === 'preparing' && item.status === 'in_progress'
@@ -288,3 +291,6 @@ function SubagentResultView({ data }: { data: SubOut }) {
     </div>
   )
 }
+
+// 父级（ChatPanel → TurnBlock）每次增量落地都会重渲整棵树：卡片只依赖 item / live，memo 掉可省下整块 JSX 重建
+export const ToolItem = memo(ToolItemInner)

@@ -33,7 +33,7 @@ const parentOf = (p: string) => { const c = crumbs(p); return c.length > 1 ? c[c
 
 // 磁盘空间分析（只读）：按大小排序的目录条形列表，点目录往下钻，面包屑返回；另有大文件 / 常见占用 / 已删除仍被占用三页。
 // 本地终端用 Git Bash 跑同样的 du / find；「问 AI」把已统计的内容（脱敏后）放进对话输入框
-export function DiskUsageDrawer({ term, initialPath, onReveal, onClose }: { term?: TerminalInfo; initialPath?: string; onReveal?: (path: string) => void; onClose: () => void }) {
+export function DiskUsageDrawer({ term, initialPath, onReveal, onClose, visible = true }: { term?: TerminalInfo; initialPath?: string; onReveal?: (path: string) => void; onClose: () => void; visible?: boolean }) {
   const ok = !!term && diskSupported(term.type, term.os)
   const linux = !!term && diskLinuxOnly(term.type, term.os)
   const scopeKey = term?.type === 'ssh' ? term.id : 'local'
@@ -66,8 +66,8 @@ export function DiskUsageDrawer({ term, initialPath, onReveal, onClose }: { term
           : client.diskUsage.deleted(scope).then((r) => { if (n === seq.current) setDeleted(r) })
     req.catch((e) => { if (n === seq.current) setErr(errText(e)) }).finally(() => { if (n === seq.current) setLoading(null) })
   }, [ok, scopeKey])
-  // 换目录：目录页立刻重算，大文件页跟着当前目录（切过去时再算）
-  useEffect(() => { setBig(undefined); if (tab === 'dirs' || tab === 'big') load(tab, path) }, [path])
+  // 换目录：目录页立刻重算，大文件页跟着当前目录（切过去时再算）。收起时不跑 du：抽屉常驻挂载，切终端会整体重挂载
+  useEffect(() => { setBig(undefined); if (visible && (tab === 'dirs' || tab === 'big')) load(tab, path) }, [path, visible])
   const pick = (t: Tab) => {
     setTab(t)
     if ((t === 'big' && !big) || (t === 'common' && !common) || (t === 'deleted' && !deleted)) load(t, path)

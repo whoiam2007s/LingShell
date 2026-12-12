@@ -747,9 +747,21 @@ export function TerminalPane({ info, active, focused, style, onFocus, onInput, b
     // 快照回填前到达的实时输出先攒着：等快照写完再按顺序补上（直接写会让历史跑到新输出后面）
     let snapDone = false
     const pending: string[] = []
+    // 一帧内的多个 chunk 合并成一次「高亮 + 告警扫描 + write」：主进程已按 16ms 攒过一批，这里再兜一层
+    const liveBuf: string[] = []
+    let liveTimer: ReturnType<typeof setTimeout> | undefined
+    const flushLive = () => {
+      liveTimer = undefined
+      if (!liveBuf.length) return
+      const s = liveBuf.join('')
+      liveBuf.length = 0
+      writeOut(s)
+    }
     const off = client.on((ev) => {
       if (ev.type === 'terminal:data' && ev.terminalId === info.id) {
-        if (snapDone) writeOut(ev.chunk); else pending.push(ev.chunk)
+        if (!snapDone) { pending.push(ev.chunk); return }
+        liveBuf.push(ev.chunk)
+        if (!liveTimer) liveTimer = setTimeout(flushLive, 8)
       }
       if (ev.type === 'terminal:locked' && ev.terminalId === info.id) {
         setLocked(ev.locked); lockedRef.current = ev.locked
@@ -796,7 +808,7 @@ export function TerminalPane({ info, active, focused, style, onFocus, onInput, b
       clearTimeout(predTimer); aiOffs.forEach((f) => f())
       el.removeEventListener('mousemove', onSelMove); el.removeEventListener('mousedown', onSelDown, true); el.removeEventListener('mouseup', onSelUp, true)
       el.removeEventListener('dragstart', onDragStart); el.removeEventListener('dragend', onDragEnd)
-      cancelAnimationFrame(hovRaf); offScroll.dispose(); box?.removeEventListener('mousemove', onHover); box?.removeEventListener('mouseleave', onLeave); clearTimeout(hlTimer); clearTimeout(compTimer); term.textarea?.removeEventListener('blur', onBlur); clearTimeout(noteTimer.current); ro.disconnect(); offPrefs(); offBuf(); offProbe(); setTermBadge(info.id, null); fitRef.current = null; termRef.current = null; searchRef.current = null; el.removeEventListener('mouseup', onSelCopy); el.removeEventListener('contextmenu', onCtx); el.removeEventListener('paste', onPaste, true); off(); term.dispose() }
+      cancelAnimationFrame(hovRaf); offScroll.dispose(); box?.removeEventListener('mousemove', onHover); box?.removeEventListener('mouseleave', onLeave); clearTimeout(hlTimer); clearTimeout(liveTimer); clearTimeout(compTimer); term.textarea?.removeEventListener('blur', onBlur); clearTimeout(noteTimer.current); ro.disconnect(); offPrefs(); offBuf(); offProbe(); setTermBadge(info.id, null); fitRef.current = null; termRef.current = null; searchRef.current = null; el.removeEventListener('mouseup', onSelCopy); el.removeEventListener('contextmenu', onCtx); el.removeEventListener('paste', onPaste, true); off(); term.dispose() }
   }, [info.id])
 
   // 切到前台时补一次 fit：ResizeObserver 在容器由 hidden 变可见的同一帧不一定触发，显式兜底

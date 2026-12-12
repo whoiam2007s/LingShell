@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import { ChevronRight, Brain } from 'lucide-react'
 import { charCount, fmtChars, tr } from '@lingshell/shared'
 import type { ConvItem } from '../useConversation.js'
@@ -7,7 +7,7 @@ import { ReasoningElapsed } from './TurnTime.js'
 
 // AI 思考过程：可折叠，默认收起。标题行：「思考过程 · 12.3秒 · 1,234 字」（时长没有记录就只显示字数）
 // live = 所在回合仍在进行（决定未结束的思考块是否实时计时）
-export function ReasoningItem({ item, streaming, live = false }: { item: ConvItem; streaming: boolean; live?: boolean }) {
+function ReasoningItemInner({ item, streaming, live = false }: { item: ConvItem; streaming: boolean; live?: boolean }) {
   const [open, setOpen] = useState(false)
   const preview = item.text.slice(0, 60).replace(/\n/g, ' ')
   const chars = useMemo(() => charCount(item.text), [item.text])
@@ -41,3 +41,6 @@ export function ReasoningItem({ item, streaming, live = false }: { item: ConvIte
     </div>
   )
 }
+
+// 父级每 50ms 增量落地都会重渲整棵树：思考块只依赖自己的 item / 状态，memo 掉
+export const ReasoningItem = memo(ReasoningItemInner)

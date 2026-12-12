@@ -847,30 +847,30 @@ export function TerminalView() {
     <TerminalDrawer inline open={drawer !== null} onClose={() => setDrawer(null)}>
         {(drawer === 'hostcheck' || drawerSeen.hostcheck) && (
           <div className={drawer === 'hostcheck' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-            <HostCheckDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+            <HostCheckDrawer key={activeId} term={activeTerm} visible={drawer === 'hostcheck'} onClose={() => setDrawer(null)} />
           </div>
         )}
         {(drawer === 'cron' || drawerSeen.cron) && (
           <div className={drawer === 'cron' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-            <CronDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+            <CronDrawer key={activeId} term={activeTerm} visible={drawer === 'cron'} onClose={() => setDrawer(null)} />
           </div>
         )}
         {(drawer === 'disk' || drawerSeen.disk) && (
           <div className={drawer === 'disk' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-            <DiskUsageDrawer key={`${activeId}:${diskPath ?? ''}`} term={activeTerm} initialPath={diskPath} onClose={() => setDrawer(null)}
+            <DiskUsageDrawer key={`${activeId}:${diskPath ?? ''}`} term={activeTerm} initialPath={diskPath} visible={drawer === 'disk'} onClose={() => setDrawer(null)}
               onReveal={(p) => { revealRoot.current = activeTerm?.type === 'ssh' || !/^[A-Za-z]:/.test(p) ? p : p.replace(/\//g, '\\'); setDrawer('explorer') }} />
           </div>
         )}
         {(drawer === 'firewall' || drawerSeen.firewall) && (
           <div className={drawer === 'firewall' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-            <FirewallDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+            <FirewallDrawer key={activeId} term={activeTerm} visible={drawer === 'firewall'} onClose={() => setDrawer(null)} />
           </div>
         )}
         {(drawer === 'topology' || drawerSeen.topology) && (
           // 这里必须用 hidden（display:none）而不是 invisible：React Flow 给节点挂行内 visibility: visible，
           // 会覆盖祖先的 visibility:hidden，导致切到别的面板后拓扑图还浮在上面。
           <div className={drawer === 'topology' ? 'absolute inset-0' : 'absolute inset-0 hidden pointer-events-none'}>
-            <TopologyDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+            <TopologyDrawer key={activeId} term={activeTerm} visible={drawer === 'topology'} onClose={() => setDrawer(null)} />
           </div>
         )}
         {(drawer === 'database' || drawerSeen.database) && (
@@ -880,17 +880,17 @@ export function TerminalView() {
         )}
         {(drawer === 'k8s' || drawerSeen.k8s) && (
           <div className={drawer === 'k8s' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-            <K8sDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+            <K8sDrawer key={activeId} term={activeTerm} visible={drawer === 'k8s'} onClose={() => setDrawer(null)} />
           </div>
         )}
         {(drawer === 'docker' || drawerSeen.docker) && (
           <div className={drawer === 'docker' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-            <DockerDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+            <DockerDrawer key={activeId} term={activeTerm} visible={drawer === 'docker'} onClose={() => setDrawer(null)} />
           </div>
         )}
         {(drawer === 'systemd' || drawerSeen.systemd) && (
           <div className={drawer === 'systemd' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-            <ServiceDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+            <ServiceDrawer key={activeId} term={activeTerm} visible={drawer === 'systemd'} onClose={() => setDrawer(null)} />
           </div>
         )}
         {(drawer === 'processes' || drawerSeen.processes) && (
@@ -900,7 +900,7 @@ export function TerminalView() {
         )}
         {(drawer === 'ports' || drawerSeen.ports) && (
           <div className={drawer === 'ports' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-            <PortsDrawer key={activeId} term={activeTerm} onClose={() => setDrawer(null)} />
+            <PortsDrawer key={activeId} term={activeTerm} visible={drawer === 'ports'} onClose={() => setDrawer(null)} />
           </div>
         )}
         {(drawer === 'alerts' || drawerSeen.alerts) && (

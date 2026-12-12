@@ -20,7 +20,7 @@ type Logs = { kind: 'c' | 'p'; id: string; name: string; text?: string; err?: st
 // 容器视图：当前终端所在主机的容器列表 / 日志 / 进入 / 启停，以及「Compose 项目」页签（docker compose ls，up / down / 重启 / 日志）。
 // SSH 终端走独立 exec channel，本地终端是本机 docker（本机视图）；都不进交互 shell。
 // 无权限时若免密 sudo 可用，由用户点「改用 sudo -n」（绝不提示密码；本机不走 sudo）。切终端时由外层 key 重挂载
-export function DockerDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function DockerDrawer({ term, onClose, visible = true }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const local = !!term && dockerLocalSupported(term.type)
   const ok = !!term && (local || dockerSupported(term.type, term.os))
   const [tab, setTab] = useState<'containers' | 'compose'>('containers')
@@ -54,7 +54,8 @@ export function DockerDrawer({ term, onClose }: { term?: TerminalInfo; onClose: 
       : client.docker.list(tid, mode).then((r) => { if (my === listSeq.current) { setRes(r); if (statsOn.current && r.containers) loadStats() } })
     p.catch((e) => { if (my === listSeq.current) setErr(errText(e)) }).finally(() => { if (my === listSeq.current) setLoading(false) })
   }, [ok, tid, mode, tab, loadStats])
-  useEffect(() => { refresh() }, [refresh])
+  // 收起（被别的抽屉盖住）时不拉数据：抽屉是常驻挂载的，切终端会整体重挂载，隐藏的也一起重跑首拉
+  useEffect(() => { if (visible) refresh() }, [refresh, visible])
 
   const loadLogs = (l: Logs) => {
     const my = ++logSeq.current

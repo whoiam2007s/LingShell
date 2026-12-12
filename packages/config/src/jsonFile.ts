@@ -43,13 +43,14 @@ export function atomicWrite(file: string, content: string, rename: (a: string, b
   const tmp = `${file}.tmp`
   // 0600：配置里有加密凭据 / 设备令牌哈希 / 保险箱密文；多用户机器上其他本地用户不该能读（Windows 忽略 mode）
   writeFileSync(tmp, content, { encoding: 'utf8', mode: 0o600 })
-  for (let i = 0; i < 8; i++) {
+  // 重试 3 次 × 15ms（最坏 45ms）；以前 8 轮递增共约 0.5 秒，期间主进程事件循环完全冻住（Atomics.wait）
+  for (let i = 0; i < 3; i++) {
     try { rename(tmp, file); return } catch (e) {
       if (!RETRY_CODES.has((e as NodeJS.ErrnoException).code ?? '')) throw e
-      sleepSync(15 * (i + 1))   // 15ms, 30ms … 共约 0.5 秒
+      sleepSync(15)
     }
   }
-  writeFileSync(file, content, 'utf8')
+  writeFileSync(file, content, { encoding: 'utf8', mode: 0o600 })   // 退路也带 0600：这些文件里有加密凭据，不能按 umask 建成 0644
   try { unlinkSync(tmp) } catch { /* 留着也无害，下次写会覆盖 */ }
 }
 

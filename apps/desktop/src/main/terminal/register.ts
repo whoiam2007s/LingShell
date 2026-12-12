@@ -27,7 +27,7 @@ import type { registerOpsIpc } from '../ops/index.js'
 type Deps = Pick<ReturnType<typeof registerFilesIpc>, 'externalEdit'> & Pick<ReturnType<typeof registerOpsIpc>, 'ports'>
 
 export function registerTerminalIpc(ctx: MainContext, deps: Deps) {
-  const { sys, terminals, recUnsub, termSize, recorder, vault, recMask, send, paths, hostStore, win, hiddenTerms, hostOf, termHostKey,
+  const { sys, cachedSys, terminals, recUnsub, termSize, recorder, vault, recMask, send, sendTerminalData, flushTerminalData, paths, hostStore, win, hiddenTerms, hostOf, termHostKey,
     startLog, startAutoReply, settings, stopRecording, stopLog, autoReply, sessionLog, dashboard, appLock, sessionLogDir, forwards,
     cmdHistory, auditHost, autoReplyStore, resetAutoReplyRules, notifyIfUnfocused, summaryPathOf, electronEncryptor } = ctx
   const { externalEdit, ports } = deps
@@ -98,7 +98,7 @@ export function registerTerminalIpc(ctx: MainContext, deps: Deps) {
     // 设置 → 终端 → 环境变量：新建的本地终端带上（已有终端不受影响，要重开）
     const info = terminals.createLocal({ ...(opts ?? {}), envText: sys().terminalEnv })
     termHostKey.set(info.id, 'local')
-    terminals.onData(info.id, (chunk) => send({ type: 'terminal:data', terminalId: info.id, chunk }))
+    terminals.onData(info.id, (chunk) => sendTerminalData(info.id, chunk))
     startLog(info)
     startAutoReply(info.id)
     return terminals.ready(info.id)   // WSL：等命令捕获探测完（决定 AI 能不能用），先订阅再等，首屏不丢
@@ -140,7 +140,7 @@ export function registerTerminalIpc(ctx: MainContext, deps: Deps) {
     }
     const info: TerminalInfo = { ...created, env: hostOf(hostKey)?.env, ...(savedHostId ? { hostId: savedHostId } : {}) }
     termHostKey.set(info.id, hostKey)
-    terminals.onData(info.id, (chunk) => send({ type: 'terminal:data', terminalId: info.id, chunk }))
+    terminals.onData(info.id, (chunk) => sendTerminalData(info.id, chunk))
     startLog(info)
     startAutoReply(info.id)
     return info
@@ -167,6 +167,7 @@ export function registerTerminalIpc(ctx: MainContext, deps: Deps) {
   })
   ipcMain.handle('terminal:write', (_e, id: string, data: string, opts?: { noHistory?: boolean }) => { terminals.write(id, data, opts?.noHistory === true ? { noHistory: true } : undefined); recorder.input(id, data) })
   ipcMain.handle('terminal:close', (_e, id: string, tmux?: 'kill' | 'keep') => {
+    flushTerminalData(id)   // 攒批里还没发出去的尾巴先送到界面，再关
     void terminals.close(id, tmux === 'kill' || tmux === 'keep' ? tmux : 'idle')
     void stopRecording(id)
     void stopLog(id)
@@ -191,7 +192,7 @@ export function registerTerminalIpc(ctx: MainContext, deps: Deps) {
     const dup = await terminals.duplicate(id)
     const info: TerminalInfo = dup.type === 'ssh' ? { ...dup, env: hostOf(hostKey)?.env } : dup
     termHostKey.set(info.id, hostKey)
-    terminals.onData(info.id, (chunk) => send({ type: 'terminal:data', terminalId: info.id, chunk }))
+    terminals.onData(info.id, (chunk) => sendTerminalData(info.id, chunk))
     startLog(info)
     startAutoReply(info.id)
     return info
@@ -202,7 +203,7 @@ export function registerTerminalIpc(ctx: MainContext, deps: Deps) {
 
   // 主机状态小面板（见 hostStats.ts）：只采 UI 报来的可见终端；SSH 走独立 exec channel，不碰交互 shell
   const hostStats = new HostStatsScheduler({
-    settings: () => ({ enabled: sys().hostStats, intervalSec: sys().hostStatsIntervalSec, prod: sys().hostStatsProd }),
+    settings: () => { const s = cachedSys(); return { enabled: s.hostStats, intervalSec: s.hostStatsIntervalSec, prod: s.hostStatsProd } },
     targets: () => terminals.list().filter((t) => !hiddenTerms.has(t.id)).map((t) => {
       const hostKey = termHostKey.get(t.id) ?? 'local'
       return { id: t.id, hostKey, type: t.type, os: t.os, running: t.status === 'running', prod: t.type === 'ssh' && hostOf(hostKey)?.env === 'prod' }

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Square, Loader2, KeyRound, AlertTriangle, Sparkles, Plus, Terminal, Bug, Server, ChevronUp, Clock, X, ArrowDown, Bot, Info, FlaskConical, CornerDownRight, ShieldCheck, Zap, ShieldAlert, MoreHorizontal, History, Check, Settings2 } from 'lucide-react'
 import { useConversation, type ContextState, type ConvItem, type SessionPhase, type OutgoingAttachments, type TurnStats } from './useConversation.js'
@@ -260,7 +260,9 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
     ? prevStart.idx
     : windowStart(items, visible)
   startRef.current = { sid: activeSessionId, visible, idx: startIdx }
-  const shown = startIdx === 0 ? items : items.slice(startIdx)
+  const shown = useMemo(() => (startIdx === 0 ? items : items.slice(startIdx)), [items, startIdx])
+  // 分组结果是下游整棵回合树的输入：每次渲染现算会逐帧新建对象，TurnBlock 无论如何都会重渲
+  const turns = useMemo(() => groupTurns(shown), [shown])
   const hasMore = startIdx > 0
 
   // 终端紫色标记 → 滚到工具卡片（见 toolFocus.ts）
@@ -919,7 +921,6 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
         )}
         <MsgActionsContext.Provider value={msgActions}><ToolSessionContext.Provider value={activeSessionId || null}><ToolFocusContext.Provider value={toolFocus}>
         {(() => {
-          const turns = groupTurns(shown)
           return turns.map((turn, i) => {
             // 中途追问把同一轮分成了几组：本轮的耗时 / 改动条等只挂在最后一组
             if (turn.turnId && turns[i + 1]?.turnId === turn.turnId) return <TurnBlock key={turn.key} turn={turn} active={false} last={false} />
@@ -1184,9 +1185,9 @@ function UserAttachments({ items }: { items: MsgAttachment[] }) {
 }
 
 // 按 item.kind 路由到对应卡片。外包一层带 id / 类型的 div：Ctrl+↑↓ 找「我的提问」、跨会话搜索跳到命中那条都按它定位
-function TimelineItem(props: { item: ConvItem; active?: boolean; regenFrom?: string; turnUserMsgId?: string }) {
+const TimelineItem = memo(function TimelineItem(props: { item: ConvItem; active?: boolean; regenFrom?: string; turnUserMsgId?: string }) {
   return <div data-item-id={props.item.itemId} data-item-kind={props.item.kind} {...(props.item.msgId ? { 'data-msg-id': props.item.msgId } : {})}><TimelineItemBody {...props} /></div>
-}
+})
 function TimelineItemBody({ item, active = false, regenFrom, turnUserMsgId }: { item: ConvItem; active?: boolean; regenFrom?: string; turnUserMsgId?: string }) {
   const streaming = item.status === 'in_progress'
   switch (item.kind) {

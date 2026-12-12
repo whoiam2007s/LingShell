@@ -29,11 +29,43 @@ export function createMainContext(win: BrowserWindow) {
   const sendTaps: ((ev: AppEvent) => void)[] = []   // 旁听发给界面的事件（手机访问用，见 mobileIpc.ts）
   let clearCardsOnTurnEnd: (sid: string) => void = () => {}
   const send = (ev: AppEvent) => {
+    // 终端输出是攒批发出的（见 sendTerminalData）：其它事件先把它冲出去，保证「输出早于状态 / 退出」
+    const tid = (ev as { terminalId?: string }).terminalId
+    if (ev.type !== 'terminal:data' && tid) flushTerminalData(tid)
     // 退出过程中窗口可能已销毁，而终端数据流 / 定时器 / 后台任务收尾仍会往这里送事件，
     // 直接 send 会抛 “Object has been destroyed”（应用退出时弹崩溃框）。丢弃转发即可。
     if (!win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send('app:event', ev)
     for (const f of sendTaps) f(ev)
     if (ev.type === 'agent:turnCompleted' || ev.type === 'agent:turnFailed') clearCardsOnTurnEnd(ev.sessionId)
+  }
+  // 终端输出攒批：ConPTY / ssh2 的 chunk 很碎（1–8KB），每个 chunk 一次 IPC 在高输出（cat 大文件、构建刷屏）时
+  // 会让主进程和渲染进程一起饱和。按 terminalId 攒 16ms，攒满 64KB 提前发。
+  // 只合并去界面的这一路：录像 / 会话日志 / 自动应答仍拿原始 chunk（它们要精确序列）。
+  const outBuf = new Map<string, string[]>()
+  const outTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  function flushTerminalData(id?: string) {
+    for (const k of id ? [id] : [...outBuf.keys()]) {
+      const t = outTimers.get(k)
+      if (t) { clearTimeout(t); outTimers.delete(k) }
+      const parts = outBuf.get(k)
+      if (!parts?.length) { outBuf.delete(k); continue }
+      outBuf.delete(k)
+      send({ type: 'terminal:data', terminalId: k, chunk: parts.length === 1 ? parts[0] : parts.join('') })
+    }
+  }
+  function sendTerminalData(id: string, chunk: string) {
+    if (!chunk) return
+    const parts = outBuf.get(id) ?? []
+    parts.push(chunk)
+    outBuf.set(id, parts)
+    let size = 0
+    for (const s of parts) size += s.length
+    if (size >= 64 * 1024) { flushTerminalData(id); return }   // 一次 cat 大文件：别攒内存，立刻发
+    if (!outTimers.has(id)) {
+      const t = setTimeout(() => { outTimers.delete(id); flushTerminalData(id) }, 16)
+      t.unref?.()
+      outTimers.set(id, t)
+    }
   }
   // 应用锁：门禁装在所有 handler 注册之前（默认拒绝，见 appLock.ts）。后台连接/AI/巡检照跑，只拦来自 UI 和 HTTP 接口的操作
   const appLock = new AppLock(join(paths.config, 'lock.json'), (locked) => {
@@ -50,8 +82,19 @@ export function createMainContext(win: BrowserWindow) {
   const settings = new SettingsStore(paths.config, electronEncryptor)
   // 系统设置 getter：每次读最新 settings（非快照）。缺省回落 DEFAULT。
   const sys = () => ({ ...DEFAULT_SYSTEM_SETTINGS, ...(settings.get().system ?? {}) })
+  // 热路径用的缓存版：终端每产出一批日志、每秒巡检、传输每 64KB 一块都会调 sys()，而它每次都同步读一遍
+  // settings.json（还要跑 sanitizeSystem / migrateAppearance / profilesOf）。缓存 5 秒：
+  // 这些调用点只关心「历史上限 / 时间戳开关 / 限速 / 巡检开关」，晚 5 秒生效没有可感知差别；设置页仍走 sys() 实时值。
+  let sysCache: { at: number; v: ReturnType<typeof sys> } | undefined
+  const cachedSys = () => {
+    const now = Date.now()
+    if (!sysCache || now - sysCache.at > 5000) sysCache = { at: now, v: sys() }
+    return sysCache.v
+  }
   registerAppearance(win, sys)   // 界面主题 / 缩放：窗口显示前先按已存设置应用（见 appearance.ts）
-  const cmdHistory = new CommandHistoryStore(paths.config, () => sys().historyLimit)
+  const cmdHistory = new CommandHistoryStore(paths.config, () => cachedSys().historyLimit)
+  // 命令历史是攒批落盘的：退出前补一次，别丢最后半秒的命令
+  app.on('before-quit', () => { cmdHistory.flush(); flushTerminalData() })
   const auditStore = new AuditStore(paths.config)
   const terminals = new TerminalManager({
     emit: (terminalId, locked) => { if (!hiddenTerms.has(terminalId)) send({ type: 'terminal:locked', terminalId, locked }) },
@@ -83,7 +126,7 @@ export function createMainContext(win: BrowserWindow) {
   }
   // 会话日志（见 sessionLog.ts）：开关打开后用户可见的终端自动记纯文本；巡检后台终端不记。启动时 + 每天按保留天数清旧
   const sessionLogDir = () => sys().sessionLogDir || join(paths.logs, 'sessions')
-  const sessionLog = new SessionLogger({ dir: sessionLogDir, timestamps: () => sys().sessionLogTimestamps, onError: (m, d) => log('warn', 'main', 'sessionLog', m, d), mask: (s) => vault.maskText(s) })
+  const sessionLog = new SessionLogger({ dir: sessionLogDir, timestamps: () => cachedSys().sessionLogTimestamps, onError: (m, d) => log('warn', 'main', 'sessionLog', m, d), mask: (s) => vault.maskText(s) })
   const logUnsub = new Map<string, () => void>()
   const startLog = (t: Pick<TerminalInfo, 'id' | 'type' | 'title'>) => {
     if (!sys().sessionLog || logUnsub.has(t.id) || hiddenTerms.has(t.id)) return
@@ -100,7 +143,7 @@ export function createMainContext(win: BrowserWindow) {
   pruneLogs()
   setInterval(pruneLogs, 86_400_000).unref()
   // 限速按每个任务（KB/s → 字节/秒）；已结束的任务存历史，重启后传输面板还能看到
-  const transfer = new TransferService((ev) => send(ev), () => sys().transferConcurrency, () => Math.max(0, Number(sys().transferLimitKBps) || 0) * 1024, fileHistory(join(paths.root, 'transfer-history.json')))
+  const transfer = new TransferService((ev) => send(ev), () => cachedSys().transferConcurrency, () => Math.max(0, Number(cachedSys().transferLimitKBps) || 0) * 1024, fileHistory(join(paths.root, 'transfer-history.json')))
   // 主机存储：SSH 主机信息（密码/私钥经 safeStorage 加密）放 ~/.lingshell/config
   const hostStore = new HostStore(paths.config, electronEncryptor)
   // 密钥保险箱（见 secretsIpc.ts）：AI 命令里的 {{secret:名称}} 发进终端前才展开；工具结果 / 会话日志 / 录像里的明文换回占位符
@@ -172,7 +215,7 @@ export function createMainContext(win: BrowserWindow) {
 
   // 建终端后统一：接 onData 转发 + emit terminal:created（让 UI 加标签）
   const wireNewTerminal = (info: import('@lingshell/shared').TerminalInfo) => {
-    terminals.onData(info.id, (chunk) => send({ type: 'terminal:data', terminalId: info.id, chunk }))
+    terminals.onData(info.id, (chunk) => sendTerminalData(info.id, chunk))
     send({ type: 'terminal:created', info })
     startLog(info)
     startAutoReply(info.id)
@@ -261,7 +304,7 @@ export function createMainContext(win: BrowserWindow) {
   setInterval(() => { void pruneBackups() }, 86_400_000).unref()
 
   return {
-    paths, sessionStore, unattended, send, terminals, hostStore, hostOf, termHostKey, wireNewTerminal, hiddenTerms, termEncoding, mcpStore,
+    paths, sessionStore, unattended, send, sendTerminalData, flushTerminalData, cachedSys, terminals, hostStore, hostOf, termHostKey, wireNewTerminal, hiddenTerms, termEncoding, mcpStore,
     auth, sys, settings, redactForAi, fleetDeps, auditStore, fleetOpen, aiSecrets, vault, transfer, fileAccessOf, appLock,
     notifyIfUnfocused, DshController, McpManager, AUTO_COMPACT_CAP, userWatching, notify, wireOf, unifiedDiff, recUnsub, termSize,
     recorder, recMask, startLog, startAutoReply, stopRecording, stopLog, autoReply, sessionLog, dashboard, sessionLogDir, forwards,
