@@ -23,6 +23,21 @@ describe('sentinel command capture', () => {
     expect(r!.exitCode).toBe(0)
   })
 
+  it('大输出分很多小块喂：增量扫描不丢内容、照样认出结束标记', () => {
+    const s = makeSentinel('cat big.log')
+    const p = new SentinelParser(s)
+    p.feed(`${s.startMarker}\r\n`)
+    // 4000 块 × 80 字符 ≈ 320KB：以前每块都扫全量 buf（O(n²)），现在只扫新到的尾巴
+    const line = 'x'.repeat(78) + '\n'
+    for (let i = 0; i < 4000; i++) p.feed(line)
+    p.feed(`${s.endMarker}0__\r\n`)
+    const r = p.result()
+    expect(r).not.toBeNull()
+    expect(r!.output.length).toBeGreaterThan(300_000)
+    expect(r!.output.split('\n').filter((l) => l.length > 0)).toHaveLength(4000)
+    expect(r!.exitCode).toBe(0)
+  })
+
   // 保持会话时 AI 命令跑在 tmux 里：收到的是 tmux 重绘后的字节流（隐藏光标、ESC(B 复位字符集、清行尾、绝对定位、DCS/OSC…），
   // 标记是独占一行的纯文本，剥掉控制序列后照样认得；回显行被折行（长命令）也不误认开始标记
   it('tmux 重绘风格的输出：控制序列夹在标记和输出里也能正确解析', () => {

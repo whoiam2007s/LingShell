@@ -1,4 +1,4 @@
-import { existsSync, copyFileSync } from 'node:fs'
+import { existsSync, copyFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { normalizeMemory, tr, type MemoryCard, type MemoryInput } from '@lingshell/shared'
@@ -20,12 +20,20 @@ export class MemoryStore {
     if (!existsSync(this.file) && existsSync(old)) copyFileSync(old, this.file)
   }
 
+  private cache?: { at: number; v: MemoryFile }
   private read(): MemoryFile {
+    // 内存常驻 + mtime 失效：记忆卡在每次模型请求（系统提示）+ 每次 list_terminals 都会被读，
+    // 不必每次解析 22KB 文件；但配置导入会另建实例写盘、用户也可能手工改，所以文件变了要立刻看到。
+    let at = 0
+    try { at = statSync(this.file).mtimeMs } catch { /* 文件不存在 = 空库 */ }
+    if (this.cache && this.cache.at === at) return this.cache.v
     const f = readJson<MemoryFile>(this.file)
-    return { cards: Array.isArray(f?.cards) ? f.cards : [], legacy: f?.legacy ?? {} }
+    const v = { cards: Array.isArray(f?.cards) ? f.cards : [], legacy: f?.legacy ?? {} }
+    this.cache = { at, v }
+    return v
   }
 
-  list(): MemoryCard[] { return this.read().cards }
+  list(): MemoryCard[] { return [...this.read().cards] }
 
   save(input: MemoryInput, max?: number): MemoryCard {
     const n = normalizeMemory(input, max)
@@ -39,11 +47,12 @@ export class MemoryStore {
 
   delete(id: string): void {
     const f = this.read()
-    writeJson(this.file, { ...f, cards: f.cards.filter((c) => c.id !== id) })
+    f.cards = f.cards.filter((c) => c.id !== id)
+    writeJson(this.file, f)
   }
 
   /** 导入（配置导入用）：整表替换写回，legacy 保留 */
-  replaceAll(cards: MemoryCard[]): void { writeJson(this.file, { ...this.read(), cards }) }
+  replaceAll(cards: MemoryCard[]): void { const f = this.read(); f.cards = [...cards]; writeJson(this.file, f) }
 
   /**
    * 旧「主机备注」→ 该主机的一张「主机备注」卡（向后兼容，不丢数据）：备注原文没变过的不动；

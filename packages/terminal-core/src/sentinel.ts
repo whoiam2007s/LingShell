@@ -45,12 +45,20 @@ export interface SentinelResult {
 }
 
 export class SentinelParser {
-  private buf = ''
+  // 输出按 chunk 只追加、收尾时 join 一次：以前维护一个不断变大的 buf，
+  // 每次 slice 都会把拼接树扁平化（整串复制），长输出是实打实的 O(n²)。
+  private parts: string[] = []
+  private len = 0        // parts 的总长度（= 已开始的输出长度，用于换算结束标记的绝对位置）
+  private scan = ''      // 待扫的尾巴（有界）：结束标记只可能出现在最近的数据里
+  private pre = ''       // 还没找到开始标记时的累积（有界；标记前是回显行，本来就要丢）
   private started = false
   private done: SentinelResult | null = null
   private rest = ''   // 结束标记行之后的剩余文本（已剥 ANSI），原始 chunk 定位不到标记时兜底
   private startRe: RegExp
   private endRe: RegExp
+
+  private static readonly SCAN_CAP = 64 * 1024
+  private static readonly PRE_CAP = 8 * 1024
 
   constructor(private s: Sentinel) {
     // startMarker 后紧跟换行（printf '%s\n' 打印的那个），借此跳过命令回显行里的字面量 startMarker
@@ -60,29 +68,48 @@ export class SentinelParser {
 
   feed(chunk: string): void {
     if (this.done) return
-    this.buf += stripAnsi(chunk)
+    const s = stripAnsi(chunk)
     if (!this.started) {
       // 关键：startMarker 会出现两次——① 命令回显行（bash 把整条 wrapped 命令回显，
       // 内含 `'__CW_START__'` 字面量）② printf 真正打印的、独占一行的 startMarker。
       // 必须锚定 ②：要求 startMarker 紧跟换行（printf '%s\n' 打印后是换行）。
-      // 用 startRe 匹配 "startMarker + 换行"，从其后开始截取，跳过回显行的污染。
-      const sm = this.startRe.exec(this.buf)
-      if (!sm) return
-      this.buf = this.buf.slice(sm.index + sm[0].length)
+      this.pre += s
+      const sm = this.startRe.exec(this.pre)
+      if (!sm) {
+        if (this.pre.length > SentinelParser.PRE_CAP) this.pre = this.pre.slice(-SentinelParser.PRE_CAP)
+        return
+      }
+      const head = this.pre.slice(sm.index + sm[0].length)
+      this.pre = ''
       this.started = true
+      this.ingest(head)
+      return
     }
-    const m = this.endRe.exec(this.buf)
-    if (m) {
-      const output = this.buf.slice(0, m.index)
-      this.done = { output: stripTrailingNewline(stripLeadingNewline(output)), exitCode: parseInt(m[1], 10) }
-      this.rest = stripLeadingNewline(this.buf.slice(m.index + m[0].length))
+    this.ingest(s)
+  }
+
+  private ingest(s: string): void {
+    if (!s) return
+    this.parts.push(s)
+    this.len += s.length
+    this.scan += s
+    const m = this.endRe.exec(this.scan)
+    if (!m) {
+      if (this.scan.length > SentinelParser.SCAN_CAP) this.scan = this.scan.slice(-SentinelParser.SCAN_CAP)
+      return
     }
+    // scan 是输出的尾巴：绝对位置 = 总长 - 尾巴长 + 命中下标
+    const at = this.len - this.scan.length + m.index
+    const all = this.parts.join('')
+    this.done = { output: stripTrailingNewline(stripLeadingNewline(all.slice(0, at))), exitCode: parseInt(m[1], 10) }
+    this.rest = stripLeadingNewline(all.slice(at + m[0].length))
+    this.parts = []; this.len = 0; this.scan = ''
   }
 
   result(): SentinelResult | null { return this.done }
 
   // 超时时取已捕获的部分输出（startMarker 之后，结束标记未到）
-  partial(): string { return this.started ? stripLeadingNewline(this.buf) : '' }
+  partial(): string { return this.started ? stripLeadingNewline(this.parts.join('')) : '' }
 
   // 结束标记所在 chunk 里标记行之后的文本（通常是 shell 提示符），需转发给 UI。
   // 优先在原始 chunk 里定位以保留颜色；标记跨 chunk 时退回剥过 ANSI 的剩余文本。
@@ -109,7 +136,11 @@ export const OSC_MARK = 6973
 export interface CaptureParser { feed(chunk: string): void; result(): SentinelResult | null; partial(): string; tail(rawChunk: string): string }
 
 export class OscSentinelParser implements CaptureParser {
-  private buf = ''
+  // 同 SentinelParser：原始字节按 chunk 追加，只在收尾时 join + 剥一次 ANSI；
+  // 判断结束标记用有界的尾巴，避免每次 slice 触发整串扁平化（长输出 O(n²) 的另一半来源）。
+  private parts: string[] = []
+  private pre = ''
+  private scan = ''
   private started = false
   private done: SentinelResult | null = null
   private rest = ''
@@ -130,26 +161,44 @@ export class OscSentinelParser implements CaptureParser {
   }
   feed(chunk: string): void {
     if (this.done) return
-    this.buf += chunk
     if (!this.started) {
-      const i = this.buf.indexOf(this.start)
-      if (i < 0) { this.buf = this.buf.slice(-64); return }   // 标记前是回显行，只留尾巴防标记跨 chunk
-      const j = this.buf.slice(i).search(/\x07|\x1b\\/)   // eslint-disable-line no-control-regex
-      if (j < 0) return
-      this.buf = this.buf.slice(i + j + (this.buf[i + j] === '\x07' ? 1 : 2))
+      this.pre += chunk
+      const i = this.pre.indexOf(this.start)
+      if (i < 0) { this.pre = this.pre.slice(-64); return }   // 标记前是回显行，只留尾巴防标记跨 chunk
+      const j = this.pre.slice(i).search(/\x07|\x1b\\/)   // eslint-disable-line no-control-regex
+      if (j < 0) { if (this.pre.length > 65536) this.pre = this.pre.slice(-65536); return }
+      const after = this.pre.slice(i + j + (this.pre[i + j] === '\x07' ? 1 : 2))
+      this.pre = ''
       this.started = true
+      this.ingest(after)
+      return
     }
-    // 结束标记是文字：剥掉控制序列再找（ConPTY 可能在中间插光标 / 颜色序列）
-    const plain = stripAnsi(this.buf)
+    this.ingest(chunk)
+  }
+
+  private ingest(s: string): void {
+    if (!s) return
+    this.parts.push(s)
+    this.scan += s
+    // 结束标记只有 ~35 字节：留 16KB 尾巴足够覆盖 ConPTY 插入的控制序列，剥的字节数比 64KB 少 4 倍
+    const WIN = 8 * 1024
+    // 结束标记只可能在最近的数据里：只剥有界的尾巴来判断（以前每个 chunk 都剥整个 buf）
+    if (!this.endRe.test(stripAnsi(this.scan))) {
+      if (this.scan.length > WIN * 2) this.scan = this.scan.slice(-WIN * 2)
+      return
+    }
+    // 命中才整段拼一次、剥一次（收尾只发生一次）
+    const plain = stripAnsi(this.parts.join(''))
     const m = this.endRe.exec(plain)
     if (m) {
       const out = this.dropDisplay(plain.slice(0, m.index).replace(/\r\n?/g, '\n'))
       this.done = { output: out.replace(/\n+$/, ''), exitCode: parseInt(m[1], 10) }
       this.rest = plain.slice(m.index + m[0].length).replace(/^\r?\n/, '')
+      this.parts = []; this.scan = ''
     }
   }
   result(): SentinelResult | null { return this.done }
-  partial(): string { return this.started ? stripAnsi(this.buf).replace(/\r\n?/g, '\n') : '' }
+  partial(): string { return this.started ? stripAnsi(this.parts.join('')).replace(/\r\n?/g, '\n') : '' }
   // 原样显示模式下 tail 不会再转发（输出已经原样到了 UI），这里只给接口兜底
   tail(rawChunk: string): string {
     const m = this.endRe.exec(stripAnsi(rawChunk))

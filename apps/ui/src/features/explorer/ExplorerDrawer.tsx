@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState, useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { X, RefreshCw, Folder, FolderOpen, File as FileIcon, ChevronRight, ChevronDown, Upload, Download, Trash2, FilePlus, FolderPlus, ArrowUp, ArrowLeft, ArrowRight, Search, Bookmark, LocateFixed, Link2, Filter, Columns2, FolderSymlink, FileSymlink, SlidersHorizontal, AlertCircle, Check, ArrowDown, FolderX } from 'lucide-react'
 import {
@@ -216,9 +216,17 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
   const ft = match ? filterTree(children, root, expanded, match) : undefined
   const shown = (e: DirEntry) => !ft || ft.show.has(e.path)
 
-  const byPath = new Map(Object.values(children).flat().map((e) => [e.path, e]))
-  // 某目录下实际显示的项：隐藏文件开关 + 快速过滤 + 排序（展示、范围选、键盘移动都用这一份顺序）
-  const kids = (path: string) => sortEntries((children[path] ?? []).filter((e) => (showHidden || !isHiddenName(e.name)) && shown(e)), sort)
+  const byPath = useMemo(() => new Map(Object.values(children).flat().map((e) => [e.path, e])), [children])
+  // 某目录下实际显示的项：隐藏文件开关 + 快速过滤 + 排序（展示、范围选、键盘移动都用这一份顺序）。
+  // 按目录缓存：以前每次渲染（移动光标、点选一项）都要把每个目录重新 filter + sort，几千项的目录会明显卡。
+  const kidsCache = useMemo(() => new Map<string, DirEntry[]>(), [children, showHidden, sort, filter, expanded, root])
+  const kids = (path: string) => {
+    const hit = kidsCache.get(path)
+    if (hit) return hit
+    const v = sortEntries((children[path] ?? []).filter((e) => (showHidden || !isHiddenName(e.name)) && shown(e)), sort)
+    kidsCache.set(path, v)
+    return v
+  }
   const visible = (path: string): string[] => kids(path).flatMap((e) => [e.path, ...(e.isDir && expanded.has(e.path) ? visible(e.path) : [])])
   // 父目录；比根还短（'/a'→'/'、根是 /home/u）说明父目录就是根
   const dirOf = (p: string) => { const d = parentPath(p); return d.length < root.length ? root : d }

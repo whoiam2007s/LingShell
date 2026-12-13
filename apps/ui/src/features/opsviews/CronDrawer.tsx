@@ -18,7 +18,7 @@ const doneText = (op: Ask['op']) => (op === 'delete' ? tr('已删除') : op === 
 
 // 定时任务：当前 SSH 终端所在主机（Linux）的 crontab（当前用户 / root / /etc/crontab / cron.d）+ systemd timer，翻成人话、算下次运行时间。
 // 只能改当前用户自己的 crontab：新建（可用 AI 把一句话写成任务）、注释 / 恢复、删除；都先确认（生产主机标红），写前备份原 crontab，记执行记录
-export function CronDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function CronDrawer({ term, onClose, visible = true }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const ok = !!term && portsSupported(term.type, term.os)
   const tid = term?.id ?? ''
   const prod = term?.env === 'prod'
@@ -41,7 +41,8 @@ export function CronDrawer({ term, onClose }: { term?: TerminalInfo; onClose: ()
       .catch((e) => { if (n === seq.current) setErr(errText(e)) })
       .finally(() => { if (n === seq.current) setLoading(false) })
   }, [ok, tid])
-  useEffect(() => { refresh() }, [refresh])
+  // 收起（被别的抽屉盖住）时不拉数据：抽屉是常驻挂载的，切终端会整体重挂载，隐藏的也一起重跑首拉
+  useEffect(() => { if (visible) refresh() }, [refresh, visible])
   // 确认框开着时 Esc 只关确认框（不关抽屉 / 新建框）
   useEffect(() => {
     if (!ask) return

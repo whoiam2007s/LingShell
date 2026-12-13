@@ -37,7 +37,7 @@ function actionDisabled(r: SvcRow, a: SvcAction): string | undefined {
 
 // systemd 服务视图：当前 SSH 终端（Linux）所在主机的服务列表（独立 exec channel 跑 systemctl，不进交互 shell）。
 // 搜索 / 只看失败 / 失败置顶；选中一个看 systemctl status，可启停 / 重启 / 重载 / 开机自启（先确认，记执行记录）、查看日志、问 AI。切终端时由外层 key 重挂载
-export function ServiceDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function ServiceDrawer({ term, onClose, visible = true }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const ok = !!term && systemdSupported(term.type, term.os)
   const tid = term?.id ?? ''
   const prod = term?.env === 'prod'
@@ -61,7 +61,8 @@ export function ServiceDrawer({ term, onClose }: { term?: TerminalInfo; onClose:
     client.systemd.list(tid).then((r) => { setList(r); setErr('') }).catch((e) => setErr(errText(e)))
       .finally(() => { inflight.current = false; setLoading(false) })
   }, [ok, tid])
-  useEffect(() => { refresh() }, [refresh])
+  // 收起（被别的抽屉盖住）时不拉数据：抽屉是常驻挂载的，切终端会整体重挂载，隐藏的也一起重跑首拉
+  useEffect(() => { if (visible) refresh() }, [refresh, visible])
 
   const loadStatus = useCallback((name: string) => {
     setStatus({ name })

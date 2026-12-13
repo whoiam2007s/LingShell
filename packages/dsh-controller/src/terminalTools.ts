@@ -116,7 +116,9 @@ export interface TerminalToolDeps {
   // 待输入判别 / 答案决策的接钩：带上会话 id，让它们用**这个会话**选的模型（不是默认配置）
   probeWaitingInput?(tail: string, sessionId?: string): Promise<boolean>
   // 判定为等输入后怎么处理：abort（缺省，发 Ctrl-C 退回提示符）/ handoff（保留现场，命令留给用户敲答案）
-  interactivePolicy?(): 'abort' | 'auto' | 'handoff'
+  interactivePolicy?(sessionId?: string): 'abort' | 'auto' | 'handoff'
+  /** 这个会话是不是子代理：子代理旁边没有用户，等输入不能 handoff（没人敲答案，只会干等到超时） */
+  isSubagentSession?(sessionId: string): boolean
   /** auto 模式：问模型「这条提示该怎么答」，返回要写入终端的一行；undefined = 交给用户 */
   decideInput?(prompt: string, context?: string, sessionId?: string): Promise<string | undefined>
   // dsh agent id → 我方会话 id（上下文重置后两者不同；缺省视为相同）
@@ -973,9 +975,11 @@ export function terminalToolDefs(deps: TerminalToolDeps) {
     const onStall = probe
       ? async (tail: string) => ((await probe(tail, sid).catch(() => false)) ? 'waiting' as const : 'continue' as const)
       : undefined
-    const pol = policy?.() ?? 'abort'
+    const pol = policy?.(sid) ?? 'abort'
+    // 子代理旁边没有用户：等输入一律不交回（交出去没人敲答案，只会干等到超时）
+    const noUser = deps.isSubagentSession?.(sid) === true
     // handoff：判定为等输入时不中止，把终端和命令留给用户（设置 → AI 里选）
-    const handoff = pol === 'handoff'
+    const handoff = pol === 'handoff' && !noUser
     // auto：判定为等输入后先问「该怎么答」，普通 y/n 自己答；答不了再保留现场交给用户
     const answerFor = pol === 'auto' && decide
       ? async (tail: string) => decide(tail, tail, sid).catch(() => undefined)
@@ -987,6 +991,7 @@ export function terminalToolDefs(deps: TerminalToolDeps) {
       ...(onStall ? { onStall } : {}),
       ...(handoff ? { handoff: true } : {}),
       ...(answerFor ? { answerFor } : {}),
+      ...(noUser ? { noHandoff: true } : {}),
     })
   }
   // 后台任务的包装命令（mkdir / nohup / 轮询循环）不进用户终端：优先走旁路通道，没有再在终端里静默跑

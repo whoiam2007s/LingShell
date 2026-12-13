@@ -20,6 +20,8 @@ export interface ExecCaptureOpts {
    * 一条命令最多自动答 MAX_AUTO_ANSWERS 次，防止死循环。
    */
   answerFor?: (prompt: string) => Promise<string | undefined>
+  /** 子代理等没有用户在旁边的调用：答不了也不要把终端交出去（否则没人敲答案，只能干等到超时） */
+  noHandoff?: boolean
 }
 
 /** auto 模式下同一条命令最多自动答几次（多步向导、连续确认会问好几次） */
@@ -260,19 +262,19 @@ export abstract class BaseTerminal implements Terminal {
       // 判定为等输入之后：auto 模式先让调用方决定怎么答（y/n 自己答、需要用户就别答），答不了再交回
       const handleInput = (prompt: string): void => {
         const pick = opts?.answerFor
-        if (!pick || answering || answered >= MAX_AUTO_ANSWERS) { abortForInput(prompt, !!pick); return }
+        if (!pick || answering || answered >= MAX_AUTO_ANSWERS) { abortForInput(prompt, !!pick && !opts?.noHandoff); return }
         answering = true
         void pick(prompt)
           .then((answer) => {
             answering = false
             if (!this.capturing) return
-            if (!answer) { abortForInput(prompt, true); return }   // 交给用户：保留现场
+            if (!answer) { abortForInput(prompt, !opts?.noHandoff); return }   // 交给用户：保留现场（noHandoff 时退回中止）
             answered++
             autoAnswers.push(answer)
             this.writeRaw(`${answer}\r`)
             armStall()   // 答案发出去后命令会继续跑，重新计时
           })
-          .catch(() => { answering = false; abortForInput(prompt, true) })
+          .catch(() => { answering = false; abortForInput(prompt, !opts?.noHandoff) })
       }
       const checkStall = (): void => {
         if (!this.capturing) return

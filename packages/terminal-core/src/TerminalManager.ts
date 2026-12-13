@@ -9,7 +9,7 @@ import { PROMPT_NEWLINE_SETUP } from './promptNewline.js'
 
 /** 允许从 Manager 透传给 BaseTerminal.execCapture 的选项名。
  *  **加新选项必须加到这里**，否则会被静默丢掉（且没有编译错误）。 */
-const CAPTURE_OPT_KEYS = ['wire', 'silent', 'handoff', 'onStall', 'answerFor'] as const
+const CAPTURE_OPT_KEYS = ['wire', 'silent', 'handoff', 'onStall', 'answerFor', 'noHandoff'] as const
 
 
 // ssh：建连参数（含跳板/编码/标题），供「复制会话」原样再开一个；persist：要求保持会话（复制时也用新 tmux 会话）
@@ -309,7 +309,7 @@ export class TerminalManager {
   }
 
   // opts.wire：实际发进 shell 的命令（含密钥明文），command 是占位符原文（回显 / 历史用）；opts.silent：不回显、不记历史（AI 后台任务的退路）
-  async execCapture(id: string, command: string, signal?: AbortSignal, timeoutMs?: number, opts?: { wire?: string; silent?: boolean; handoff?: boolean; onStall?: (tail: string) => Promise<'waiting' | 'continue'>; answerFor?: (tail: string) => Promise<string | undefined> }): Promise<SentinelResult> {
+  async execCapture(id: string, command: string, signal?: AbortSignal, timeoutMs?: number, opts?: { wire?: string; silent?: boolean; handoff?: boolean; noHandoff?: boolean; onStall?: (tail: string) => Promise<'waiting' | 'continue'>; answerFor?: (tail: string) => Promise<string | undefined> }): Promise<SentinelResult> {
     const e = this.get(id)
     if (e.info.manualOnly) throw new Error(`shell_not_supported: ${tr('{shell} 终端是仅手动终端，AI 不能在里面执行命令（命令捕获依赖 bash）', { shell: shellLabel(e.info.shell) })}`)
     if (e.info.status === 'disconnected') throw new Error('terminal_disconnected')

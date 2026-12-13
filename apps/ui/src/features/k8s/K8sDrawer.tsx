@@ -35,7 +35,7 @@ const levelDot = (l?: 'error' | 'warn') => (l === 'error' ? 'bg-[var(--color-dan
 const prefKey = (t: TerminalInfo) => `lingshell.k8s.view:${t.type === 'local' ? 'local' : t.hostId ?? t.detail ?? t.title}`
 const loadPref = (t: TerminalInfo): { ctx?: string; ns?: string } => { try { return JSON.parse(localStorage.getItem(prefKey(t)) ?? '{}') } catch { return {} } }
 
-export function K8sDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function K8sDrawer({ term, onClose, visible = true }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const ok = !!term && k8sSupported(term.type, term.os)
   const tid = term?.id ?? ''
   const local = term?.type === 'local'
@@ -83,7 +83,8 @@ export function K8sDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () 
       setNs(pref.ctx === cx && pref.ns ? pref.ns : p.contexts.find((x) => x.name === cx)?.namespace ?? 'default')
     }).catch((e) => setProbeErr(errText(e)))
   }, [ok, tid])
-  useEffect(() => { runProbe() }, [runProbe])
+  // 收起（被别的抽屉盖住）时不探 kubectl / 不拉资源：抽屉常驻挂载，切终端会整体重挂载
+  useEffect(() => { if (visible) runProbe() }, [runProbe, visible])
   const ready = !!probe?.kubectl && probe.contexts.length > 0 && !!ns
   useEffect(() => { if (ready && term) localStorage.setItem(prefKey(term), JSON.stringify({ ctx, ns })) }, [ready, ctx, ns])
 
@@ -105,7 +106,7 @@ export function K8sDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () 
       .catch((e) => { if (my === inflight.current) { setList(undefined); setErr(errText(e)) } })
       .finally(() => { if (my === inflight.current) setLoading(false) })
   }, [ready, tab, ctx, ns])
-  useEffect(() => { setList(undefined); setSel(undefined); refresh() }, [refresh])
+  useEffect(() => { setList(undefined); setSel(undefined); if (visible) refresh() }, [refresh, visible])
 
   const healthSeq = useRef(0)
   const runHealth = useCallback(() => {

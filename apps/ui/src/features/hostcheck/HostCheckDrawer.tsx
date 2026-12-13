@@ -79,7 +79,7 @@ function TrendCard({ trend }: { trend?: HostTrend }) {
   )
 }
 
-export function HostCheckDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function HostCheckDrawer({ term, onClose, visible = true }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const ok = !!term && hostCheckSupported(term.type, term.os)
   const tid = term?.id ?? ''
   const [hist, setHist] = useState<{ hostKey: string; items: ProfileMeta[] }>()
@@ -91,10 +91,11 @@ export function HostCheckDrawer({ term, onClose }: { term?: TerminalInfo; onClos
 
   const loadHist = useCallback(() => ok ? client.hostCheck.history(tid).then((h) => { setHist(h); return h }) : Promise.resolve(undefined), [ok, tid])
   const open = useCallback((id: string) => { client.hostCheck.get(tid, id).then(setCur, (e) => setErr(errText(e))) }, [tid])
-  // 首次打开：显示最近一份体检（没有就最近一份快照）
+  // 首次打开：显示最近一份体检（没有就最近一份快照）。收起时不拉：抽屉常驻挂载，切终端会整体重挂载
   useEffect(() => {
+    if (!visible) return
     loadHist().then((h) => { const m = h?.items.find((x) => x.type === 'check') ?? h?.items[0]; if (m) open(m.id) }).catch((e) => setErr(errText(e)))
-  }, [loadHist, open])
+  }, [loadHist, open, visible])
 
   // 对比基准：默认是这份之前最近的一份体检（没有体检就最近一份快照）
   const older = useMemo(() => (hist && cur ? hist.items.filter((m) => m.at < cur.at) : []), [hist, cur])

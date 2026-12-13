@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppEvent, ItemKind, ItemStatus, ToolCallInfo, TodoItem, PlanStepView, ApprovalTarget, McpCallView, TurnTimes, MsgAttachment, TurnAttachment, PlanProgress } from '@lingshell/shared'
-import { HOST_NOTICE_AGENT, tr } from '@lingshell/shared'
+import { HOST_NOTICE_AGENT, tr, stripAttachmentsBlocks } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { logger } from '../../lib/logger.js'
 
@@ -152,10 +152,38 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     rerender()
   }
 
+  // 流式增量合并：每个 delta 都 rerender 会让整棵 ChatPanel 按 token 频率重排（还连带整段 Markdown 重解析）。
+  // 攒 50ms 落一次；其它事件到来前先 flush，保证顺序与终态文本正确。
+  const deltaBuf = useRef(new Map<string, { sid: string; itemId: string; kind: ItemKind; turnId?: string; at?: number; text: string }>())
+  const deltaTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const flushDeltas = () => {
+    if (deltaTimer.current) { clearTimeout(deltaTimer.current); deltaTimer.current = undefined }
+    const buf = deltaBuf.current
+    if (!buf.size) return
+    const batch = [...buf.values()]
+    deltaBuf.current = new Map()
+    for (const d of batch) {
+      const items = [...itemsOf(d.sid)]
+      const idx = idxOf(d.sid).get(d.itemId)
+      if (idx === undefined) {
+        idxOf(d.sid).set(d.itemId, items.length)
+        items.push({ itemId: d.itemId, kind: d.kind, status: 'in_progress', text: d.text, turnId: d.turnId, at: d.at })
+      } else items[idx] = { ...items[idx], text: items[idx].text + d.text }
+      itemsMap.current.set(d.sid, items)
+    }
+    rerender()
+  }
+  /** 丢掉某会话还在缓冲里的增量：清空 / 重新生成后这些半句话已是幽灵文本 */
+  const dropDeltas = (sid: string) => {
+    for (const [k, d] of deltaBuf.current) if (d.sid === sid) deltaBuf.current.delete(k)
+  }
+
   useEffect(() => {
     const off = client.on((ev: AppEvent) => {
       const e = ev
       const sid = 'sessionId' in e ? e.sessionId : undefined
+      // 增量是攒着发的：其它事件先落一次，避免「终态先到、增量后到」把文本写乱
+      if (e.type !== 'agent:itemDelta') flushDeltas()
       switch (e.type) {
         case 'agent:turnStarted':
           if (sid) {
@@ -247,12 +275,10 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
           break
         case 'agent:itemDelta': {
           if (!sid || e.kind === 'user_message') break
-          const items = [...itemsOf(sid)]
-          const idx = idxOf(sid).get(e.itemId)
-          if (idx === undefined) { idxOf(sid).set(e.itemId, items.length); items.push({ itemId: e.itemId, kind: e.kind, status: 'in_progress', text: e.text, turnId: e.turnId, at: e.at }) }
-          else items[idx] = { ...items[idx], text: items[idx].text + e.text }
-          itemsMap.current.set(sid, items)
-          rerender()
+          const cur = deltaBuf.current.get(e.itemId)
+          if (cur && cur.sid === sid) cur.text += e.text
+          else deltaBuf.current.set(e.itemId, { sid, itemId: e.itemId, kind: e.kind, turnId: e.turnId, at: e.at, text: e.text })
+          if (!deltaTimer.current) deltaTimer.current = setTimeout(flushDeltas, 50)
           break
         }
         case 'agent:itemUpdated':
@@ -273,8 +299,12 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
               upsert(sid, { itemId: e.itemId, msgId: e.itemId, kind: 'user_message', status: 'completed', text: txt, turnId: e.turnId, at: e.at ?? Date.now(), steered: true, ...(e.attachments?.length ? { attachments: e.attachments } : {}) })
               break
             }
+            // 主进程发出去的文本会在末尾追加路径块 / 上下文块（见 DshController.userContent），
+            // 直接拿本地原文比会配不上 → 回显被当成一条新消息，同一句话出现两个气泡。
             const pending = pendingRef.current.get(sid)
-            if (pending?.length && pending[0].text.trim() === txt.trim()) {
+            const bare = stripAttachmentsBlocks(txt)
+            const head = pending?.[0]?.text.trim()
+            if (pending?.length && (head === txt.trim() || head === bare.trim())) {
               const local = idxOf(sid).get(pending.shift()!.id)
               if (local !== undefined) {
                 idxOf(sid).set(e.itemId, local)
@@ -424,7 +454,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
         }
       }
     })
-    return off
+    return () => { off(); if (deltaTimer.current) { clearTimeout(deltaTimer.current); deltaTimer.current = undefined } }
   }, [])
 
   // 本地乐观气泡 + 记入待回显队列（服务端 user_message 回显时据此配对跳过）
@@ -576,6 +606,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
 
   // 清空某会话的对话状态（删除会话/上下文重置时调用）
   const clearSession = (sid: string) => {
+    dropDeltas(sid)   // 还没落地的增量作废，否则 50ms 后会把半句话重新冒出来
     itemsMap.current.delete(sid)
     indexMap.current.delete(sid)
     busyRef.current.delete(sid)
@@ -600,6 +631,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     const items = [...itemsOf(sid)]
     const at = items.findIndex((it) => it.kind === 'user_message' && (it.msgId === msgId || it.itemId === msgId))
     if (at < 0) { clearSession(sid); return }   // 找不到（不在当前窗口 / id 已变）：退回整屏清空
+    dropDeltas(sid)   // 被摘掉的那一段里还没落地的增量一起作废
     const next = items.slice(0, at)
     itemsMap.current.set(sid, next)
     const idx = new Map<string, number>()

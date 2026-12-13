@@ -2058,6 +2058,9 @@ export class DshController {
     return sessionId ? (this.sessions.get(sessionId) as { profileId?: string } | undefined)?.profileId : undefined
   }
 
+  /** 这个会话是不是子代理（没有用户可交互：等输入 / 弹卡等人的路都要绕开） */
+  isSubagent(sessionId: string): boolean { return this.subagents.has(sessionId) }
+
   /**
    * 规则没识别出来时，用一次一次性小调用判断「命令是不是停在等输入」。
    * 只回 true/false：失败、超时、看不懂一律 false —— 宁可多等到超时，也不误杀正在跑的命令。

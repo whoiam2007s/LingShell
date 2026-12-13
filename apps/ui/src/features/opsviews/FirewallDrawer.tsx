@@ -16,7 +16,7 @@ const ACT_CLS = { allow: 'text-[var(--color-success)]', deny: 'text-[var(--color
 
 // 防火墙规则可读化（只读）：firewalld / ufw / nftables / iptables 有哪个读哪个，解析成「方向 / 动作 / 协议 / 端口 / 来源 / 说明」。
 // 顶部「问 AI」：问题里有端口号就高亮相关规则，并把规则原文 + 该端口的监听情况（ss）放进对话输入框
-export function FirewallDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function FirewallDrawer({ term, onClose, visible = true }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const ok = !!term && portsSupported(term.type, term.os)
   const tid = term?.id ?? ''
   const [list, setList] = useState<FwList>()
@@ -38,7 +38,8 @@ export function FirewallDrawer({ term, onClose }: { term?: TerminalInfo; onClose
     }).catch((e) => { if (n === seq.current) setErr(errText(e)) })
       .finally(() => { if (n === seq.current) setLoading(false) })
   }, [ok, tid])
-  useEffect(() => { refresh() }, [refresh])
+  // 收起（被别的抽屉盖住）时不拉数据：抽屉是常驻挂载的，切终端会整体重挂载，隐藏的也一起重跑首拉
+  useEffect(() => { if (visible) refresh() }, [refresh, visible])
 
   const sec = list?.sections.find((s) => s.tool === tool)
   const port = questionPort(q)

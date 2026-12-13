@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { X, Save, Sparkles, Search, Pilcrow, ScanEye, WrapText, Eraser, ChevronUp, ChevronDown, CaseSensitive, WholeWord, Replace, ReplaceAll, AlertTriangle, Pencil, ExternalLink, FileDiff } from 'lucide-react'
 import { configKind, syntaxLangOf, highlightText, HIGHLIGHT_MAX, SUDO_NEED_PW, tk, tr, type ExplainItem, type FsScope, type TokKind } from '@lingshell/shared'
@@ -63,6 +63,9 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
   const [base, setBase] = useState<string>()      // 打开时（或上次保存后）的磁盘原文，用于并发修改检测
   const [text, setText] = useState('')
   const [loadErr, setLoadErr] = useState<string>()
+  // 不支持应用内预览（二进制 / 没有内置预览器）时：直接交给系统默认程序打开，不再显示红字报错
+  const [extOpened, setExtOpened] = useState(false)
+  const externalTried = useRef(false)
   const [err, setErr] = useState<string>()
   const [note, setNote] = useState('')
   const [diff, setDiff] = useState<string>()       // 非 undefined = 显示保存确认
@@ -104,7 +107,19 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
     setLoadErr(undefined)
     client.fs.readText(scope, path)
       .then((t) => { setBase(t); setText(normalizeEolText(t)) })
-      .catch((e: unknown) => setLoadErr(fmtErr(e)))
+      .catch((e: unknown) => {
+        const msg = fmtErr(e)
+        // 打不开（二进制 / 没有内置预览器）：直接交给系统默认程序，别让用户对着一行报错
+        if (!externalTried.current && /二进制|不支持按文本|不支持预览/.test(msg)) {
+          externalTried.current = true
+          client.preview.openExternal(scope, path).then(
+            () => { setExtOpened(true); setLoadErr(undefined) },
+            (err: unknown) => setLoadErr(tr('用系统程序打开失败：{err}', { err: fmtErr(err) })),
+          )
+          return
+        }
+        setLoadErr(msg)
+      })
   }, [sudo, retry, binaryView])
 
   // ── 保存 ──
@@ -259,10 +274,16 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
 
   // ── 检查：可疑字符、行尾空白、缩进混用 ──
   const big = text.length > HIGHLIGHT_MAX
-  const suspects = useMemo(() => findSuspects(text), [text])
-  const trails = useMemo(() => trailingSpaces(text), [text])
+  // 装饰层 / 语法高亮 / 行号是「按全文重建 DOM」的重活：门槛比 big 低得多，否则几十 KB 的文件每按一个键都要重造上千个节点
+  const decoOff = text.length > 64 * 1024
+  // 两次全文扫描让到低优先级：大文件连续输入时先保证回显跟手，标红 / 计数晚一帧出来
+  const scanText = useDeferredValue(text)
+  const suspects = useMemo(() => findSuspects(scanText), [scanText])
+  const trails = useMemo(() => trailingSpaces(scanText), [scanText])
   const mixedIndent = ind.tabs > 0 && ind.spaces > 0
   const nextSuspect = () => {
+    // 用当前文本现算：suspects 是延迟一帧的（装饰用），跳转要准
+    const suspects = findSuspects(text)
     if (!suspects.length) return
     const s = suspects.find((x) => x.at > cursor.pos) ?? suspects[0]
     const a = area.current
@@ -281,7 +302,8 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
     a.focus(); a.setSelectionRange(p, p); updateCursor(); scrollToPos(p)
   }
   const clean = () => {
-    const n = suspects.length + trails.length
+    // 现算：装饰用的 suspects / trails 可能还停在上一帧
+    const n = findSuspects(text).length + trailingSpaces(text).length
     const next = cleanText(text)
     if (next === text) return
     apply({ text: next, sel: { start: 0, end: 0 } })
@@ -290,7 +312,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
 
   // ── 装饰层：空白符号、行尾空白、可疑字符、查找结果 ──
   const marks = useMemo(() => {
-    if (big) return undefined
+    if (big || decoOff) return undefined
     const d = new Uint8Array(text.length)
     const put = (from: number, to: number, v: number) => { for (let i = from; i < to; i++) if (d[i] < v) d[i] = v }
     if (showWs) {
@@ -299,6 +321,10 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
     }
     if (showInv) for (const s of suspects) put(s.at, s.at + 1, s.kind === 'zw' || s.kind === 'bom' ? D.Zw : D.Bad)
     for (const [i, m] of matches.entries()) put(m.start, m.end, i === curIdx ? D.Cur : D.Match)
+    // 没有任何要标的位置（干净文件最常见）就别逐行建装饰节点：每键几百~上千个 <div> 主要来自这里
+    let any = false
+    for (let i = 0; i < d.length; i++) if (d[i]) { any = true; break }
+    if (!any) return undefined
     const lines: React.ReactNode[] = []
     let pos = 0
     for (const [li, line] of text.split('\n').entries()) {
@@ -316,7 +342,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
       pos += line.length + 1
     }
     return lines
-  }, [text, big, showWs, showInv, suspects, trails, matches, curIdx])
+  }, [text, big, decoOff, showWs, showInv, suspects, trails, matches, curIdx])
 
   // 捕获阶段拦 Ctrl+S / Ctrl+F / Ctrl+H / Ctrl+G / F3 / Esc：抢在抽屉的 Esc 关闭（window 冒泡监听）和终端之前
   const keys = useRef({ requestSave, requestClose, diff, ask, openFind, find, gotoLine, goMatch, syntaxWarn })
@@ -349,7 +375,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
 
   const lines = text.split('\n').length
   // 语法高亮（认得出的文件类型、不太大时）
-  const tokens = useMemo(() => (lang === 'plain' || big ? undefined : highlightText(text, lang)), [text, lang, big])
+  const tokens = useMemo(() => (lang === 'plain' || big || decoOff ? undefined : highlightText(text, lang)), [text, lang, big, decoOff])
   const highlighted = !!tokens
   // 自动换行：两层装饰的宽度要和 textarea 的内容宽度一致（textarea 有滚动条），行号高度跟着每行实际高度走
   const [areaW, setAreaW] = useState<number>()
@@ -482,6 +508,8 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
           // 查看模式优先走预览器：md / csv 把已经读好的正文传下去（切编辑还要用），不再重复读一次；
           // 图片 / PDF 没读文本，由预览器自己读字节
           <PreviewBody scope={scope} path={path} text={binaryView ? undefined : text} />
+        ) : extOpened ? (
+          <div data-editor-external className="p-5 text-[12.5px] text-[var(--color-text-muted)]">{tr('这个文件不能在应用内预览，已用系统默认程序打开')}</div>
         ) : loadErr ? (
           <div data-editor-loaderr className="p-4 text-[12.5px] text-[var(--color-danger)]">{tr('无法打开：{err}', { err: loadErr })}
             {deniedMsg(loadErr) && <button data-sudo-open onClick={onSudo} className="ml-3 rounded border border-[var(--color-danger)] px-2 py-0.5 text-[11px] hover:bg-[color:color-mix(in_srgb,var(--color-danger)_15%,transparent)]">{tr('用 sudo 打开')}</button>}</div>
@@ -490,7 +518,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
         ) : (
           <div className="flex min-h-0 flex-1 bg-[var(--color-bg-base)] font-mono text-[12px] leading-[18px]">
             <div ref={gutter} className="shrink-0 select-none overflow-hidden border-r border-[var(--color-border-subtle)] py-2 text-right text-[color:color-mix(in_srgb,var(--color-text-muted)_70%,transparent)]">
-              {Array.from({ length: lines }, (_, i) => {
+              {!decoOff && Array.from({ length: lines }, (_, i) => {
                 const on = !!hl && i + 1 >= hl.start && i + 1 <= hl.end
                 return <div key={i} data-line={i + 1} style={rowH?.[i] ? { height: rowH[i] } : undefined} onClick={explain ? () => { setGutterLine(i + 1); setHl({ start: i + 1, end: i + 1 }) } : undefined}
                   className={`px-2 ${on || i + 1 === lc.line ? (on ? 'bg-[color:color-mix(in_srgb,var(--color-accent)_30%,transparent)] text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]') : ''} ${explain ? 'cursor-pointer hover:text-[var(--color-accent)]' : ''}`}>{i + 1}</div>

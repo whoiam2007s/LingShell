@@ -59,12 +59,23 @@ function MarkdownImage({ src, alt, title, scope, basePath }: { src?: string; alt
 export function PreviewBody({ scope, path, text }: { scope: FsScope; path: string; text?: string }) {
   const [data, setData] = useState<PreviewData>()
   const [err, setErr] = useState('')
+  // 应用内看不了（太大 / 解码失败 / 类型不支持）时：直接交给系统默认程序，不再卡在报错页
+  const [extOpened, setExtOpened] = useState(false)
+  const triedExternal = useRef(false)
   // md / csv 的正文父组件已经读过（切编辑还要用），这里直接用，不再读一遍；图片 / PDF 没有正文，走 preview.read
   const textKind = text === undefined ? undefined
     : /\.(md|markdown)$/i.test(path) ? 'markdown' : /\.tsv$/i.test(path) ? 'tsv' : /\.csv$/i.test(path) ? 'csv' : undefined
   useEffect(() => {
     if (textKind) return
-    client.preview.read(scope, path).then(setData).catch((e) => setErr(errMsg(e)))
+    client.preview.read(scope, path).then(setData).catch((e) => {
+      const msg = errMsg(e)
+      if (!triedExternal.current) {
+        triedExternal.current = true
+        client.preview.openExternal(scope, path).then(() => setExtOpened(true), () => setErr(msg))
+        return
+      }
+      setErr(msg)
+    })
   }, [scope, path, textKind])
   const mdRef = useRef<HTMLDivElement>(null)
   // react-markdown 不生成标题 id：补上，`[文字](#标题)` 才跳得到
@@ -108,6 +119,7 @@ export function PreviewBody({ scope, path, text }: { scope: FsScope; path: strin
   )
   if (textKind === 'markdown') return mdBlock(text ?? '')
   if (textKind) return <CsvView text={text ?? ''} sep={textKind === 'tsv' ? '\t' : ','} />
+  if (extOpened) return <div data-preview-external className="p-5 text-[12.5px] text-[var(--color-text-muted)]">{tr('这个文件不能在应用内预览，已用系统默认程序打开')}</div>
   if (err) return <div className="p-5 text-[12.5px] text-[var(--color-danger)]">{tr('无法预览：{err}', { err })}</div>
   if (!data) return <div className="flex items-center gap-1.5 p-5 text-[12px] text-[var(--color-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />{tr('读取中…')}</div>
   if (data.kind === 'image') {

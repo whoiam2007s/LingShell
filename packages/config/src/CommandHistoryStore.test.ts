@@ -52,6 +52,7 @@ describe('CommandHistoryStore', () => {
     expect(s.deleteCommand('local', 'ls')).toBe(2)
     expect(s.list('local').map((e) => e.command)).toEqual(['ls -la', 'pwd'])
     expect(s.list('h1').map((e) => e.command)).toEqual(['ls'])
+    s.flush()   // 攒批落盘：读新实例前先刷一次
     expect(new CommandHistoryStore(dir, 200).list('local').map((e) => e.command)).toEqual(['ls -la', 'pwd'])
     expect(s.deleteCommand('local', 'nope')).toBe(0)
     expect(s.deleteCommand('nohost', 'ls')).toBe(0)
@@ -69,8 +70,17 @@ describe('CommandHistoryStore', () => {
     dir = mkdtempSync(join(tmpdir(), 'cmdhist-'))
     const s = new CommandHistoryStore(dir, 200)
     s.add('local', mk({ command: 'echo hello' }))
+    s.flush()
     const raw = readFileSync(join(dir, 'command-history.json'), 'utf8')
     expect(raw).toContain('echo hello')
+  })
+  it('攒批落盘：add 后不立刻写文件，flush() 才落盘（避免每条命令重写整个文件）', () => {
+    dir = mkdtempSync(join(tmpdir(), 'cmdhist-'))
+    const s = new CommandHistoryStore(dir, 200)
+    s.add('local', mk({ command: 'deferred' }))
+    expect(existsSync(join(dir, 'command-history.json'))).toBe(false)
+    s.flush()
+    expect(readFileSync(join(dir, 'command-history.json'), 'utf8')).toContain('deferred')
   })
   it('内存常驻：只在首次载入读盘，新实例能读回已写内容', () => {
     dir = mkdtempSync(join(tmpdir(), 'cmdhist-'))
@@ -80,6 +90,7 @@ describe('CommandHistoryStore', () => {
     writeFileSync(join(dir, 'command-history.json'), '{}', 'utf8')
     expect(s.list('local').map((e) => e.command)).toEqual(['a'])
     s.add('local', mk({ command: 'b' }))
+    s.flush()
     expect(new CommandHistoryStore(dir, 200).list('local').map((e) => e.command)).toEqual(['b', 'a'])
   })
 })

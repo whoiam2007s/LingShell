@@ -145,8 +145,8 @@ describe.skipIf(!hasZstd)('子代理真机验收（真实控制器 + 假模型�
     const s = await ctrl.createSession()
     await runTurn(s.id, '查版本并确认 [[spawn-ask]]')
 
-    // 子代理那次 ask_user 被拒，且记进了执行记录
-    expect(audits.some((a) => String(a.decision) === 'deny:subagent')).toBe(true)
+    // 子代理那次 ask_user 被拒，且记进了执行记录（子代理在后台跑，等它真跑到那一步）
+    await waitFor(() => audits.some((a) => String(a.decision) === 'deny:subagent'))
     // 被拒之后子代理照样收尾：结论回主会话
     await waitFor(() => ctrl.subagentsOf(s.id)[0]?.status === 'done')
     expect(ctrl.subagentsOf(s.id)[0].summary).toContain('结论：可以继续')

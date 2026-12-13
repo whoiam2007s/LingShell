@@ -358,6 +358,7 @@ export const gitdb: Record<string, string> = {
   '发布分支：推送到 origin 并设为上游': 'Publish branch: push to origin and set as upstream',
   'Git 面板支持本地终端和 Linux / macOS 的 SSH 终端：先切到一个终端再打开。': 'The Git panel works with local terminals and Linux / macOS SSH terminals. Switch to one first, then open it.',
   '仓库目录（回车读取）': 'Repository folder (Enter to load)',
+  '当前对话': 'Current conversation',
   '仓库里的任意目录；默认取终端当前目录': 'Any folder inside the repository; defaults to the terminal\'s current directory',
   '跟随终端当前目录': 'Follow terminal\'s current directory',
   '在资源管理器中打开当前目录': 'Open the current directory in the file manager',

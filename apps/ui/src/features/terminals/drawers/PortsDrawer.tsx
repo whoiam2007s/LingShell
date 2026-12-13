@@ -18,7 +18,7 @@ type LocalFwd = PortForwardInfo & { kind?: 'local'; remoteHost: string; remotePo
 
 // 监听端口：当前 SSH 终端所在主机（Linux）的 TCP 监听端口（独立 exec channel 跑 ss / netstat，不进交互 shell）。
 // 每行「转发到本机」建一条临时本地转发（本地端口默认同号、被占用 +1），成功后可在浏览器打开；终端关闭时自动停。切终端时由外层 key 重挂载
-export function PortsDrawer({ term, onClose }: { term?: TerminalInfo; onClose: () => void }) {
+export function PortsDrawer({ term, onClose, visible = true }: { term?: TerminalInfo; onClose: () => void; visible?: boolean }) {
   const local = term?.type === 'local'   // 本机视图：本机监听端口，没有「转发」，改成「结束进程」
   const ok = !!term && (local || portsSupported(term.type, term.os))
   const w = local ? { ...W, proc: 'w-[150px]', act: 'w-[64px]' } : W   // 本机没有转发列，进程名多给点宽度
@@ -42,7 +42,8 @@ export function PortsDrawer({ term, onClose }: { term?: TerminalInfo; onClose: (
       .finally(() => { inflight.current = false; setLoading(false) })
     loadFwds()
   }, [ok, tid, loadFwds])
-  useEffect(() => { refresh() }, [refresh])
+  // 收起（被别的抽屉盖住）时不拉数据：抽屉是常驻挂载的，切终端会整体重挂载，隐藏的也一起重跑首拉
+  useEffect(() => { if (visible) refresh() }, [refresh, visible])
   // 转发状态被动变化（断线重连 / 在设置里被停掉）
   useEffect(() => client.on((ev) => { if (ev.type === 'portForward:changed') loadFwds() }), [loadFwds])
 

@@ -58,6 +58,19 @@ export class CommandHistoryStore {
     this.write()
   }
 
+  private timer?: ReturnType<typeof setTimeout>
   private read(): Data { return (this.cache ??= readJson<Data>(this.filePath) ?? {}) }
-  private write(): void { writeJson(this.filePath, this.cache ?? {}) }
+  // 每条命令都同步重写整个文件（实测 109KB）会卡主进程：攒 500ms 落一次，退出前调 flush()。
+  // 崩溃最多丢最后半秒的命令历史（可接受：历史不是数据源）。
+  private write(): void {
+    if (this.timer) return
+    this.timer = setTimeout(() => this.flush(), 500)
+    this.timer.unref?.()
+  }
+  /** 立刻把待写的改动落盘（退出时调） */
+  flush(): void {
+    if (this.timer) { clearTimeout(this.timer); this.timer = undefined }
+    if (!this.cache) return
+    writeJson(this.filePath, this.cache)
+  }
 }
