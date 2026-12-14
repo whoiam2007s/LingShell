@@ -37,6 +37,7 @@ type Draft = MemoryInput & { scopeKey: string }
 function MemoryBody({ initial, onClose }: { initial: MemoryFilter; onClose: () => void }) {
   const [cards, setCards] = useState<MemoryCard[]>([])
   const [hosts, setHosts] = useState<HostSummary[]>([])
+  const [projects, setProjects] = useState<{ id: string; name: string }[]>([])
   const [where, setWhere] = useState(initial.scope ? scopeValue(initial.scope, initial.target ?? '') : 'all')
   const [category, setCategory] = useState<string>(initial.category ?? '')
   const [q, setQ] = useState(initial.q ?? '')
@@ -49,6 +50,8 @@ function MemoryBody({ initial, onClose }: { initial: MemoryFilter; onClose: () =
   const load = () => client.memory.list().then(setCards).catch((e) => setErr(errText(e)))
   useEffect(() => {
     void load(); client.hosts.list().then(setHosts).catch(() => {})
+    // 项目列表：项目记忆卡的归属（项目与会话的工作目录无关，只按所属项目注入）
+    client.project.list().then((l) => setProjects(l.map((p) => ({ id: p.id, name: p.name })))).catch(() => {})
     // 后台自动梳理攒下的建议：有就显示在「梳理」按钮上（不打扰、不自动改数据）
     client.memory.consolidatePending().then(setPendingConsolidate).catch(() => {})
   }, [])
@@ -57,6 +60,12 @@ function MemoryBody({ initial, onClose }: { initial: MemoryFilter; onClose: () =
   // 左侧导航：分组 = 主机的分组 ∪ 卡片引用过的分组；主机 = 本机 + 已保存主机 + 卡片引用了但已删除的主机
   const groups = useMemo(() => [...new Set([...hosts.flatMap((h) => (h.group ? [h.group] : [])), ...cards.filter((c) => c.scope === 'group').map((c) => c.target)])].sort(), [hosts, cards])
   const hostKeys = useMemo(() => [...new Set(['local', ...hosts.map((h) => h.id), ...cards.filter((c) => c.scope === 'host').map((c) => c.target)])], [hosts, cards])
+  // 项目：现有项目 ∪ 卡片引用过的项目（项目删了也还能看到它的卡）
+  const projectList = useMemo(() => {
+    const m = new Map(projects.map((p) => [p.id, p.name]))
+    for (const c of cards) if (c.scope === 'project' && !m.has(c.target)) m.set(c.target, c.target)
+    return [...m].map(([id, name]) => ({ id, name }))
+  }, [projects, cards])
   const count = (scope: string, target = '') => cards.filter((c) => c.scope === scope && (scope === 'global' || c.target === target)).length
 
   const filter: MemoryFilter = { ...(where === 'all' ? {} : parseScopeValue(where)), ...(category ? { category: category as MemoryCategory } : {}), q }
@@ -97,6 +106,7 @@ function MemoryBody({ initial, onClose }: { initial: MemoryFilter; onClose: () =
 
   const scopeOptions = [
     { value: 'global', label: tr('全局（所有主机）') },
+    ...(projectList.length ? [{ group: tr('项目'), options: projectList.map((p) => ({ value: `project:${p.id}`, label: p.name })) }] : []),
     ...(groups.length ? [{ group: tr('分组'), options: groups.map((g) => ({ value: `group:${g}`, label: g })) }] : []),
     { group: tr('主机'), options: hostKeys.map((k) => ({ value: `host:${k}`, label: hostLabel(k) ?? tr('{name}（已删除）', { name: k }) })) },
   ]
@@ -116,6 +126,8 @@ function MemoryBody({ initial, onClose }: { initial: MemoryFilter; onClose: () =
           <div className="px-2.5 pb-2 pt-1.5 text-[13px] font-semibold text-[var(--color-text-primary)]">{tr('记忆库')}</div>
           <NavBtn value="all" icon={Library} label={tr('全部')} n={cards.length} />
           <NavBtn value="global" icon={Globe} label={tr('全局')} n={count('global')} />
+          {projectList.length > 0 && <div className="px-2.5 pb-0.5 pt-2.5 text-[10.5px] text-[var(--color-text-muted)]">{tr('项目')}</div>}
+          {projectList.map((p) => <NavBtn key={p.id} value={`project:${p.id}`} icon={Folder} label={p.name} n={count('project', p.id)} />)}
           {groups.length > 0 && <div className="px-2.5 pb-0.5 pt-2.5 text-[10.5px] text-[var(--color-text-muted)]">{tr('分组')}</div>}
           {groups.map((g) => <NavBtn key={g} value={`group:${g}`} icon={Folder} label={g} n={count('group', g)} />)}
           <div className="px-2.5 pb-0.5 pt-2.5 text-[10.5px] text-[var(--color-text-muted)]">{tr('主机')}</div>

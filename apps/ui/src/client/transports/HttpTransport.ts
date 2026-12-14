@@ -15,6 +15,9 @@ export class HttpTransport implements AppClient {
     createSession: ni, listSessions: ni, sendTurn: ni, interruptTurn: ni, compact: ni, refreshUsage: ni, steer: ni, unsteer: ni,
     listPersisted: ni, reconnectSession: ni, deleteSession: ni, renameSession: ni, search: ni, setWorkDir: ni, resetContext: ni, continueSession: ni, suggestCommand: ni, forkSession: ni,
   }
+  project: AppClient['project'] = {
+    list: ni, create: ni, update: ni, remove: ni, setSessionProject: ni, activity: ni, clearActivity: ni,
+  }
   settings: AppClient['settings'] = {
     get: ni, save: ni,
   }

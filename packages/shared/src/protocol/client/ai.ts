@@ -6,7 +6,7 @@ import type { UsageRange, UsageSummary, UsageTotals, UsageCurrency, UsagePrices 
 
 export interface AiApi {
   agent: {
-    createSession(opts?: { title?: string; workDir?: string; modelProfileId?: string; thinking?: import('../types.js').ThinkingLevel; agentId?: string }): Promise<SessionInfo>
+    createSession(opts?: { title?: string; workDir?: string; projectId?: string; modelProfileId?: string; thinking?: import('../types.js').ThinkingLevel; agentId?: string }): Promise<SessionInfo>
     listSessions(): Promise<SessionInfo[]>
     sendTurn(sessionId: string, prompt: string): Promise<void>
     interruptTurn(sessionId: string): Promise<void>   // Phase 5：用户主动中断当前 turn

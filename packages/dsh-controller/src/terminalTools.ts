@@ -1336,9 +1336,9 @@ export function terminalToolDefs(deps: TerminalToolDeps) {
         + '排障中发现服务部署路径、配置/日志位置、启停/重启方式、踩过的坑时主动调用。'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
         + '不会直接写入：用户在对话里看到卡片预览、可修改，点「保存」才写入。'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
         + '一事一卡，标题简短；只记稳定、可复用、非敏感的事实，绝不包含密码、密钥、token、连接串；系统提示「主机记忆库」里已有的不要重复新建，要更正就带 card_id 更新。'   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
-        + 'scope=host（缺省）时用 terminal_id（该终端所在主机）或 host_id 指定主机；scope=group 给 group（分组名）；scope=global 对所有主机通用。',   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        + 'scope=host（缺省）时用 terminal_id（该终端所在主机）或 host_id 指定主机；scope=group 给 group（分组名）；scope=project 存进当前会话所属项目（该项目所有会话共享，不需要传 id）；scope=global 对所有主机通用。',   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
       parameters: {
-        scope: optStr('host（缺省）/ group / global'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
+        scope: optStr('host（缺省）/ group / project / global'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
         terminal_id: optStr('scope=host：终端 id（取其所在主机），与 host_id 二选一'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
         host_id: optStr('scope=host：已保存主机 id（本机为 local），与 terminal_id 二选一'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
         group: optStr('scope=group：分组名'),   // i18n-ignore 模型提示词 / 工具说明 / 给模型的结果
@@ -1353,9 +1353,11 @@ export function terminalToolDefs(deps: TerminalToolDeps) {
         const title = String(args.title ?? '').trim()
         const content = String(args.content ?? '').trim()
         if (!title || !content) throw new Error(tr('title 与 content 不能为空'))
-        const scope = args.scope === 'group' || args.scope === 'global' ? args.scope : args.scope === 'host' || args.terminal_id || args.host_id ? 'host' : undefined
+        const scope = args.scope === 'group' || args.scope === 'global' || args.scope === 'project' ? args.scope : args.scope === 'host' || args.terminal_id || args.host_id ? 'host' : undefined
         let target: string | undefined
-        if (scope === 'host') {
+        if (scope === 'project') {
+          // 项目 id 由主进程按当前会话所属项目补齐（AI 不需要也不该知道）
+        } else if (scope === 'host') {
           if (args.host_id) target = String(args.host_id)
           else if (args.terminal_id) {
             // resolveHostKey 对未知终端回落 'local'，不先校验会把知识错记到本机上

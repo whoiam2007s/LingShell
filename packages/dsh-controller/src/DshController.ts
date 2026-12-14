@@ -152,7 +152,9 @@ export interface DshControllerConfig extends TerminalToolDeps {
   // 全局自定义规则（系统设置），每次模型请求现读注入系统提示词
   customRules?(): string
   // 主机记忆库：这些主机（hostKey）相关的记忆卡注入文本（已截断），没有返回 ''。每次模型请求现求值
-  hostMemory?(hostKeys: string[], window?: number): string
+  hostMemory?(hostKeys: string[], window?: number, projectId?: string): string
+  /** 项目活动流：写文件 / 执行命令完成时回调（主进程按会话所属项目落盘；没项目就忽略） */
+  projectActivity?(sessionId: string, input: { tool: string; args: Record<string, unknown>; ok: boolean }): void
   // MCP：连接管理器（boot 时把已连上的服务工具注册进来）；授权要看会话信任档与是否无人值守巡检
   mcp?: McpManager
   trustOf?(sessionId: string): TrustLevel
@@ -330,7 +332,27 @@ export class DshController {
       const secrets = () => this.cfg.aiSecrets?.()
       const vault = this.cfg.secretVault
       const mask = vault ? (s: string) => vault.mask(s) : undefined   // 密钥保险箱明文回写（不受脱敏开关影响）
-      for (const def of terminalToolDefs(deps)) ctx.tools.register(defineTool(def as any))
+      // 项目活动流：写文件 / 执行命令（成功或失败）记一条，新会话启动时据此知道「项目最近进展」
+      const withActivity = (def: ReturnType<typeof terminalToolDefs>[number]) => {
+        const run = def.execute
+        if (!run || !this.cfg.projectActivity) return def
+        const wrapped = {
+          ...def,
+          execute: async (args: unknown, ctx: { agentId?: string }) => {
+            let ok = true
+            try { return await run(args, ctx) }
+            catch (e) { ok = false; throw e }
+            finally {
+              try {
+                const sid = deps.sessionIdOf?.(ctx?.agentId ?? '') ?? ''
+                this.cfg.projectActivity?.(sid, { tool: def.name, args: (args ?? {}) as Record<string, unknown>, ok })
+              } catch { /* 活动记录失败不影响工具本身 */ }
+            }
+          },
+        }
+        return wrapped as typeof def
+      }
+      for (const def of terminalToolDefs(deps)) ctx.tools.register(defineTool(withActivity(def) as any))
       // 看图工具（read_image）：把 1–8 张图片交给当前会话的多模态模型识别。
       // 「支不支持图片」在执行期按会话当前配置再判一次 —— 回合中切了模型也不会误用。
       ctx.tools.register(defineTool(withRedaction(imageToolDef({
@@ -390,12 +412,15 @@ export class DshController {
       // 可切换的角色清单（order 895）与当前计划进度（order 999）：都在系统提示末尾，切角色 / 报进度只动尾部
       installAgentCatalogSection(ctx, (agentId) => this.agentCatalogTextFor(this.dshToOurs.get(agentId) ?? agentId))
       installPlanSection(ctx, (agentId) => this.planProgress.textFor(this.dshToOurs.get(agentId) ?? agentId))
-      // 主机记忆库（按会话：只注入本会话用到过的主机）+ 跨主机提问的用法与主机清单
+      // 记忆库（按会话：本会话用到过的主机 + 所属项目）+ 跨主机提问的用法与主机清单
+      // 项目卡与会话的工作目录无关：只要会话属于项目就注入（项目里的会话共享记忆）
       installMemorySection(ctx, (agentId) => {
-        const keys = this.touched.get(this.dshToOurs.get(agentId) ?? agentId)
         const sid = this.dshToOurs.get(agentId) ?? agentId
+        const keys = this.touched.get(sid)
+        const projectId = this.cfg.sessionStore?.list().find((m) => m.id === sid)?.projectId
+        if (!keys?.size && !projectId) return ''
         // 带上窗口：注入上限按模型窗口算（大窗口多给，小窗口少给）
-        return keys?.size ? this.cfg.hostMemory?.([...keys], this.sessions.get(sid)?.window) ?? '' : ''
+        return this.cfg.hostMemory?.([...(keys ?? [])], this.sessions.get(sid)?.window, projectId) ?? ''
       })
       installFleetSection(ctx, () => this.cfg.fleetHosts?.() ?? [])
       // 分层规则（分组 / 主机按本会话用到过的主机，工作目录按会话绑定的目录）+ 预演模式的做法（只在开着时出现）
@@ -1169,14 +1194,14 @@ export class DshController {
   // ── 会话 ────────────────────────────────────────────
   // 随机 id，删除后不复用：复用会撞上 dsh 磁盘上的旧日志（拒绝新建），还会继承旧会话的授权。
   // hidden：子代理会话——不写进会话列表（UI 上只从主会话的下拉里进去看）
-  async createSession(opts?: { title?: string; workDir?: string; hidden?: boolean; modelProfileId?: string; thinking?: ThinkingLevel; agentId?: string }): Promise<SessionInfo> {
+  async createSession(opts?: { title?: string; workDir?: string; hidden?: boolean; modelProfileId?: string; thinking?: ThinkingLevel; agentId?: string; projectId?: string }): Promise<SessionInfo> {
     const id = `sess_${randomUUID().slice(0, 8)}`
     const createdAt = new Date().toISOString()
     const workDir = opts?.workDir ?? homedir()
     // 钉住哪套模型：默认取当前默认配置；「跟着某个会话走」的（子代理）由调用方把父会话的传进来
     // —— 以前一律用默认，会话切到别的模型后子代理还是用默认那套，与用户预期不符
     const modelProfileId = opts?.modelProfileId ?? this.cfg.resolveSettings().profileId
-    const meta: SessionMeta = { id, title: opts?.title ?? id, threadId: id, createdAt, lastActiveAt: createdAt, workDir, ...(modelProfileId ? { modelProfileId } : {}), ...(opts?.thinking ? { thinking: opts.thinking } : {}), ...(opts?.agentId ? { agentId: opts.agentId } : {}) }
+    const meta: SessionMeta = { id, title: opts?.title ?? id, threadId: id, createdAt, lastActiveAt: createdAt, workDir, ...(modelProfileId ? { modelProfileId } : {}), ...(opts?.thinking ? { thinking: opts.thinking } : {}), ...(opts?.agentId ? { agentId: opts.agentId } : {}), ...(opts?.projectId ? { projectId: opts.projectId } : {}) }
     const info = await this.spawn(id, meta)
     if (!opts?.hidden) this.cfg.sessionStore?.upsert({ ...meta, title: info.title })
     return info
@@ -2326,6 +2351,18 @@ export class DshController {
     const m = this.cfg.sessionStore?.list().find((x) => x.id === sessionId)
     if (!m) throw new Error('session_not_found')
     this.cfg.sessionStore?.upsert({ ...m, workDir })
+  }
+
+  /**
+   * 会话改归属（项目）：只改 projectId，**不动 workDir**——会话的工作目录是它自己的，
+   * 项目只是把它归到一起共享记忆。projectId 传 null = 移出项目（变「未归类」）。
+   */
+  setSessionProject(sessionId: string, projectId: string | null): void {
+    const m = this.cfg.sessionStore?.list().find((x) => x.id === sessionId)
+    if (!m) throw new Error('session_not_found')
+    const next: SessionMeta = { ...m }
+    if (projectId) next.projectId = projectId; else delete next.projectId
+    this.cfg.sessionStore?.upsert(next)
   }
 
   /** 上下文重置：换一个新的 dsh 会话（旧日志留在磁盘上不再引用），可选把交接总结当首条消息发出。 */

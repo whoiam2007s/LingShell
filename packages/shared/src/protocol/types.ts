@@ -909,7 +909,58 @@ export interface SessionMeta {
   digestSent?: boolean
   /** 会话绑定的 Agent（角色）id：正文进系统提示、tools 收窄工具集；缺省 = 不绑定 */
   agentId?: string
+  /** 所属项目 id（projects.json 里的 ProjectMeta.id）；缺省 = 未归类 */
+  projectId?: string
 }
+
+// ── 项目（Project）：把会话归到一起共享记忆。项目只是管理单元，不是工作目录 ──
+// 会话各自在自己的 workDir 里干活（新建时默认取项目 rootDir）；项目只登记涉及哪些目录（概览展示用）。
+export interface ProjectMeta {
+  id: string
+  name: string
+  rootDir: string           // 主目录：新建会话的默认工作目录
+  extraDirs?: string[]      // 关联目录：仅档案（概览展示），不注入提示词、不影响会话读写范围
+  createdAt: string
+  lastActiveAt: string
+  pinned?: boolean
+  archived?: boolean
+  defaultAgentId?: string   // 项目内新建会话默认绑定的 Agent；缺省 = 不绑定
+}
+
+/** 项目目录的运行时视图（概览 / 对话框展示用；available 由异步 stat 探测，不进请求组装路径） */
+export interface ProjectDir { path: string; isRoot: boolean; available: boolean }
+
+/** 项目活动记录：谁在哪个会话改了什么。只记写文件 / 执行命令 / 失败，不记纯问答 */
+export interface ProjectActivity {
+  at: string
+  sessionId: string
+  sessionTitle?: string     // 记下标题，会话删了也看得懂
+  kind: 'write' | 'exec' | 'fail'
+  target: string            // 文件路径或命令摘要（≤ 200 字）
+  ok: boolean
+}
+
+/** 界面用的项目视图：项目 + 会话数 + 记忆数（会话明细由 UI 按 projectId 过滤） */
+export interface ProjectView extends ProjectMeta { sessionCount: number; memoryCount: number }
+
+/** 新建项目的入参 */
+export interface ProjectInput {
+  name: string
+  rootDir: string          // 主目录（新建会话时的默认工作目录）
+  extraDirs?: string[]     // 关联目录（仅档案，概览展示）
+  defaultAgentId?: string
+}
+
+/** 修改项目的入参（只改传了的字段） */
+export interface ProjectPatch {
+  name?: string
+  rootDir?: string
+  extraDirs?: string[]
+  pinned?: boolean
+  archived?: boolean
+  defaultAgentId?: string
+}
+
 export interface ProjectSkillView {
   name: string
   description: string

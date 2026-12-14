@@ -26,7 +26,7 @@ export function memoryHosts(hosts: HostSummary[]): MemoryHost[] {
  * AI 的提议 → 卡片草稿：带 card_id 时沿用原卡归属（没另给的话）；校验主机 / 分组 / 卡片存在。
  * 纯函数，抛出的错误原样进模型
  */
-export function buildProposal(cards: MemoryCard[], hosts: MemoryHost[], req: ProposalReq): Proposal {
+export function buildProposal(cards: MemoryCard[], hosts: MemoryHost[], req: ProposalReq, projects: { id: string; name: string }[] = []): Proposal {
   const existing = req.cardId ? cards.find((c) => c.id === req.cardId) : undefined
   if (req.cardId && !existing) throw new Error(`记忆卡不存在：${req.cardId}（新建请不要填 card_id）`)   // i18n-ignore 报错原样进模型
   const scope = req.scope ?? existing!.scope
@@ -38,16 +38,22 @@ export function buildProposal(cards: MemoryCard[], hosts: MemoryHost[], req: Pro
     const groups = [...new Set(hosts.flatMap((h) => (h.group ? [h.group] : [])))]
     throw new Error(`分组不存在：${target}（现有分组：${groups.join('、') || '无'}）`)   // i18n-ignore 报错原样进模型
   }
+  if (scope === 'project' && !projects.some((p) => p.id === target)) {
+    throw new Error(target ? `项目不存在：${target}` : '当前会话不在任何项目里，无法保存项目记忆（可提示用户先把它归入某个项目）')   // i18n-ignore 报错原样进模型
+  }
   const category: MemoryCategory = MEMORY_CATEGORIES.some((c) => c.id === req.category) ? req.category as MemoryCategory : existing?.category ?? 'other'
   const draft = normalizeMemory({ ...(existing ? { id: existing.id } : {}), scope, target, title: req.title, content: req.content, category, source: 'ai' })
   const label = (k: string) => hosts.find((h) => h.hostKey === k)?.label
-  return { draft, targetLabel: memoryScopeText(draft, label), ...(existing ? { previous: { title: existing.title, content: existing.content } } : {}) }
+  const projectLabel = (id: string) => projects.find((p) => p.id === id)?.name
+  return { draft, targetLabel: memoryScopeText(draft, label, projectLabel), ...(existing ? { previous: { title: existing.title, content: existing.content } } : {}) }
 }
 
 export function registerMemory(d: {
   handle(channel: string, fn: (e: unknown, ...args: unknown[]) => unknown): void
   dir: string
   hosts: () => HostSummary[]
+  /** 项目列表（scope=project 的记忆卡校验归属 / 显示名字） */
+  projects?: () => { id: string; name: string }[]
   localNotes: () => string
   /** 调一次模型（梳理用）；缺省 = 不提供梳理功能 */
   complete?(system: string, user: string, signal: AbortSignal, source: string): Promise<string>
@@ -184,14 +190,16 @@ export function registerMemory(d: {
   return {
     /** 停掉后台定时器（应用退出时调） */
     stop: () => { if (first) clearTimeout(first); if (every) clearInterval(every) },
-    context: (hostKeys: string[], window?: number) => {
+    context: (hostKeys: string[], window?: number, project?: { id: string; name: string }) => {
       const all = memoryHosts(d.hosts())
       // 注入上限按模型窗口的 2% 算（8K–80K）：大窗口模型多给点，小窗口模型别把上下文吃光
       const limit = Math.min(80_000, Math.max(8_000, Math.floor((window ?? 0) * 0.02)))
+      // 项目记忆与会话用到的主机无关：只属于项目、没连过主机的会话也要注入项目卡
       // 只用到了临时主机（未保存）：没有主机 / 分组卡，全局卡照样给
-      return hostKeys.length ? buildMemoryContext(cards(), all.filter((h) => hostKeys.includes(h.hostKey)), limit) : ''
+      if (!hostKeys.length && !project) return ''
+      return buildMemoryContext(cards(), all.filter((h) => hostKeys.includes(h.hostKey)), limit, project)
     },
     titles: (hostKey: string) => cards().filter((c) => c.scope === 'host' && c.target === hostKey).map((c) => c.title),
-    propose: (req: ProposalReq) => buildProposal(cards(), memoryHosts(d.hosts()), req),
+    propose: (req: ProposalReq) => buildProposal(cards(), memoryHosts(d.hosts()), req, d.projects?.() ?? []),
   }
 }

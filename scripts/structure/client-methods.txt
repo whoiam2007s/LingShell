@@ -325,6 +325,13 @@ probe.cancel → probe:cancel
 probe.run → probe:run
 processes.list → processes:list
 processes.signal → processes:signal
+project.activity → project:activity
+project.clearActivity → project:clearActivity
+project.create → project:create
+project.list → project:list
+project.remove → project:remove
+project.setSessionProject → project:setSessionProject
+project.update → project:update
 proxy.get → proxy:get
 proxy.save → proxy:save
 quickCommands.get → quickCommands:get

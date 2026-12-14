@@ -4,7 +4,7 @@ import type { AppClient, AiApi, ApprovalAnswer, AuditEntry, AuthLevel, McpServer
 export function createAiIpc(): AiApi {
   return {
     agent: {
-      createSession: (opts?: { title?: string }) => window.electronAPI.invoke('agent:createSession', opts) as Promise<SessionInfo>,
+      createSession: (opts?: { title?: string; workDir?: string; projectId?: string }) => window.electronAPI.invoke('agent:createSession', opts) as Promise<SessionInfo>,
       listSessions: () => window.electronAPI.invoke('agent:listSessions') as Promise<SessionInfo[]>,
       sendTurn: (sessionId: string, prompt: string) => window.electronAPI.invoke('agent:sendTurn', sessionId, prompt) as Promise<void>,
       steer: (sessionId: string, prompt: string, atts?: unknown[]) => window.electronAPI.invoke('agent:steer', sessionId, prompt, atts) as Promise<string>,

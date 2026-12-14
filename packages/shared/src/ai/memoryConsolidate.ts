@@ -34,7 +34,7 @@ export interface ConsolidatePlan {
   actions: ConsolidateAction[]
 }
 
-const SCOPES: readonly MemoryScope[] = ['host', 'group', 'global']
+const SCOPES: readonly MemoryScope[] = ['project', 'host', 'group', 'global']
 const CATEGORIES: readonly MemoryCategory[] = ['deploy', 'logs', 'ops', 'issue', 'other']
 
 /** 从模型回复里抠出 JSON（容忍 ```json 包裹和前后废话） */

@@ -7,7 +7,7 @@ import type { ApprovalRequest, PlanRequest, DshController, LocalAgents, LocalSki
 import { TemplateStore, newProfileId } from '@lingshell/config'
 import { type AppEvent, type ApprovalAnswer, type UsageRange, type UsagePrices, type TemplateInput, type McpServerInput, type ModelProfile, providerMeta,
   tr, decodeText, encodeText, type NlCommandRequest, buildNlCommandPrompt, sanitizeNlCommand, summarizeUsage, sessionUsage,
-  applyRuleVerdict, evaluateCommandRules, dangerCheck, mergeSystemPatch, INPUT_MAX, tooLong } from '@lingshell/shared'
+  applyRuleVerdict, evaluateCommandRules, dangerCheck, mergeSystemPatch, INPUT_MAX, tooLong, toActivity, buildActivityDigest } from '@lingshell/shared'
 import { randomUUID } from 'node:crypto'
 import { log, type MainContext } from '../core/index.js'
 import { type FileAccess, localAccess, sftpAccess, writeEnsureDir, writeWithBackup, MAX_FILE_BYTES, EXT_EDIT_MAX_BYTES } from '../files/index.js'
@@ -170,6 +170,7 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
   // 主机记忆库（见 memoryIpc.ts）+ 跨主机提问的执行通道（见 fleetExec.ts，连接选择同批量执行）
   const memory = registerMemory({
     handle: (ch, fn) => ipcMain.handle(ch, fn), dir: paths.config, hosts: () => hostStore.list(), localNotes: () => sys().localNotes,
+    projects: () => ctx.projectStore.list().map((p) => ({ id: p.id, name: p.name })),
     // 梳理要调一次模型：复用 dsh 的一次性补全通道
     complete: (s, u, sig, src) => controllerRef.current!.complete(s, u, sig, src),
     // 后台攒到建议了：告诉界面（记忆库入口上显示「有 N 条整理建议」），不弹窗、不打断
@@ -331,11 +332,31 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
       },
     },
     proposeMemory: (sessionId, req) => {
-      const p = memory.propose(req)
+      // scope=project：AI 拿不到项目 id，这里按当前会话所属项目补上（会话不在项目里 → target 为空，buildProposal 会拒绝）
+      const target = req.scope === 'project' && !req.target
+        ? ctx.sessionStore.list().find((m) => m.id === sessionId)?.projectId ?? ''
+        : req.target
+      const p = memory.propose(req.scope === 'project' ? { ...req, target } : req)
       send({ type: 'memory:proposal', proposalId: randomUUID(), sessionId, ...p })
       return { targetLabel: p.targetLabel }
     },
-    hostMemory: (keys, window) => memory.context(keys, window),
+    hostMemory: (keys, window, projectId) => {
+      const project = projectId ? ctx.projectStore.get(projectId) : undefined
+      const mem = memory.context(keys, window, project)
+      if (!project) return mem
+      // 项目最近进展（其他会话做的）：与会话工作目录无关，同项目的会话都能看到
+      const digest = buildActivityDigest(ctx.projectActivity.recent(project.id, 20))
+      return [mem, digest].filter(Boolean).join('\n\n')
+    },
+    // 写文件 / 执行命令完成后记一条项目进展（不阻塞对话；记不上就忽略）
+    projectActivity: (sessionId, input) => {
+      try {
+        const m = ctx.sessionStore.list().find((x) => x.id === sessionId)
+        if (!m?.projectId) return
+        const entry = toActivity({ ...input, sessionId, ...(m.title ? { sessionTitle: m.title } : {}) })
+        if (entry) ctx.projectActivity.append(m.projectId, entry)
+      } catch { /* 活动记录失败不影响对话 */ }
+    },
     // 跨主机提问：只给名称 / id / 分组 / 环境；只读判定同巡检白名单
     fleetHosts: () => hostStore.list().map((h) => ({ id: h.id, label: h.label, ...(h.group ? { group: h.group } : {}), ...(h.env ? { env: h.env } : {}) })),
     runOnHosts: (hosts, command, ms, signal, sid) => runOnHosts(hosts, sid && unattended.has(sid) ? fleetOpenUnattended : fleetOpen, command, ms, signal),
@@ -415,7 +436,15 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
   win.webContents.on('did-start-loading', () => controller.markRendererReloaded())
 
   // agent handlers
-  ipcMain.handle('agent:createSession', (_e, opts) => controller.createSession(opts))
+  // 项目内新建会话：没显式给工作目录时用项目主目录。项目只提供默认值，会话之后仍可自由改目录。
+  ipcMain.handle('agent:createSession', (_e, opts) => {
+    type CreateOpts = NonNullable<Parameters<typeof controller.createSession>[0]>
+    const o = (opts ?? {}) as CreateOpts
+    const project = o.projectId ? ctx.projectStore.get(o.projectId) : undefined
+    const merged: CreateOpts = { ...o, ...(project && !o.workDir ? { workDir: project.rootDir } : {}) }
+    if (!project) delete merged.projectId
+    return controller.createSession(merged)
+  })
   // 子代理列表（会话标题栏下拉）：某个会话派过哪些子代理、各自状态
   ipcMain.handle('subagent:list', (_e, sessionId: string) => controller.subagentsOf(String(sessionId ?? '')))
   // 手动停止子代理：给 subagentId 就只停那一条，不传 = 停本会话所有子代理（不碰父会话 / 后台命令）

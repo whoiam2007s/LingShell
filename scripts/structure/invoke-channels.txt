@@ -324,6 +324,13 @@ probe:cancel
 probe:run
 processes:list
 processes:signal
+project:activity
+project:clearActivity
+project:create
+project:list
+project:remove
+project:setSessionProject
+project:update
 proxy:get
 proxy:save
 quickCommands:get

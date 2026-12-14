@@ -9,11 +9,12 @@ import type { DbApi } from './db.js'
 import type { IntegrationsApi } from './integrations.js'
 import type { MobileApi } from './mobile.js'
 import type { AppApi } from './app.js'
+import type { ProjectsApi } from './projects.js'
 
 export type { SshCreateOpts } from './terminal.js'
-export type { TerminalApi, AiApi, OpsApi, FilesApi, GitApi, DbApi, IntegrationsApi, MobileApi, AppApi }
+export type { TerminalApi, AiApi, OpsApi, FilesApi, GitApi, DbApi, IntegrationsApi, MobileApi, AppApi, ProjectsApi }
 
-export interface AppClient extends TerminalApi, AiApi, OpsApi, FilesApi, GitApi, DbApi, IntegrationsApi, MobileApi, AppApi {
+export interface AppClient extends TerminalApi, AiApi, OpsApi, FilesApi, GitApi, DbApi, IntegrationsApi, MobileApi, AppApi, ProjectsApi {
   // 事件订阅：返回取消订阅函数
   on(handler: (ev: AppEvent) => void): () => void
 }
