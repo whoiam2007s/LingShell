@@ -8,6 +8,7 @@ A project is a management unit that groups sessions working on the same thing �
 
 - Click **Projects** in the left activity bar to open the projects panel; **New** at the top creates a project with a name, root folder and related folders.
 - Projects can be expanded / collapsed, pinned, archived, edited and deleted. Deleting a project only moves its sessions back to **Ungrouped**; sessions and history are kept.
+- The **Archived** and **Ungrouped** groups are collapsed by default; click a group title to expand / collapse it, and the state is remembered (each project's own expanded / collapsed state is remembered too).
 - **New session** inside a project uses that project's root folder by default; sessions created outside projects are ungrouped. A session can still change its own working folder independently of the project folders.
 - Use **⋯ → Move to project…** on a session row, or drag it to another project / **Ungrouped**: only the membership changes, never the working folder. Sessions can be reordered within a group by dragging.
 - The project overview shows the root / related folders (unavailable ones are marked), session count, memory card count, recent progress and the project rules file.

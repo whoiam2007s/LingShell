@@ -17,6 +17,20 @@ const ROW = 'group flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-m
 const KIND = { user: { icon: User, label: tk('提问') }, ai: { icon: Bot, label: 'AI' }, cmd: { icon: TerminalSquare, label: tk('命令') } } as const
 const errText = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const DROP_RING = 'ring-1 ring-[var(--color-accent)] bg-[color:color-mix(in_srgb,var(--color-accent)_8%,transparent)]'
+/** 折叠状态落盘：项目 id → 是否收起；「已归档」「未归类」用特殊键，且默认收起 */
+const COLLAPSED_KEY = 'projects.collapsed'
+const ARCHIVED_GROUP = '@archived'
+const UNGROUPED_GROUP = '@ungrouped'
+const loadCollapsed = (): Record<string, boolean> => {
+  let saved: Record<string, boolean> = {}
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(COLLAPSED_KEY)
+    const j = raw ? (JSON.parse(raw) as unknown) : null
+    if (j && typeof j === 'object' && !Array.isArray(j)) saved = j as Record<string, boolean>
+  } catch { /* 坏值当作没有 */ }
+  // 两个分组默认收起；用户点开 / 收起过之后以保存的为准
+  return { [ARCHIVED_GROUP]: true, [UNGROUPED_GROUP]: true, ...saved }
+}
 
 export function ProjectList({ projects, sessions, activeId, activeProjectId, initialQuery, onSelect, onSelectProject, onNewSession, onNewUngrouped, onNewProject, onEdit, onUpdate, onDelete, onMoveSession, onDropSession, onRename, onDeleteSession, onClose }: {
   projects: ProjectView[]
@@ -40,7 +54,10 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
 }) {
   const now = useNow(60_000)   // 相对时间每分钟刷新
   const runState = useRunStates()
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(loadCollapsed)
+  useEffect(() => {
+    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify(collapsed)) } catch { /* 写不了不影响使用 */ }
+  }, [collapsed])
   const [menu, setMenu] = useState<{ p: ProjectView; left: number; top: number } | null>(null)
   const [sessMenu, setSessMenu] = useState<{ s: SessionMeta; mode: 'main' | 'move'; left: number; top: number } | null>(null)
   const [editing, setEditing] = useState('')
@@ -146,6 +163,8 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
   const live = projects.filter((p) => !p.archived)
   const archived = projects.filter((p) => p.archived)
   const toggle = (id: string) => setCollapsed((m) => ({ ...m, [id]: !m[id] }))
+  const archivedOpen = !collapsed[ARCHIVED_GROUP]
+  const ungroupedOpen = !collapsed[UNGROUPED_GROUP]
   const groupOf = (s: SessionMeta): string | null => (s.projectId && known.has(s.projectId) ? s.projectId : null)
   const groupSessions = (pid: string | null) => (pid ? sessions.filter((s) => s.projectId === pid) : ungrouped)
 
@@ -378,8 +397,13 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
             {live.map(projectRow)}
             {archived.length > 0 && (
               <>
-                <div className="mt-2 px-2 text-[10.5px] text-[var(--color-text-muted)]">{tr('已归档')}</div>
-                {archived.map(projectRow)}
+                <button onClick={() => toggle(ARCHIVED_GROUP)} title={archivedOpen ? tr('收起') : tr('展开')} aria-expanded={archivedOpen}
+                  className="mt-2 mx-1 flex w-[calc(100%-8px)] items-center gap-1 rounded px-2 py-0.5 text-left text-[10.5px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]">
+                  {archivedOpen ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+                  <span className="flex-1">{tr('已归档')}</span>
+                  <span className="tabular-nums">{archived.length}</span>
+                </button>
+                {archivedOpen && archived.map(projectRow)}
               </>
             )}
             {/* 未归类：始终显示，允许在这里直接建临时会话（不属于任何项目） */}
@@ -392,13 +416,18 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
               }}
               onDrop={(e) => { if (!canDropTo(null)) return; e.preventDefault(); e.stopPropagation(); dropOnGroup(null) }}
               className={`group mt-2 mx-1 flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)] ${dropTarget?.type === 'ungrouped' ? DROP_RING : ''}`}>
-              <span className="flex-1">{tr('未归类')}</span>
+              <button onClick={() => toggle(UNGROUPED_GROUP)} title={ungroupedOpen ? tr('收起') : tr('展开')} aria-expanded={ungroupedOpen}
+                className="flex min-w-0 flex-1 items-center gap-1 text-left">
+                {ungroupedOpen ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+                <span className="flex-1">{tr('未归类')}</span>
+                <span className="tabular-nums">{ungrouped.length}</span>
+              </button>
               <button onClick={onNewUngrouped} title={tr('新建会话（未归类）')}
                 className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)]">
                 <Plus className="h-3 w-3" />
               </button>
             </div>
-            {ungrouped.map(sessionRow)}
+            {ungroupedOpen && ungrouped.map(sessionRow)}
             {!projects.length && !sessions.length && (
               <div className="px-2 py-6 text-center text-[11px] text-[var(--color-text-muted)]">
                 {tr('把常用的文件夹建成项目，项目里的会话会共享记忆')}

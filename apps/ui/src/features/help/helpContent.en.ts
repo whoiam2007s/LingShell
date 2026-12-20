@@ -1900,6 +1900,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
       { p: 'A project is a management unit that groups sessions, not a working folder: it stores a name, a root folder (the default folder for new sessions) and extra folders (only for display and opening). Sessions under a project each work in their own working folder and never cross into another; the only shared things are project memory and automatic progress.' },
       { h: 'Managing projects', steps: [
         'Click "Projects" in the left activity bar to open the project panel; click "New" at the top to create a project (name, root folder, extra folders). Projects can be expanded / collapsed, pinned, archived, edited and deleted.',
+        'The "Archived" and "Ungrouped" groups are collapsed by default; click a group title to expand / collapse it, and the state is remembered.',
         '"New session" inside a project uses its root folder by default; sessions created outside projects (Ungrouped) belong to no project. A session can still change its own working folder freely, regardless of the project folder list.',
         'Use "⋯" → "Move to project…" on a session, or drag it to another project / "Ungrouped": only the membership changes, never the working folder. Sessions can also be dragged to reorder within a group.',
         'Deleting a project only moves its sessions to "Ungrouped" and never deletes sessions or history. Project overview shows the root / extra folders (unavailable ones are marked), sessions, project memory count and recent progress, with an entry to open the rules file.',
