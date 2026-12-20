@@ -841,8 +841,9 @@ export const chat: Record<string, string> = {
   ' · 生产': ' · production',
   // 输入框 `/` 唤起 Skill
   '没有匹配的 Skill': 'No matching skill',
-  // 分叉：完整带到新会话
-  '从这里分叉：把当前对话完整带到新会话（含这一条），输入框留空': 'Fork from here: carry the whole conversation (including this message) into a new session and leave the composer empty',
+  // 分叉：带上上一会话摘要和最近几轮
+  '从这里分叉：以这条消息为切点新开会话（带上一会话摘要和最近几轮，含这一条），输入框留空': 'Fork from here: start a new session at this message (with the previous session summary and recent turns, including this one) and leave the composer empty',
+  '更多：添加上下文（文件 / 目录 / 系统截图）/ Skills / 常用任务 / 运维手册': 'More: add context (files / folders / system screenshot) / Skills / templates / runbooks',
   // 分叉：进行中的进度（在旧会话里显示）
   '正在分叉：{stage}': 'Forking: {stage}',
   '读取历史…': 'reading history…',
@@ -1055,8 +1056,8 @@ export const chat: Record<string, string> = {
   '请填写 SQLite 数据库文件路径': 'Enter the SQLite database file path',
   'SQLite 暂不支持查看表结构，可直接在「查询」页签写 PRAGMA / sqlite_master': 'Table structure is not supported for SQLite yet; run PRAGMA / sqlite_master in the Query tab instead',
   'SQLite 暂不支持表列表，可直接在「查询」页签写 PRAGMA / sqlite_master': 'Table list is not supported for SQLite yet; run PRAGMA / sqlite_master in the Query tab instead',
-  '计划进度条、推理等级滑杆的粒子动画': 'Particle animations in the plan progress bar and thinking slider',
-  '关掉后这些地方只显示静态渐变，不再有粒子动画。由这里的开关决定，不跟随系统「减少动画」设置。': 'When off, those areas show a static gradient with no particle animation. Controlled by this switch, not by the system Reduce Motion setting.',
+  '计划进度条、推理等级滑杆的电路与粒子动画': 'Electric-arc and particle animations in the plan progress bar and thinking slider',
+  '关掉后这些地方只显示静态渐变，不再有电流、电弧和粒子动画。由这里的开关决定，不跟随系统「减少动画」设置。': 'When off, those areas show a static gradient with no current, arc or particle animations. Controlled by this switch, not by the system Reduce Motion setting.',
   // ── 对话区模型菜单：按服务分组 ──
   '展开「{name}」': 'Expand "{name}"',
   '收起「{name}」': 'Collapse "{name}"',

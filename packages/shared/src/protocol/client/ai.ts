@@ -38,7 +38,7 @@ export interface AiApi {
     continueSession(sourceSessionId: string, opts?: { title?: string }): Promise<{ session: SessionInfo; digest: string }>
     // 终端里自然语言写命令：用当前模型一次性生成一条命令（不建会话、不带工具、不带终端内容）。失败抛错（中文原因）
     suggestCommand(req: NlCommandRequest): Promise<string>
-    // 从某条用户消息（messageId = 界面上该消息的服务端 id）之前分叉：fork = 新会话「原标题（分叉）」，原会话保留；
+    // 从某条用户消息（messageId = 界面上该消息的服务端 id）之前分叉：fork = 新会话先用「原标题 · N」兜底并立即返回，后台按最新摘要生成标题，原会话保留；
     // regenerate = 本会话原地重跑这条消息（切点前的历史回放给界面）。回合进行中抛 turn_in_progress。text = 该消息原话
     forkSession(sessionId: string, messageId: string, mode: 'fork' | 'regenerate', opts?: { includeTurn?: boolean }): Promise<{ session: SessionInfo; text: string; digest?: string }>
   }

@@ -24,6 +24,7 @@ LingShell assumes that **the AI will make mistakes, networks are watched, and pr
 - **Terminal recordings and session logs**: optionally record sessions for later review.
 - **Diagnostics package**: exports are redacted automatically — no keys or passwords leave the machine.
 - **No telemetry**: no usage data is collected by default; only the model / webhook / MCP endpoints you configure receive data.
+- **Screenshot privacy**: turn on "Hide main window before capture" under Settings → General → System screenshot; screenshots stay locally in `~/.lingshell/screenshots/` (auto-save can be turned off), OCR uses local OS capabilities and never uploads; redaction before the model applies to text only, so mask sensitive screenshots yourself.
 
 ## Settings and data
 

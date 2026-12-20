@@ -138,7 +138,7 @@ function MemoryBody({ initial, onClose }: { initial: MemoryFilter; onClose: () =
             <BookMarked className="h-4 w-4 text-[var(--color-accent)]" />
             <span className="text-[13px] font-semibold text-[var(--color-text-primary)]">{edit ? (edit.id ? tr('编辑记忆卡') : tr('新建记忆卡')) : tr('记忆卡')}</span>
             <HelpTip>
-              {tr('给主机、分组或全局记下部署方式、日志位置、启停方式、已知问题等长期知识。AI 用到某台主机后，会自动读到该主机、所属分组与全局的记忆卡（按更新时间，总长约 4000 字）；')}
+              {tr('给本机、主机、分组、项目或全局记下部署方式、日志位置、启停方式、已知问题、项目约定等长期知识。AI 在项目会话里会读到项目记忆；用到某台主机后，会自动读到该主机、所属分组与全局的记忆卡，本机卡始终带上（按更新时间，总长约 4000 字）；')}
               {' '}{tr('排障中发现值得记住的事，AI 会在对话里提议保存，你点「保存」才写入。旧的「主机备注」已自动迁移成该主机的一张「主机备注」卡。')}
             </HelpTip>
             {!edit && (

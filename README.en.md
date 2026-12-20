@@ -11,7 +11,7 @@ English · [简体中文](README.md) · [Feature guide](#feature-guide) · [Docs
 
 LingShell is an open-source AI terminal workbench built for **two roles: developers and operators**. Pick a role in the session — **Development (default)** works like an engineer (read and change code, run tests, check CI); **Ops** works like an on-call engineer (evidence first, state impact and rollback before any change, read-only investigation by default). The role shapes the system prompt, working habits, and examples; execution modes still govern the safety boundary.
 
-![LingShell main window: chat and terminals](guide/assets/hero.png)
+![LingShell main window: projects panel, AI chat and terminal](guide/assets/hero.png)
 
 - **Two roles, one toolset**: built-in Development (default) and Ops agents, switchable from the bottom bar or with `@` in the composer. You can also write your own or import agents from Claude Code / Codex. Roles change how the AI works, never the safety boundary.
 - **Background subagents**: split parallel work (reading code, scanning hosts, running tests) into subagents that run in the background while the main conversation continues. See what each one is doing in the title bar, stop one or all.
@@ -34,7 +34,7 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 
 - Local terminals (Git Bash / PowerShell / cmd / WSL on Windows; native shells on macOS / Linux) and SSH terminals.
 - AI chat, tool calls, approval cards, four execution modes, execution plans with a progress bar, rollback plans, audit trail, per-turn file changes and undo.
-- Fork from any message (the new session starts with a model-generated summary of the previous session plus the last 3 turns verbatim; the title is generated from that summary), continue in a new session from a summary (same title rule), and new sessions get a short, clear title generated from your first request, thinking depth in four levels (off / low / medium / high, per profile and per session).
+- Fork from any message (the new session starts with a model-generated summary of the previous session plus the last 3 turns verbatim; the title is generated from that summary in the background), continue in a new session from a summary (same background title rule), and new sessions get a short, clear title generated from your first request in the background (never blocking chatting or switching); thinking depth in four levels (off / low / medium / high, per profile and per session; the slider shows current and arc effects of different strength, turnable off under Appearance); automatic context compaction plus manual compact from the notice or the context ring in the footer.
 - Git panel: diff, stage / commit, branch / merge / rebase / stash / blame, AI commit messages.
 - Error location (`file:line` / VS Code Remote), config explanation, API debugger (SSE / streaming / file download), local/remote Docker and K8s.
 - Split panes, broadcast input, pinned/colored/renamed tabs, tmux session persistence, command success/failure marks, history, completion, quick commands, composer, keyword highlighting and alerts.
@@ -63,7 +63,9 @@ Each area has its own page with usage details and caveats (Chinese and English):
 
 | Topic | What's inside |
 | --- | --- |
-| [AI chat & execution](guide/en/ai-chat.md) | Approval cards, execution plans with progress, rollback, run log, projects & project memory, context & attachments, system screenshot / OCR / pinning, Skills / MCP / memory base, usage details |
+| [AI chat & execution](guide/en/ai-chat.md) | Approval cards, execution plans with progress, rollback, run log, automatic session titles & title-bar branch switching, context & manual compaction, image preview, Skills / MCP / memory base, usage details |
+| [Projects, project memory and progress](guide/en/projects.md) | Projects panel, root / related folders, drag grouping, pinning & archiving, project memory, automatic progress and history search |
+| [System screenshot, annotation and pinning](guide/en/screenshot.md) | Region / active window / fullscreen / all displays stitched, delayed capture, annotation tools, OCR, export, pinned snapshots, image preview and local images |
 | [Agents & subagents](guide/en/agents.md) | Built-in Development / Ops roles, custom and imported agents, background subagents, stop one or all, thinking depth |
 | [Terminal](guide/en/terminal.md) | Local & SSH, split & broadcast, search, quick commands, compose bar, highlight alerts, command marks, instant replay |
 | [Hosts & connections](guide/en/hosts.md) | Hosts & groups, imports, keys & credentials, jump / proxy / ProxyCommand, port forwarding, OTP, reconnect |

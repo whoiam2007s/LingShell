@@ -2,7 +2,7 @@
 
 Turn scattered SSH one-liners into a managed host inventory: groups, shared credentials, jump hosts and proxies configured once — used by both you and the AI.
 
-![Advanced host connection settings](../assets/hosts.png)
+![Hosts & connections settings: host list, credentials and advanced entries](../assets/hosts.png)
 
 ## What you get
 

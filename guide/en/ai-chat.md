@@ -2,7 +2,7 @@
 
 The left pane is the AI chat, the right pane is your terminals and hosts. The AI does not just hand you advice in a chat box — it **works in the terminal**: reads command output, decides the next step, edits files, inspects hosts. Every command that touches a machine needs your approval, and everything is logged.
 
-![AI chat with approval card](../assets/ai-chat.png)
+![Projects panel, AI chat and terminal working together](../assets/ai-chat.png)
 
 ## What you get
 
@@ -13,12 +13,12 @@ The left pane is the AI chat, the right pane is your terminals and hosts. The AI
 - **Subagents**: parallel work runs in the background while the main chat continues; inspect them in the title bar, stop one or all.
 - **Rollback**: write operations must come with an undo command; the run log can replay it in one click.
 - **Run log**: time, host, command, exit code, duration and whether it was rejected — all recorded and exportable.
-- **Context management**: long sessions are compacted automatically; hover the context ring in the bottom bar for used / window / auto-compaction threshold; you can also reset or fork a session.
-- **Thinking depth**: every model offers off / low / medium / high, default per profile and overridable per session; "Off" sends no thinking parameter.
+- **Context management**: long sessions are compacted automatically; hover the context ring in the bottom bar for used / window / auto-compaction threshold, click the ring (with confirmation) or "Compact now" in the notice to compact manually; you can also reset or fork a session.
+- **Thinking depth**: every model offers off / low / medium / high, default per profile and overridable per session; "Off" sends no thinking parameter. High / medium / low levels show different speeds and densities of current and leaking arcs around the model slider; turn them off under UI effects and they become a static gradient.
 - **Usage details**: the four bottom-bar metrics (tok/s, cache rate, total tokens, context) each explain themselves on hover — this request, cache hit / miss, request count and cost, context usage.
-- **Projects**: a project groups sessions as a management unit with a root folder and extra folders; each session keeps its own working folder while project memory and automatic progress are shared. The Projects panel supports history search, drag reorder, pin / archive.
-- **Attachments**: drag in screenshots, paste images or attach log files; image preview supports copy / download / annotate and Markdown renders local images; built-in system screenshot (region / active window / fullscreen / all displays stitched, delayed capture, annotation, OCR, export, pin on top, default Alt+Shift+A).
-- **Title bar**: click the branch tag to switch local branches, or click the session name to switch recent sessions in the same project.
+- **Projects**: a project groups sessions as a management unit with a root folder and extra folders; each session keeps its own working folder while project memory and automatic progress are shared. The Projects panel supports history search, drag reorder, pin / archive — see [Projects, project memory and progress](projects.md).
+- **Attachments**: drag in screenshots, paste images or attach log files; image preview supports copy / download / annotate and Markdown renders local images; built-in system screenshot (region / active window / fullscreen / all displays stitched, delayed capture, annotation, OCR, export, pin on top, default Alt+Shift+A) — see [System screenshot, annotation and pinning](screenshot.md).
+- **Title bar**: after the first message, a new session gets a short title generated in the background from your request (forked / split sessions generate theirs from the latest summary, also in the background, without blocking chatting or switching); click the branch tag to switch local branches, or click the session name to switch recent sessions in the same project.
 - **Skills / MCP / memory**: turn team conventions into Skills, wire external tools via MCP, save host facts as memory cards — the AI pulls them in when relevant.
 - **Context references**: `#` points the AI at a specific terminal, host, past session or file; `@` switches roles.
 - **`!` prefix**: a line starting with `!` runs directly in the current terminal, bypassing the AI.
@@ -46,4 +46,4 @@ The left pane is the AI chat, the right pane is your terminals and hosts. The AI
 
 ## Related
 
-- [Agents & subagents](agents.md) · [Terminal](terminal.md) · [Hosts & connections](hosts.md) · [Security & settings](security.md) · [Ops & troubleshooting](ops.md)
+- [Agents & subagents](agents.md) · [Terminal](terminal.md) · [Hosts & connections](hosts.md) · [Security & settings](security.md) · [Ops & troubleshooting](ops.md) · [Projects, project memory and progress](projects.md) · [System screenshot, annotation and pinning](screenshot.md)

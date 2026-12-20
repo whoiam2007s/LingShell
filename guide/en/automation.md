@@ -2,7 +2,7 @@
 
 Turn "the things you check every day" into scheduled jobs that tell you when something breaks, and turn what you did once into a reusable runbook.
 
-![Scheduled inspection and alert push](../assets/automation.png)
+![Scheduled inspections: plans, recent runs and watchdogs](../assets/automation.png)
 
 ## What you get
 

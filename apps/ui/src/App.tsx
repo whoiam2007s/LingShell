@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FolderTree, ShieldCheck, GitBranch, Database, Table2, Code2, ClipboardCheck } from 'lucide-react'
 import { ActivityBar, ActBtn, ActSep } from './components/ActivityBar.js'
 import { ChatPanel, errToPhase, logSessionFailure, needsApiKeySetup } from './features/chat/index.js'
@@ -51,7 +51,7 @@ import { getActiveTerminal } from './lib/activeTerminal.js'
 import { RUNBOOK_VIEW_EVENT } from './features/runbooks/index.js'
 import { COMPLIANCE_BATCH_EVENT } from './features/hostcheck/index.js'
 import { TrayBridge } from './features/shell/index.js'
-import { OnboardingGuide } from './features/onboarding/index.js'
+import { OnboardingGuide, ONBOARDING_VERSION } from './features/onboarding/index.js'
 import { ProjectList, ProjectDialog, ProjectOverview } from './features/projects/index.js'
 import { FolderKanban } from 'lucide-react'
 
@@ -72,7 +72,7 @@ export function App() {
 function AppShell() {
   const { setSessionId: setCtxSession } = useSession()
   const [showSettings, setShowSettings] = useState(false)
-  const [onboarding, setOnboarding] = useState(false)   // 新手引导：首次启动（老用户升级也算）自动弹一次；帮助里可重开
+  const [onboarding, setOnboarding] = useState(false)   // 新手引导：首次启动或引导版本更新时自动弹一次；帮助里可重开
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('model')   // 打开设置时的初始页（模板/巡检入口直达）
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus>()   // 命令面板搜到的设置项：打开后定位到它
   const [sshNewHostSeq, setSshNewHostSeq] = useState(0)   // 主机面板「+」：设置打开到主机页后直接进新建表单
@@ -94,6 +94,28 @@ function AppShell() {
   useEffect(() => {
     if (drawer && !drawerSeen[drawer]) setDrawerSeen((m) => ({ ...m, [drawer]: true }))
   }, [drawer, drawerSeen])
+  // 引导步骤「项目」会先展开项目面板：记住进该项目步骤前的抽屉，离开 / 关闭引导时还原
+  const guideDrawerRef = useRef<'auth' | 'explorer' | 'git' | 'database' | 'projects' | null | undefined>(undefined)
+  const onOnboardingStep = useCallback((step: { id: string }) => {
+    if (step.id === 'projects') {
+      setDrawer((d) => {
+        if (d !== 'projects') guideDrawerRef.current = d
+        return 'projects'
+      })
+    } else if (guideDrawerRef.current !== undefined) {
+      const prev = guideDrawerRef.current
+      guideDrawerRef.current = undefined
+      setDrawer(prev)
+    }
+  }, [])
+  const closeOnboarding = useCallback(() => {
+    if (guideDrawerRef.current !== undefined) {
+      const prev = guideDrawerRef.current
+      guideDrawerRef.current = undefined
+      setDrawer(prev)
+    }
+    setOnboarding(false)
+  }, [])
   // 左边活动栏的 Git 抽屉：进去时带哪个终端 + 起始目录（本地终端默认用对话工作目录）
   const [leftGit, setLeftGit] = useState<{ term?: TerminalInfo; dir?: string }>({})
   const [dbHostKey, setDbHostKey] = useState('local')   // 数据库抽屉按 hostKey 分连接：随当前终端走，没有就本地
@@ -366,9 +388,9 @@ function AppShell() {
     }
   }
 
-  // 新手引导：onboardingDoneVersion 为空（新装 / 从老版本升级）就自动弹一次；完成或跳过都会写标记
+  // 新手引导：没看过或看过的是旧版引导（新装 / 大版本升级）就自动弹一次；完成或跳过都会写当前版本标记
   useEffect(() => {
-    client.settings.get().then((s) => { if (!s?.system?.onboardingDoneVersion) setOnboarding(true) }).catch(() => {})
+    client.settings.get().then((s) => { if (s?.system?.onboardingDoneVersion !== ONBOARDING_VERSION) setOnboarding(true) }).catch(() => {})
   }, [])
 
   // 启动恢复：拉持久化列表 → 选 layout.activeSessionId（或第一个）重连 → 无历史则新建
@@ -553,13 +575,13 @@ function AppShell() {
         <ActivityBar side="left">
           {/* 左侧活动栏分三组：① 文件与项目 ② 历史与记录 ③ 数据与工具；资源管理器 / 授权依赖当前会话，无会话时隐藏 */}
           {/* ① 文件与项目：项目分组（会话归组 + 共享记忆）；资源管理器跟着当前会话的工作目录走 */}
-          <ActBtn title={tr('项目：把会话归到一起共享记忆')} active={drawer === 'projects'} onClick={() => setDrawer((d) => (d === 'projects' ? null : 'projects'))}><FolderKanban className="h-4 w-4" /></ActBtn>
+          <ActBtn title={tr('项目：把会话归到一起共享记忆')} active={drawer === 'projects'} onboarding="projects-btn" onClick={() => setDrawer((d) => (d === 'projects' ? null : 'projects'))}><FolderKanban className="h-4 w-4" /></ActBtn>
           {activeId && <ActBtn title={tr('资源管理器（会话工作目录）')} active={drawer === 'explorer'} onClick={() => setDrawer((d) => (d === 'explorer' ? null : 'explorer'))}><FolderTree className="h-4 w-4" /></ActBtn>}
           <ActBtn title={tr('Git：这个对话的工作目录（改动 / 分支 / 历史 / 储藏 / 同步）')} active={drawer === 'git'} onClick={() => void openGit()}><GitBranch className="h-4 w-4" /></ActBtn>
           {/* ② 记录与记忆：过程留痕（权限与执行记录 / 长期记忆） */}
           <ActSep />
           {activeId && <ActBtn title={tr('会话授权 / 执行记录')} active={drawer === 'auth'} onClick={() => setDrawer((d) => (d === 'auth' ? null : 'auth'))}><ShieldCheck className="h-4 w-4" /></ActBtn>}
-          <ActBtn title={tr('记忆库（主机 / 分组 / 全局记忆卡）')} onClick={() => openMemory()}><BookMarked className="h-4 w-4" /></ActBtn>
+          <ActBtn title={tr('记忆库（主机 / 分组 / 项目 / 全局记忆卡）')} onClick={() => openMemory()}><BookMarked className="h-4 w-4" /></ActBtn>
           {/* ③ 数据与工具：跟「这个项目 / 这台机器」有关，但不依赖终端区停在哪 */}
           <ActSep />
           <ActBtn title={tr('数据库：MySQL / PostgreSQL / Redis / MongoDB 查询、表结构、慢查询')} active={drawer === 'database'} onClick={() => void openDb()}><Database className="h-4 w-4" /></ActBtn>
@@ -721,7 +743,7 @@ function AppShell() {
         <TrayBridge onNewSession={() => { setHelp(false); setPalette(false); closeDashboard(); void newSession() }} onOpenSettings={() => openSettingsAt('general')}
           onCloseOverlays={() => { setShowSettings(false); setHelp(false); setPalette(false); closeDashboard() }} />
         {/* 新手引导：首次启动自动弹；帮助里「重新查看」也会打开同一组件 */}
-        {onboarding && <OnboardingGuide onClose={() => setOnboarding(false)} />}
+        {onboarding && <OnboardingGuide onClose={closeOnboarding} onStep={onOnboardingStep} />}
         {palette && (
           <CommandPalette sessions={sessions} activeSessionId={activeId} onClose={() => setPalette(false)}
             onSelectSession={fromPalette((id: string) => { void selectSession(id) })}

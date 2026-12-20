@@ -112,8 +112,8 @@ export function AppearanceSection({ onChange }: { onChange?: (p: Partial<SystemS
       <Row label={tr('图标大小')} hint={tr('只放大按钮和活动栏的图标，文字不变')}>
         <Segmented testId="icon-size" value={look.iconSize} onChange={(v) => change({ iconSize: v })} options={ICON_SIZES.map(({ id, label }) => ({ id, label: tr(label) }))} />
       </Row>
-      <Row label={tr('界面动效')} hint={tr('计划进度条、推理等级滑杆的粒子动画')}
-        tip={tr('关掉后这些地方只显示静态渐变，不再有粒子动画。由这里的开关决定，不跟随系统「减少动画」设置。')}>
+      <Row label={tr('界面动效')} hint={tr('计划进度条、推理等级滑杆的电路与粒子动画')}
+        tip={tr('关掉后这些地方只显示静态渐变，不再有电流、电弧和粒子动画。由这里的开关决定，不跟随系统「减少动画」设置。')}>
         <Switch checked={look.uiEffects} onCheckedChange={(v) => change({ uiEffects: v })} aria-label={tr('界面动效')} />
       </Row>
     </Section>
