@@ -2,7 +2,7 @@
 
 Local and remote files in one place: browse, search, edit, transfer, compare and sync — no `scp` / `rsync` flags, no second SFTP client.
 
-![File explorer with transfer queue](../assets/files.png)
+![File explorer directory tree with the terminal](../assets/files.png)
 
 ## What you get
 
