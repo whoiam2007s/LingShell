@@ -194,9 +194,7 @@ export function registerMemory(d: {
       const all = memoryHosts(d.hosts())
       // 注入上限按模型窗口的 2% 算（8K–80K）：大窗口模型多给点，小窗口模型别把上下文吃光
       const limit = Math.min(80_000, Math.max(8_000, Math.floor((window ?? 0) * 0.02)))
-      // 项目记忆与会话用到的主机无关：只属于项目、没连过主机的会话也要注入项目卡
-      // 只用到了临时主机（未保存）：没有主机 / 分组卡，全局卡照样给
-      if (!hostKeys.length && !project) return ''
+      // 全局卡 / 本地卡总是注入；项目卡按会话所属项目；主机 / 分组卡按本会话关联的主机（临时主机不匹配任何已保存主机）
       return buildMemoryContext(cards(), all.filter((h) => hostKeys.includes(h.hostKey)), limit, project)
     },
     titles: (hostKey: string) => cards().filter((c) => c.scope === 'host' && c.target === hostKey).map((c) => c.title),

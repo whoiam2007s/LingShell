@@ -63,10 +63,10 @@ export type SessionPhase =
   | { phase: 'no-key' }
   | { phase: 'error'; message: string }
 
-// 上下文状态（都不阻塞对话）：compacting=dsh 正在自动压缩（任务照常继续）；compactFailed=这次压缩失败；
-// suggest=会话步数已多且压缩过，建议用压缩摘要开新会话（用户可忽略）
+// 上下文状态（都不阻塞对话）：compacting=dsh 正在压缩（manual=用户点「立即压缩」，任务照常继续）；
+// compactFailed=这次压缩失败；suggest=会话步数已多且压缩过，建议用压缩摘要开新会话（用户可忽略）
 export type ContextState =
-  | { stage: 'compacting' }
+  | { stage: 'compacting'; manual?: boolean }
   | { stage: 'compactFailed'; error: string }
   | { stage: 'suggest'; steps: number; compactions: number; summary: string }
 
@@ -100,6 +100,8 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
   // sessionId → "该开新会话了"的待提示信息。主进程压缩完成后发一次事件；这里**不立刻弹窗**
   // （那时会话正在跑，弹出来也开不了新会话），等下一次发送前由界面取走再问。
   const resetPendingRef = useRef<Map<string, { steps: number; compactions: number; summary: string }>>(new Map())
+  // sessionId → 已超过步数硬上限：旧会话禁止继续发送，必须拆分新对话
+  const stepLimitRef = useRef<Map<string, { steps: number; limit: number; summary: string }>>(new Map())
   // sessionId → (turnId → 该轮时间点)，来自 agent:turnTiming（实时与历史回放都有；旧会话可能没有）
   const timesRef = useRef<Map<string, Map<string, TurnTimes>>>(new Map())
   // sessionId → 当前计划进度（propose_plan 批准后；null = 已清除 / abandon）
@@ -389,6 +391,10 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
           resetPendingRef.current.set(e.sessionId, { steps: e.steps, compactions: e.compactions, summary: e.summary })
           rerender()
           break
+        case 'agent:stepLimit':
+          stepLimitRef.current.set(e.sessionId, { steps: e.steps, limit: e.limit, summary: e.summary })
+          rerender()
+          break
         case 'agent:historyUnrecoverable':
           upsert(e.sessionId, {
             itemId: `notice_history_${Date.now()}`, kind: 'system_notice', status: 'completed',
@@ -498,7 +504,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     if (!queueRef.current.get(sid)?.length) return
     setTimeout(() => {
       const q = queueRef.current.get(sid)
-      if (!q?.length || busyRef.current.has(sid)) return
+      if (!q?.length || busyRef.current.has(sid) || stepLimitRef.current.has(sid)) return
       const next = q.shift()!
       if (!q.length) queueRef.current.delete(sid)
       addUserMessage(sid, next.text, next.atts)
@@ -519,6 +525,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
   // 发到指定会话（编辑重发：分叉出新会话后，界面切换还没生效时就要发）
   const sendTo = (sid: string, text: string, atts?: OutgoingAttachments, opts?: { queue?: boolean }): boolean => {
     if ((!text.trim() && !atts?.send.length) || !sid) return false
+    if (stepLimitRef.current.has(sid)) return false
     if (busyRef.current.has(sid)) {
       // 本轮还在跑：默认作为追问在下一步前插入；Alt+Enter 排队到本轮结束
       if (opts?.queue) { enqueue(sid, text, atts); rerender(); return true }
@@ -604,6 +611,34 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     rerender()
   }
 
+  // 手动压缩（提醒条「立即压缩」/ 输入框底栏上下文圆环共用）：先把「压缩中」状态放在当前会话上，
+  // 对话区立刻出 loading 提示；完成后清掉（失败则保留错误提示）。dsh 手动压缩不保证每次都发
+  // compaction 事件，所以结果由 IPC 兜底；返回值供调用方显示「已压缩 / 没有可压缩的历史 / 失败」。
+  const compactContext = (): Promise<boolean> => {
+    const sid = activeSessionId
+    if (!sid || busyRef.current.has(sid) || ctxRef.current.get(sid)?.stage === 'compacting') return Promise.resolve(false)
+    ctxRef.current.set(sid, { stage: 'compacting', manual: true })
+    rerender()
+    const clearLoading = () => {
+      const cur = ctxRef.current.get(sid)
+      if (cur?.stage === 'compacting' && cur.manual) {
+        ctxRef.current.delete(sid)
+        rerender()
+      }
+    }
+    return client.agent.compact(sid).then(
+      (did) => {
+        clearLoading()
+        return did
+      },
+      (err) => {
+        ctxRef.current.set(sid, { stage: 'compactFailed', error: String((err as Error)?.message ?? err) })
+        rerender()
+        throw err
+      },
+    )
+  }
+
   // 清空某会话的对话状态（删除会话/上下文重置时调用）
   const clearSession = (sid: string) => {
     dropDeltas(sid)   // 还没落地的增量作废，否则 50ms 后会把半句话重新冒出来
@@ -619,6 +654,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     timesRef.current.delete(sid)
     planRef.current.delete(sid)
     stopReqRef.current.delete(sid)
+    stepLimitRef.current.delete(sid)
     rerender()
   }
 
@@ -715,6 +751,8 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     clearSession,
     resetContext,
     dismissContextPrompt,
+    compactContext,
     takeResetSuggestion,
+    stepLimit: stepLimitRef.current.get(activeSessionId) ?? null,
   }
 }

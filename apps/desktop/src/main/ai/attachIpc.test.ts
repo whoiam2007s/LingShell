@@ -31,7 +31,7 @@ describe('registerAttachments', () => {
     mkdirSync(join(dir, 'sub')); writeFileSync(join(dir, 'f.txt'), 'x')
     const h = new Map<string, (e: unknown, ...a: unknown[]) => unknown>()
     const opened: string[] = []
-    registerAttachments({ handle: (c, f) => h.set(c, f), pick: async () => [], send: async () => {}, readImage: async () => null, openPath: async (p) => { opened.push(p); return '' } })
+    registerAttachments({ handle: (c, f) => h.set(c, f), pick: async () => [], send: async () => {}, readImage: async () => null, openPath: async (p) => { opened.push(p); return '' }, copyImage: async () => {}, saveImage: async () => undefined })
     expect(await h.get('attach:kinds')!(null, [join(dir, 'f.txt'), join(dir, 'sub'), join(dir, 'none'), 'rel'])).toEqual(['file', 'dir', null, null])
     expect(await h.get('attach:open')!(null, join(dir, 'none'))).toMatch(/已不存在/)
     expect(await h.get('attach:open')!(null, join(dir, 'f.txt'))).toBeNull()
@@ -46,7 +46,7 @@ describe('registerAttachments', () => {
     writeFileSync(join(dir, 'b.svg'), '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>')
     writeFileSync(join(dir, 'fake.png'), 'not a png')
     const h = new Map<string, (e: unknown, ...a: unknown[]) => unknown>()
-    registerAttachments({ handle: (c, f) => h.set(c, f), pick: async () => [], send: async () => {}, readImage: async () => null, openPath: async () => '', clipboardFiles: () => ['C:\\a.txt', 'rel'] })
+    registerAttachments({ handle: (c, f) => h.set(c, f), pick: async () => [], send: async () => {}, readImage: async () => null, openPath: async () => '', copyImage: async () => {}, saveImage: async () => undefined, clipboardFiles: () => ['C:\\a.txt', 'rel'] })
     const ps = ['a.png', 'noext', 'b.svg', 'fake.png'].map((n) => join(dir, n))
     expect(await h.get('attach:kinds')!(null, ps)).toEqual(['image', 'image', 'image', 'file'])
     expect(await h.get('attach:imageFile')!(null, ps[0])).toBe(`data:image/png;base64,${png.toString('base64')}`)

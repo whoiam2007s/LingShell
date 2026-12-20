@@ -23,7 +23,7 @@ function setup(seed: { projects?: ProjectMeta[]; sessions?: SessionMeta[] } = {}
       remove: (id) => { const i = projects.findIndex((p) => p.id === id); if (i >= 0) projects.splice(i, 1) },
       touch: (id, at) => { const p = projects.find((x) => x.id === id); if (p) p.lastActiveAt = at },
     },
-    activity: { recent: () => [], clear: () => {} },
+    progress: { recent: () => [], clear: () => {} },
     sessions: { list: () => sessions, upsert: (m) => { const i = sessions.findIndex((s) => s.id === m.id); if (i >= 0) sessions[i] = m } },
     now: () => new Date('2026-12-13T00:00:00.000Z'),
   }
@@ -70,12 +70,13 @@ describe('registerProject', () => {
     dir = mkdtempSync(join(tmpdir(), 'prj-ipc-'))
     const { call, sessions, projects } = setup({
       projects: [{ id: 'prj_a', name: 'A', rootDir: dir, createdAt: '0', lastActiveAt: '0' }],
-      sessions: [session('s1', 'prj_a'), session('s2', 'prj_a')],
+      sessions: [{ ...session('s1', 'prj_a'), sortOrder: 1 }, { ...session('s2', 'prj_a'), sortOrder: 2 }],
     })
     call('project:remove', 'prj_a')
     expect(projects).toHaveLength(0)
     expect(sessions).toHaveLength(2)
     expect(sessions.every((s) => s.projectId === undefined)).toBe(true)
+    expect(sessions.every((s) => s.sortOrder === undefined)).toBe(true)
     expect(sessions[0].workDir).toBe('D:\\work\\s1')
   })
 

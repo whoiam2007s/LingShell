@@ -44,7 +44,7 @@ export default defineConfig({
       outDir: 'out/preload',
       rollupOptions: {
         // index = 主窗口；ball = 悬浮球窗口（只暴露它要的通道，见 src/preload/ball.ts）
-        input: { index: resolve(__dirname, 'src/preload/index.ts'), ball: resolve(__dirname, 'src/preload/ball.ts') },
+        input: { index: resolve(__dirname, 'src/preload/index.ts'), ball: resolve(__dirname, 'src/preload/ball.ts'), shot: resolve(__dirname, 'src/preload/shot.ts'), pin: resolve(__dirname, 'src/preload/pin.ts') },
         external: forceExternal,
         // preload 必须是 CommonJS（Electron 沙箱不支持 ESM import）。
         // 输出 .cjs 文件名 → 即使 package.json type:module，也按 CommonJS 执行。

@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
-import type { ProjectActivity, ProjectMeta, ProjectView, SessionMeta } from '@lingshell/shared'
+import type { ProjectMeta, ProjectProgress, ProjectView, SessionMeta } from '@lingshell/shared'
 import { tr, tk } from '@lingshell/shared'
 
 export interface ProjectIpcDeps {
@@ -16,7 +16,7 @@ export interface ProjectIpcDeps {
     remove(id: string): void
     touch(id: string, at: string): void
   }
-  activity: { recent(projectId: string, n?: number): ProjectActivity[]; clear(projectId: string): void }
+  progress: { recent(projectId: string, n?: number): ProjectProgress[]; clear(projectId: string): void }
   /** 会话元数据：项目删除 / 会话改归属时用（只动磁盘，内存里的会话由控制器自己同步） */
   sessions: { list(): SessionMeta[]; upsert(meta: SessionMeta): void }
   /** 控制器提供的改归属：同时更新内存中的会话，避免运行中的会话下次 upsert 把旧 projectId 写回 */
@@ -108,8 +108,17 @@ export function registerProject(d: ProjectIpcDeps) {
 
   d.handle('project:remove', (_e, id) => {
     const p = projectOf(id)
-    // 会话不删：只把归属清空 → 界面落到「未归类」
-    for (const s of d.sessions.list()) if (s.projectId === p.id) d.sessions.upsert({ ...s, projectId: undefined })
+    // 会话不删：只把归属清空 → 界面落到「未归类」；原项目里的手动排序不再适用，一并清掉
+    for (const s of d.sessions.list()) {
+      if (s.projectId !== p.id) continue
+      if (d.setSessionProject) d.setSessionProject(s.id, null)
+      else {
+        const next = { ...s }
+        delete next.projectId
+        delete next.sortOrder
+        d.sessions.upsert(next)
+      }
+    }
     d.store.remove(p.id)
     d.log?.('info', 'project removed', { id: p.id })
     return { ok: true }
@@ -128,8 +137,8 @@ export function registerProject(d: ProjectIpcDeps) {
     return { ok: true }
   })
 
-  d.handle('project:activity', (_e, id, n) => d.activity.recent(projectOf(id).id, typeof n === 'number' ? n : 20))
-  d.handle('project:clearActivity', (_e, id) => { d.activity.clear(projectOf(id).id); return { ok: true } })
+  d.handle('project:progress', (_e, id, n) => d.progress.recent(projectOf(id).id, typeof n === 'number' ? n : 20))
+  d.handle('project:clearProgress', (_e, id) => { d.progress.clear(projectOf(id).id); return { ok: true } })
 
   return { views }
 }

@@ -347,6 +347,11 @@ export interface SystemSettings {
   bashPath: string
   // 快捷键自定义：只存改过的项（动作 id → 按键串，null = 未设置），默认值见 keybindings.ts 的 KEY_ACTIONS
   keybindings: Record<string, string | null>
+  // 系统截图：确认后是否加入对话 / 自动保存到截图目录 / 自动复制到剪贴板；截图前隐藏主窗口
+  screenshotAddToChat?: boolean
+  screenshotAutoSave?: boolean
+  screenshotAutoCopy?: boolean
+  screenshotHideMainWindow?: boolean
   // 用户在终端敲的命令失败（成败标记为红）时，终端底部出「让 AI 排查」横幅。缺省开
   terminalFailHint?: boolean
   // AI 一轮跑完 / 出错且窗口不在前台时发系统通知（用户主动停止的不发）。缺省开
@@ -412,6 +417,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   sshUrlHandler: false,
   bashPath: '',
   keybindings: {},
+  screenshotAddToChat: true, screenshotAutoSave: true, screenshotAutoCopy: true, screenshotHideMainWindow: false,
   commandRules: [],
   uiTheme: 'dark', uiThemeDark: 'dark', uiThemeLight: 'light', uiZoom: 1, iconSize: 'small',
   uiEffects: true,
@@ -911,6 +917,8 @@ export interface SessionMeta {
   agentId?: string
   /** 所属项目 id（projects.json 里的 ProjectMeta.id）；缺省 = 未归类 */
   projectId?: string
+  /** 同组会话的手动排序序号（越小越靠前）；缺省 = 不在手动排序里，按最近活跃时间排在前面 */
+  sortOrder?: number
 }
 
 // ── 项目（Project）：把会话归到一起共享记忆。项目只是管理单元，不是工作目录 ──
@@ -938,6 +946,73 @@ export interface ProjectActivity {
   kind: 'write' | 'exec' | 'fail'
   target: string            // 文件路径或命令摘要（≤ 200 字）
   ok: boolean
+}
+
+/** 截图选区（逻辑坐标） */
+export interface ScreenshotRect { x: number; y: number; w: number; h: number }
+
+/** 截图覆盖层记住的上次偏好（工具/颜色/线宽/取色格式/导出设置/上次选区等） */
+export interface ScreenshotPrefs {
+  tool?: string
+  color?: string
+  strokeWidth?: number
+  colorFormat?: string
+  textSize?: number
+  textWeight?: number
+  textAlign?: string
+  textBg?: boolean
+  rectRounded?: boolean
+  lensZoom?: number
+  lensShape?: string
+  mosaicCell?: number
+  blurRadius?: number
+  numberStart?: number
+  numberStyle?: string
+  exportFormat?: string
+  exportQuality?: number
+  exportRounded?: boolean
+  exportShadow?: boolean
+  exportWatermark?: string
+  toolbarCollapsed?: boolean
+  ocrLang?: string
+}
+
+/** 触发系统截图时的选项（模式 / 延迟 / 已有图片 / 剪贴板图片） */
+export interface ScreenshotStartOptions {
+  mode?: 'region' | 'window' | 'fullscreen' | 'all'
+  delaySec?: number
+  imageDataUrl?: string       // 已有图片（聊天附件“标注”等）：直接进入覆盖层继续标注
+  imageName?: string
+  clipboard?: boolean         // 取剪贴板里的图片进入标注覆盖层
+}
+
+/** 系统截图覆盖层初始化数据：每个显示器一份（坐标均为该显示器内的 DIP/CSS 坐标） */
+export interface ScreenshotWindowRect { x: number; y: number; width: number; height: number; title?: string }
+export interface ScreenshotOverlayInit {
+  displayId: number
+  image: string            // data:image/png;base64,... 该显示器的屏幕截图（或待标注的已有图片）
+  width: number            // 显示器 DIP 宽（覆盖层 CSS 宽）
+  height: number
+  windows: ScreenshotWindowRect[]
+  prefs?: ScreenshotPrefs
+  presetSel?: ScreenshotRect | null   // 预设选区（全屏 / 活动窗口 / 编辑已有图片）
+  mode?: 'region' | 'window' | 'fullscreen' | 'edit'
+  ocrLang?: string
+  /** 当前界面主题与深浅（与主界面 data-theme / data-kind 一致） */
+  theme?: string
+  kind?: 'dark' | 'light'
+}
+
+/** 项目进展摘要：一个会话回合的一句话总结（按会话/分支落成多份文件，只有索引注入上下文） */
+export interface ProjectProgress {
+  at: string
+  sessionId: string
+  sessionTitle?: string
+  branch?: string
+  workDir?: string
+  prompt?: string
+  summary: string
+  file: string              // 详情文件相对 progress 目录的路径，如 sessions/sess_x.md
 }
 
 /** 界面用的项目视图：项目 + 会话数 + 记忆数（会话明细由 UI 按 projectId 过滤） */

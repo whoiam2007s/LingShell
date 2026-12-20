@@ -67,6 +67,9 @@ export const KEY_ACTIONS: KeyAction[] = [
   A('explorer', tk('资源管理器'), 'panels', 'Ctrl+Shift+E', 'global', tk('开 / 关当前终端的资源管理器（右侧活动栏同名按钮同效）。同 VS Code（Ctrl+Shift+E）。')),
   A('hostPanel', tk('主机面板'), 'panels', 'Ctrl+Shift+H', 'global', tk('开 / 关主机面板：收藏、最近连接、分组、延迟、工作区（标题栏「主机」按钮同效）。')),
   // 应用
+  A('app.screenshot', tk('系统截图'), 'app', 'Alt+Shift+A', 'global', tk('截取屏幕或应用窗口区域并标注，确认后作为图片附件加入当前对话输入框。')),
+  A('app.screenshotWindow', tk('截图：活动窗口'), 'app', 'Alt+Shift+W', 'global', tk('直接截取当前活动窗口并进入标注覆盖层。')),
+  A('app.screenshotFullscreen', tk('截图：全屏'), 'app', 'Alt+Shift+F', 'global', tk('直接截取当前显示器全屏并进入标注覆盖层。')), 
   A('app.lock', tk('锁定应用'), 'app', 'Ctrl+Shift+L', 'global', tk('立即锁定应用（需先在「设置 → AI 与安全」里启用应用锁；标题栏的锁按钮同效）。未启用应用锁时这个键照常交给终端。')),
   A('app.zoomIn', tk('放大界面'), 'app', 'Ctrl+Shift+=', 'global', tk('整个界面放大一档（文字、图标、间距一起，80%–150%），改动会保存（设置 → 通用 → 外观 同项）。VS Code 放大视图是 Ctrl+=，这里 Ctrl+= 留给终端字号，所以加 Shift。')),
   A('app.zoomOut', tk('缩小界面'), 'app', 'Ctrl+Shift+-', 'global', tk('整个界面缩小一档。')),

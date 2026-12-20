@@ -20,7 +20,9 @@ describe('trayTooltip', () => {
 describe('trayMenu', () => {
   it('完整菜单的顺序与动作', () => {
     const m = trayMenu(base({ hosts: [{ id: 'h1', label: 'web & db' }], ball: true }))
-    expect(labels(m)).toEqual(['显示主窗口', '—', '新建会话', '新建本地终端', '连接主机', '待授权（0）', '—', '仪表盘', '看门狗：暂停全部', '显示悬浮球', '锁定应用', '设置', '—', '退出'])
+    expect(labels(m)).toEqual(['显示主窗口', '—', '新建会话', '新建本地终端', '系统截图', '连接主机', '待授权（0）', '—', '仪表盘', '看门狗：暂停全部', '显示悬浮球', '锁定应用', '设置', '—', '退出'])
+    expect(find(m, '系统截图')!.submenu!.map((x) => x.label)).toContain('延迟 10 秒截图')
+    expect(find(m, '系统截图')!.submenu!.find((x) => x.label === '全部显示器（拼接）')!.action).toEqual({ type: 'screenshot', mode: 'all' })
     expect(find(m, '连接主机')!.submenu![0]).toMatchObject({ label: 'web && db', action: { type: 'ui', action: { type: 'connectHost', hostId: 'h1' } } })
     expect(find(m, '待授权')!.enabled).toBe(false)
     expect(find(m, '显示悬浮球')).toMatchObject({ type: 'checkbox', checked: true, action: { type: 'toggleBall' } })

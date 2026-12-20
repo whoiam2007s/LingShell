@@ -7,7 +7,7 @@ import type { SettingsTab } from '../settings/index.js'
 export type HelpAction =
   | { kind: 'settings'; tab: SettingsTab }
   | { kind: 'palette'; cmd: PaletteCmd }             // 终端区动作（与命令面板同一通道）
-  | { kind: 'drawer'; drawer: 'history' | 'auth' }   // 会话区抽屉
+  | { kind: 'drawer'; drawer: 'projects' | 'auth' }   // 会话区抽屉
   | { kind: 'explorer' }                             // 有终端时开终端侧，否则开本地（同命令面板）
   | { kind: 'openPalette' }
   | { kind: 'usage' }                                // 用量统计弹窗（标题栏图标按钮）
@@ -28,7 +28,8 @@ const NAMED_LIST: [string[], HelpAction][] = [
   [['资源管理器', 'Explorer'], { kind: 'explorer' }],   // i18n-ignore 匹配键
   [['执行记录', 'Execution log'], { kind: 'drawer', drawer: 'auth' }],   // i18n-ignore 匹配键
   [['会话授权', 'Session permissions'], { kind: 'drawer', drawer: 'auth' }],   // i18n-ignore 匹配键
-  [['历史会话', 'Session history'], { kind: 'drawer', drawer: 'history' }],   // i18n-ignore 匹配键
+  [['项目', 'Projects'], { kind: 'drawer', drawer: 'projects' }],   // i18n-ignore 匹配键
+  [['历史会话', 'Session history'], { kind: 'drawer', drawer: 'projects' }],   // i18n-ignore 匹配键（旧帮助文案里的说法，仍指向项目会话列表）
   [['命令面板', 'Command palette'], { kind: 'openPalette' }],   // i18n-ignore 匹配键
   [['用量统计', 'Usage'], { kind: 'usage' }],   // i18n-ignore 匹配键
   [['主机体检', 'Host health check'], { kind: 'palette', cmd: { type: 'termDrawer', drawer: 'hostcheck' } }],   // i18n-ignore 匹配键

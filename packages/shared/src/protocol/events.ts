@@ -105,6 +105,10 @@ export type ContextCompactedEvent = { type: 'agent:contextCompacted'; sessionId:
 export type ResetSuggestedEvent = {
   type: 'agent:resetSuggested'; sessionId: string; steps: number; compactions: number; summary: string
 }
+// 会话步数超过硬上限：旧会话不能再继续发送，必须拆分新对话后才能继续
+export type SessionStepLimitEvent = {
+  type: 'agent:stepLimit'; sessionId: string; steps: number; limit: number; summary: string
+}
 
 // 上下文用量（每次模型请求后更新；重连时按历史最后一次请求给出）。limit=0 表示未设上限
 export type ContextUsageEvent = {
@@ -140,14 +144,18 @@ export type TurnStatsEvent = {
 // 计划进度（propose_plan 批准后）：每次变化推一次；progress=null 表示清除（abandon / 会话关闭）
 export type PlanProgressEvent = { type: 'agent:planProgress'; sessionId: string; progress: PlanProgress | null }
 
+// 后台生成的会话标题已更新（分叉 / 拆分按摘要生成）：界面据此刷新会话列表
+export type SessionTitleEvent = { type: 'agent:sessionTitle'; sessionId: string; title: string }
+
 export type AgentEvent =
   | TurnStartedEvent | TurnCompletedEvent | TurnFailedEvent | TurnRetryingEvent | RequestRetryingEvent
   | ItemStartedEvent | ItemDeltaEvent | ItemUpdatedEvent
-  | ContextCompactingEvent | ContextCompactedEvent | ResetSuggestedEvent | ContextUsageEvent
+  | ContextCompactingEvent | ContextCompactedEvent | ResetSuggestedEvent | SessionStepLimitEvent | ContextUsageEvent
   | HistoryUnrecoverableEvent
   | TurnTimingEvent
   | TurnStatsEvent
   | PlanProgressEvent
+  | SessionTitleEvent
 
 export type AuthRequestEvent = {
   type: 'auth:request'
@@ -317,6 +325,7 @@ export type AppEvent =
   | HostChangesEvent
   | AskRequestEvent | AskResolvedEvent
   | AppSummonEvent
+  | ScreenshotCapturedEvent | ScreenshotTextEvent
   | SafetyChangedEvent
   | TrayActionEvent | WatchdogPausedEvent | BackgroundChangedEvent
 
@@ -336,6 +345,10 @@ export type AskRequestEvent = { type: 'ask:request'; askId: string; deadlineMs: 
 export type AskResolvedEvent = { type: 'ask:resolved'; askId: string; result: 'answered' | 'skipped' | 'timeout'; answer?: import('../ai/index.js').AskAnswer }
 // 连按两下 Alt 呼出（见 desktop/main/app/globalHotkey.ts）：窗口被热键唤到前台，UI 把焦点交给当前终端（锁定中不发）
 export type AppSummonEvent = { type: 'app:summon' }
+// 系统截图确认后：带标注的 PNG 已写到本地，界面把它作为图片附件加入当前会话输入框
+export type ScreenshotCapturedEvent = { type: 'screenshot:captured'; path: string }
+// 截图覆盖层 OCR 结果：插入到当前对话输入框，或作为文本附件加到当前对话
+export type ScreenshotTextEvent = { type: 'screenshot:text'; text: string; mode?: 'insert' | 'attach' }
 // 安全与流程（见 safety.ts）：会话的预演模式开关 / 限时提权（授予、收回、到期）变化，界面据此刷新
 export type SafetyChangedEvent = { type: 'safety:changed'; sessionId: string; what: 'preview' | 'sudo' }
 // 托盘 / 悬浮球菜单的动作：主进程已把主窗口显示出来，界面接着做（新建会话 / 连主机 / 开仪表盘…，见 desktop/main/app/background.ts）

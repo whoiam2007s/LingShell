@@ -57,7 +57,12 @@ export interface MemoryHost { hostKey: string; label: string; group?: string }
 const byTime = (a: MemoryCard, b: MemoryCard) => b.updatedAt.localeCompare(a.updatedAt)
 
 /**
- * 与这些主机 + 这个项目相关的卡：项目卡 → 主机卡 → 所属分组卡 → 全局卡，各段内按更新时间新的在前。
+ * 记忆卡存在一个全局库里，但有「本地 / 主机 / 分组 / 项目 / 全局」归属；会话能带哪些按归属筛选：
+ *   - 全局卡：永远带
+ *   - 本地卡（host/local）：本机是所有会话共同的运行机器，永远带
+ *   - 项目卡：只带会话所属项目的（未归类会话不带任何项目卡）
+ *   - 主机卡 / 分组卡：只带本会话关联（用到过）的主机及其分组
+ * 顺序：项目卡 → 本地卡 → 其它主机卡 → 分组卡 → 全局卡，各段内按更新时间新的在前。
  * projectId 缺省 = 不在项目里的会话，不注入任何项目卡。
  */
 export function relevantCards(cards: MemoryCard[], hosts: MemoryHost[], projectId?: string): MemoryCard[] {
@@ -65,7 +70,8 @@ export function relevantCards(cards: MemoryCard[], hosts: MemoryHost[], projectI
   const groups = new Set(hosts.flatMap((h) => (h.group ? [h.group] : [])))
   return [
     ...(projectId ? cards.filter((c) => c.scope === 'project' && c.target === projectId).sort(byTime) : []),
-    ...cards.filter((c) => c.scope === 'host' && keys.has(c.target)).sort(byTime),
+    ...cards.filter((c) => c.scope === 'host' && c.target === 'local').sort(byTime),
+    ...cards.filter((c) => c.scope === 'host' && c.target !== 'local' && keys.has(c.target)).sort(byTime),
     ...cards.filter((c) => c.scope === 'group' && groups.has(c.target)).sort(byTime),
     ...cards.filter((c) => c.scope === 'global').sort(byTime),
   ]

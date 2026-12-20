@@ -70,6 +70,7 @@ import { askUserToolDef, ASK_GUIDANCE } from './askUser.js'
 import { searchDocs, sessionDigest } from './chatIndex.js'
 import { deepseekModels } from './providers.js'
 import { forkPoint, forkTitle, seedHasEarlierRefs, forkPreview } from './fork.js'
+import { SESSION_TITLE_SYSTEM_PROMPT, cleanSessionTitle, fallbackSessionTitle } from './sessionTitle.js'
 import { installRulesSection, previewBlocks, previewBlocksMcp, recentContext, PREVIEW_DENY, PREVIEW_GUIDANCE } from './safety.js'
 import { ToolGrants, modeFacts, relaxByMode, grantKeyOf, modeLabelOf, type ExistingGate } from './execGate.js'
 import { MAX_AUTO_RETRIES, RetryBudget, isRetryableFormatError, retryPrompt } from './turnRetry.js'
@@ -198,6 +199,7 @@ interface Live {
   compactions: number     // 已完成的自动压缩次数
   lastSummary?: string    // 最近一次压缩的摘要（建议开新会话时当交接总结）
   suggested?: boolean     // 已弹过「建议开新会话」，同一会话不再重复打扰
+  stepLimitNotified?: boolean   // 已通知过步数硬上限（同一会话只通知一次）
   lastUsed: number        // 最近使用时间（LRU 释放用）
   turning: boolean        // 有一轮正在跑
   compacting?: boolean    // 正在（自动）压缩：手动压缩要避开，否则引擎会判 busy / surface changed
@@ -213,6 +215,10 @@ interface Live {
 
 // 内存里最多保留的会话数；超出时释放最久没用且空闲（不在跑、无待授权）的。被释放的会话再用时自动从磁盘日志恢复。
 export const MAX_LIVE_SESSIONS = 5
+
+// 单会话模型步数硬上限：超过后禁止在旧会话继续发送/重新生成，必须拆分新对话
+export const SESSION_STEP_LIMIT = 1000
+const stepLimitError = () => new Error(tr('本会话已超过 {limit} 步上限，请拆分新对话后继续', { limit: SESSION_STEP_LIMIT }))
 
 export class DshController {
   private ctx?: Context
@@ -418,7 +424,7 @@ export class DshController {
         const sid = this.dshToOurs.get(agentId) ?? agentId
         const keys = this.touched.get(sid)
         const projectId = this.cfg.sessionStore?.list().find((m) => m.id === sid)?.projectId
-        if (!keys?.size && !projectId) return ''
+        // 全局卡 / 本地卡总是注入，所以即使没用到主机、不在项目里也要问一次
         // 带上窗口：注入上限按模型窗口算（大窗口多给，小窗口少给）
         return this.cfg.hostMemory?.([...(keys ?? [])], this.sessions.get(sid)?.window, projectId) ?? ''
       })
@@ -1687,7 +1693,10 @@ export class DshController {
         if (u && st) this.emitTurnStats(id, u, st)
       }
     }
-    if (ev.type === 'step/start') { s.steps++; s.reqStartAt = Date.now(); s.reqFirstAt = undefined; s.thinkChars = 0; if (live) this.maybeSuggestReset(id, s) }
+    if (ev.type === 'step/start') {
+      s.steps++; s.reqStartAt = Date.now(); s.reqFirstAt = undefined; s.thinkChars = 0
+      if (live) { this.maybeSuggestReset(id, s); this.maybeNotifyStepLimit(id, s) }
+    }
     else if (ev.type === 'turn/start') { s.reqStartAt = Date.now(); s.reqFirstAt = undefined }
     else if (ev.type === 'turn/end') { s.reqStartAt = undefined; s.reqFirstAt = undefined }
     else if (ev.type === 'compaction/start' && live) {
@@ -1730,6 +1739,19 @@ export class DshController {
     if (s.suggested || s.compactions === 0 || steps <= 0 || s.steps < steps) return
     s.suggested = true
     this.emit({ type: 'agent:resetSuggested', sessionId: id, steps: s.steps, compactions: s.compactions, summary: s.lastSummary ?? '' })
+  }
+
+  private maybeNotifyStepLimit(id: string, s: Live): void {
+    if (s.stepLimitNotified || s.steps <= SESSION_STEP_LIMIT) return
+    s.stepLimitNotified = true
+    this.emit({ type: 'agent:stepLimit', sessionId: id, steps: s.steps, limit: SESSION_STEP_LIMIT, summary: s.lastSummary ?? '' })
+  }
+
+  /** 已超过步数硬上限时返回当前步数/上限/摘要；供重连后同步给界面 */
+  stepLimitOf(sessionId: string): { steps: number; limit: number; summary: string } | undefined {
+    const live = this.sessions.get(sessionId)
+    if (!live || live.steps <= SESSION_STEP_LIMIT) return undefined
+    return { steps: live.steps, limit: SESSION_STEP_LIMIT, summary: live.lastSummary ?? '' }
   }
 
   // dsh 的 usage 按**请求**给，inputTokens+cacheReadTokens 就是这次请求的真实提示词长度。
@@ -1976,6 +1998,7 @@ export class DshController {
   private drive(sessionId: string, content: unknown[], mode: 'followup' | 'steer' = 'followup'): string {
     const live = this.sessions.get(sessionId)
     if (!live) throw new Error('session_not_found')
+    if (live.steps > SESSION_STEP_LIMIT) throw stepLimitError()
     live.lastUsed = Date.now()
     // 历史图片裁剪：只保留最近几条消息的原图，更早的在请求投影里换成占位文字
     //（sendTurn 与 steer 都经过这里；失败只记日志，不影响发送）
@@ -2362,6 +2385,8 @@ export class DshController {
     if (!m) throw new Error('session_not_found')
     const next: SessionMeta = { ...m }
     if (projectId) next.projectId = projectId; else delete next.projectId
+    // 换组后原项目里的手动排序不再适用，按最近活跃时间落到新组前面
+    delete next.sortOrder
     this.cfg.sessionStore?.upsert(next)
   }
 
@@ -2463,6 +2488,51 @@ export class DshController {
     return this.uniqueTitle(`${forkTitle(title)}${tr('（接续）')}`)
   }
 
+  /** 一次性模型调用生成简短标题；失败 / 返回空回退到兜底标题（15 秒超时） */
+  private async generateTitle(source: string, fallback: string, profileId?: string): Promise<string> {
+    const text = source.trim().slice(0, 4000)
+    if (!text) return fallback
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), 15_000)
+    try {
+      const raw = await this.complete(SESSION_TITLE_SYSTEM_PROMPT, text, ac.signal, 'session-title', profileId)
+      return cleanSessionTitle(raw, fallback)
+    } catch (e) {
+      this.cfg.log?.('warn', 'session title generation failed, fallback', { err: String(e).slice(0, 200) })
+      return fallback
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** 后台生成标题（不阻塞建会话 / 分叉 / 接续）：拿到后只在标题仍为 baseTitle 时落盘并通知界面 */
+  private scheduleTitle(sessionId: string, source: string, baseTitle: string, profileId?: string, dedupe = false): void {
+    void this.generateTitle(source, baseTitle, profileId).then((raw) => {
+      const title = dedupe ? this.uniqueTitle(raw) : raw
+      if (title === baseTitle) return
+      const cur = this.cfg.sessionStore?.list().find((m) => m.id === sessionId)
+      if (!cur || cur.title !== baseTitle) return
+      this.renameSession(sessionId, title)
+      this.emit({ type: 'agent:sessionTitle', sessionId, title })
+    })
+  }
+
+  /** 新会话首条消息：只在标题仍是默认「新会话」时根据需求生成标题（用户已改名 / 删除就不动） */
+  async autoTitle(sessionId: string, text: string): Promise<string | undefined> {
+    const src = text.trim()
+    const meta = this.cfg.sessionStore?.list().find((m) => m.id === sessionId)
+    if (!meta || meta.title !== '新会话' || !src) return undefined   // i18n-ignore 默认标题判断
+    const title = await this.generateTitle(
+      `用户需求：\n${src}`,   // i18n-ignore 发给模型的提示词（标题生成）
+      fallbackSessionTitle(src),
+      this.profileOfSession(sessionId) ?? meta.modelProfileId,
+    )
+    const cur = this.cfg.sessionStore?.list().find((m) => m.id === sessionId)
+    if (!cur || cur.title !== '新会话') return undefined   // i18n-ignore 默认标题判断
+    this.renameSession(sessionId, title)
+    return title
+  }
+
   /**
    * 分叉前给旧会话做一份「交接摘要」：用当前会话的模型生成结构化摘要，供新会话接着干活。
    *
@@ -2501,7 +2571,7 @@ export class DshController {
    * 带的是「摘要 + 压缩后保留的原文」（保留量能到上下文窗口 60%，最多 600K），没压缩过的直接
    * 搬整段历史，新会话一开局就几十万 token。现在和「分叉」同一套：**模型写的详细摘要 + 最近几轮原文**，
    * 由主进程在第一条发言时作为上下文块发一次；结构化历史（工具调用 / 附件引用）不带。
-   * 工作目录 / 模型配置 / 思考深度照搬，标题统一成「原标题（接续）」（先剥掉历史累加的（分叉）后缀）。
+   * 工作目录 / 模型配置 / 思考深度照搬；标题先用「原标题（接续）」兜底，再后台按最新摘要生成（不阻塞建会话）。
    */
   async continueSession(srcId: string, opts?: { title?: string }): Promise<{ session: SessionInfo; digest: string }> {
     const src = this.cfg.sessionStore?.list().find((x) => x.id === srcId)
@@ -2531,12 +2601,14 @@ export class DshController {
     const preview = forkPreview(events, { turns: 3 })
     const id = `sess_${randomUUID().slice(0, 8)}`
     const createdAt = new Date().toISOString()
+    const fallbackTitle = this.continueTitleOf(opts?.title ?? src.title)
     const meta: SessionMeta = {
-      id, title: this.continueTitleOf(opts?.title ?? src.title), threadId: id, createdAt, lastActiveAt: createdAt,
+      id, title: fallbackTitle, threadId: id, createdAt, lastActiveAt: createdAt,
       workDir: src.workDir,
       ...(src.modelProfileId ? { modelProfileId: src.modelProfileId } : {}),
       ...(src.thinking ? { thinking: src.thinking } : {}),
       ...(src.agentId ? { agentId: src.agentId } : {}),
+      ...(src.projectId ? { projectId: src.projectId } : {}),
       // 摘要 + 最近几轮原文都记在 meta 上：主进程在第一条发言时拼成上下文块发一次（不再拷事件当种子）
       ...(digest.trim() ? { contextDigest: digest, digestSent: false, digestFrom: 'continue' as const } : {}),
       ...(preview.length ? { forkPreview: preview } : {}),
@@ -2545,12 +2617,13 @@ export class DshController {
     // 执行模式 / 授权策略跟着源会话走（meta 里没有这个字段，存在 AuthRegistry 里）
     this.setExecMode(id, this.execModeOf(srcId))
     this.cfg.sessionStore?.upsert({ ...meta, title: info.title })
+    if (digest.trim()) this.scheduleTitle(id, `对话总结：\n${digest}`, info.title, this.profileOfSession(srcId), true)   // i18n-ignore 发给模型的提示词（标题生成）
     return { session: info, digest: '' }
   }
 
   /**
    * 从某条用户消息之前分叉（切点见 fork.ts）。回合进行中不行。
-   *  - mode='fork'：新会话「原标题（分叉）」，工作目录 / 模型配置照搬（授权不继承，同新建会话），原会话不动；
+   *  - mode='fork'：新会话先用「原标题 · N」兜底，后台按最新摘要生成标题；工作目录 / 模型配置照搬（授权不继承，同新建会话），原会话不动；
    *    返回新会话与这条消息的原话（界面据此发改后的内容 / 填进输入框）。
    *  - mode='regenerate'：原地重跑——本会话换成分叉出的 dsh 会话（同上下文重置，旧日志留在磁盘、可搜到），
    *    回放切点之前的历史，再把这条消息原样（含附件）重发。
@@ -2564,6 +2637,7 @@ export class DshController {
     // 重新生成时界面已先清空：没动成也要能把历史补回来（界面失败后 reconnect 会重放）
     const bail = (msg: string) => { if (mode === 'regenerate') this.replayPending.add(sessionId); return new Error(msg) }
     if (live.turning) throw bail(tr('turn_in_progress: 本轮还在进行，等它结束（或先停止）再操作'))
+    if (mode === 'regenerate' && live.steps > SESSION_STEP_LIMIT) throw bail(stepLimitError().message)
     const session = (live.handle.agent as any)?.session
     const events: DshEvent[] = typeof session?.snapshotEvents === 'function' ? session.snapshotEvents() : []
     let p: ReturnType<typeof forkPoint>
@@ -2606,8 +2680,9 @@ export class DshController {
       // 切片后引用越界，dsh 直接拒收种子，新会话就成空白（用户实测「还是没有最近的对话」）。
       // 现在模型看到的是 contextDigest（详细摘要），界面看到的是 forkPreview 这几条只读气泡。
       const preview = idx < 0 ? [] : forkPreview(upTo, { turns: 3 })
+      const fallbackTitle = this.forkTitleOf(src.title)
       const meta: SessionMeta = {
-        ...rest, id, threadId: id, title: this.forkTitleOf(src.title), createdAt: now, lastActiveAt: now,
+        ...rest, id, threadId: id, title: fallbackTitle, createdAt: now, lastActiveAt: now,
         // 摘要记在 meta 上：由主进程在**第一次发言时**拼进消息（放种子里不可靠：重放时 <context> 块会丢）
         ...(digest.trim() ? { contextDigest: digest, digestSent: false, digestFrom: 'fork' as const } : {}),
         ...(preview.length ? { forkPreview: preview } : {}),
@@ -2616,6 +2691,7 @@ export class DshController {
       // 执行模式 / 授权策略跟着源会话走（meta 里没有这个字段，存在 AuthRegistry 里）
       this.setExecMode(id, this.execModeOf(sessionId))
       this.cfg.sessionStore?.upsert({ ...meta, title: info.title })
+      if (digest.trim()) this.scheduleTitle(id, `对话总结：\n${digest}`, info.title, this.profileOfSession(sessionId), true)   // i18n-ignore 发给模型的提示词（标题生成）
       // digest 记在 meta 上，由 sendTurn 在第一次发言时挂进消息；这里返回空串，免得界面再拼一遍
       return { session: info, text: p.text, digest: '' }
     }

@@ -1,3 +1,4 @@
+agent.autoTitle → agent:autoTitle
 agent.compact → agent:compact
 agent.continueSession → agent:continueSession
 agent.createSession → agent:createSession
@@ -9,6 +10,7 @@ agent.listSessions → agent:listSessions
 agent.reconnectSession → agent:reconnectSession
 agent.refreshUsage → agent:refreshUsage
 agent.renameSession → agent:renameSession
+agent.reorderSessions → agent:reorderSessions
 agent.resetContext → agent:resetContext
 agent.search → agent:search
 agent.sendTurn → agent:sendTurn
@@ -36,6 +38,7 @@ api.save → api:save
 api.send → api:send
 appearance.apply → appearance:apply
 attachments.clipboardPaths → attach:clipboardPaths
+attachments.copyImage → attach:copyImage
 attachments.image → attach:image
 attachments.imageFile → attach:imageFile
 attachments.kinds → attach:kinds
@@ -43,6 +46,7 @@ attachments.open → attach:open
 attachments.pickDirs → attach:pickDirs
 attachments.pickFiles → attach:pickFiles
 attachments.pickImages → attach:pickImages
+attachments.saveImage → attach:saveImage
 attachments.send → attach:send
 audit.listForSession → audit:listForSession
 audit.listRecent → audit:listRecent
@@ -185,6 +189,7 @@ fs.unpack → fs:unpack
 fs.writeText → fs:writeText
 git.blame → git:blame
 git.branchOf → git:branchOf
+git.branches → git:branches
 git.changelog → git:changelog
 git.commit → git:commit
 git.commitDiff → git:commitDiff
@@ -208,6 +213,7 @@ git.stashFiles → git:stashFiles
 git.stashes → git:stashes
 git.status → git:status
 git.suggest → git:suggest
+git.switchBranch → git:switchBranch
 gitBash.clear → gitBash:clear
 gitBash.pick → gitBash:pick
 gitBash.redetect → gitBash:redetect
@@ -325,10 +331,10 @@ probe.cancel → probe:cancel
 probe.run → probe:run
 processes.list → processes:list
 processes.signal → processes:signal
-project.activity → project:activity
-project.clearActivity → project:clearActivity
+project.clearProgress → project:clearProgress
 project.create → project:create
 project.list → project:list
+project.progress → project:progress
 project.remove → project:remove
 project.setSessionProject → project:setSessionProject
 project.update → project:update
@@ -363,6 +369,7 @@ schedules.list → schedules:list
 schedules.listRuns → schedules:listRuns
 schedules.runNow → schedules:runNow
 schedules.save → schedules:save
+screenshot.start → screenshot:start
 secrets.copy → secrets:copy
 secrets.delete → secrets:delete
 secrets.list → secrets:list

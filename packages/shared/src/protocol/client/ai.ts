@@ -24,13 +24,17 @@ export interface AiApi {
     reconnectSession(sessionId: string): Promise<SessionInfo>
     deleteSession(sessionId: string): Promise<void>
     renameSession(sessionId: string, title: string): Promise<void>
+    // 新会话首条消息：根据需求让模型生成简短标题；仅标题仍为默认「新会话」时落盘
+    autoTitle(sessionId: string, text: string): Promise<string | undefined>
+    // 会话拖拽排序：orderedIds 是这一组（项目 / 未归类）从上到下的完整顺序；按序写入 sortOrder
+    reorderSessions(projectId: string | null, orderedIds: string[]): Promise<void>
     // 全文搜索历史会话（用户消息 / AI 回复 / 执行过的命令），返回命中的会话与片段
     search(query: string): Promise<{ sessionId: string; snippet: string }[]>
     setWorkDir(sessionId: string, workDir: string): Promise<void>   // 绑定工作目录，重启会话应用
     // 上下文重置：作废旧 thread 换一个空的（保留 workspace/授权），seed 作为新上下文的首条消息发出
     resetContext(sessionId: string, seed?: string): Promise<void>
     // 接续：用摘要开一个新会话，源会话原样保留在列表里（不换 thread、不清历史）；
-    // 新会话继承源会话的工作目录与模型配置，标题由界面给
+    // 新会话继承源会话的工作目录与模型配置，标题根据最新摘要生成
     continueSession(sourceSessionId: string, opts?: { title?: string }): Promise<{ session: SessionInfo; digest: string }>
     // 终端里自然语言写命令：用当前模型一次性生成一条命令（不建会话、不带工具、不带终端内容）。失败抛错（中文原因）
     suggestCommand(req: NlCommandRequest): Promise<string>
@@ -145,6 +149,9 @@ export interface AiApi {
     send(sessionId: string, prompt: string, attachments: import('../../ai/index.js').TurnAttachment[]): Promise<void>
     image(id: string): Promise<string | null>
     open(path: string): Promise<string | null>
+    // 图片预览：复制到系统剪贴板 / 弹保存框写本地文件（返回保存路径，取消 undefined）
+    copyImage(dataUrl: string): Promise<void>
+    saveImage(dataUrl: string, name: string): Promise<string | undefined>
   }
   // 回合末改动汇总 / 按回合撤销（见 desktop/main/ai/turnUndo.ts）：数据全来自执行记录。keys 缺省 = 本轮全部文件。
   // check 撤销前查文件是否已被后续改动覆盖；diff 是本轮之前 → 当前；undo 逆序逐个撤销、逐个返回结果

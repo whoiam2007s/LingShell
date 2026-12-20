@@ -1,7 +1,7 @@
 // 渲染层界面语言：必须是 main.tsx 的第一个 import（模块按 import 顺序求值，别的模块求值前语言就要定好）。
 // 设置缓存在 localStorage：启动时同步读出来先用；读到已存设置后若不一致（导入配置 / 缓存被清）刷新一次页面。
 // 悬浮球窗口（ball.html）同源，共用这份缓存
-import { isUiLanguage, resolveLocale, setLocale, getLocale, type UiLanguage } from '@lingshell/shared'
+import { isUiLanguage, resolveLocale, setLocale, getLocale, type UiLanguage } from '@lingshell/shared/i18n'
 
 export const LOCALE_CACHE_KEY = 'lingshell.language'
 

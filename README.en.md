@@ -20,7 +20,7 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 - **Built for both coding and ops**: on the dev side — AI reads and writes code, runs tests, code-review roles, a Git panel (diff / stage / commit / branch / merge / rebase / stash / blame), error-to-editor jump; on the ops side — multi-host, file transfer, databases, Docker, Kubernetes, scheduled inspection, certificates, compliance, deployment review, logs, and troubleshooting.
 - **Controllable by design**: app lock, secret vault, four execution modes (confirm each / confirm once / trust / dry run), command rules, per-host authorization, AI review, time-limited sudo elevation, and local audit.
 
-> Early preview (0.2.2). APIs, configuration formats, and features may change. Try it in a test environment first.
+> Early preview (0.3.0). APIs, configuration formats, and features may change. Try it in a test environment first.
 
 ## Features
 
@@ -34,10 +34,12 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 
 - Local terminals (Git Bash / PowerShell / cmd / WSL on Windows; native shells on macOS / Linux) and SSH terminals.
 - AI chat, tool calls, approval cards, four execution modes, execution plans with a progress bar, rollback plans, audit trail, per-turn file changes and undo.
-- Fork from any message (the new session starts with a model-generated summary of the previous session plus the last 3 turns verbatim; titles auto-number as "Original · 2"), continue in a new session from a summary, thinking depth in four levels (off / low / medium / high, per profile and per session).
+- Fork from any message (the new session starts with a model-generated summary of the previous session plus the last 3 turns verbatim; the title is generated from that summary), continue in a new session from a summary (same title rule), and new sessions get a short, clear title generated from your first request, thinking depth in four levels (off / low / medium / high, per profile and per session).
 - Git panel: diff, stage / commit, branch / merge / rebase / stash / blame, AI commit messages.
 - Error location (`file:line` / VS Code Remote), config explanation, API debugger (SSE / streaming / file download), local/remote Docker and K8s.
 - Split panes, broadcast input, pinned/colored/renamed tabs, tmux session persistence, command success/failure marks, history, completion, quick commands, composer, keyword highlighting and alerts.
+- **Projects**: group sessions working on the same thing; a project records a root folder and extra folders (display only), each session keeps its own working folder, and what is shared is project memory and automatic progress. The Projects panel supports history search, drag reorder, pin / archive.
+- **Chat & screenshots**: click the branch tag in the title bar to switch local branches, click the session name to switch recent sessions in the same project; built-in system screenshot (region / active window / fullscreen / all displays stitched, delayed capture, annotation, OCR, export, pin on top, default Alt+Shift+A); image preview supports copy / download / annotate and Markdown renders local images.
 - Attachments/images, Skills, MCP, memory base, cross-host questions, host dashboard.
 
 ### Operations workflow
@@ -61,7 +63,7 @@ Each area has its own page with usage details and caveats (Chinese and English):
 
 | Topic | What's inside |
 | --- | --- |
-| [AI chat & execution](guide/en/ai-chat.md) | Approval cards, execution plans with progress, rollback, run log, context & attachments, Skills / MCP / memory base, usage details |
+| [AI chat & execution](guide/en/ai-chat.md) | Approval cards, execution plans with progress, rollback, run log, projects & project memory, context & attachments, system screenshot / OCR / pinning, Skills / MCP / memory base, usage details |
 | [Agents & subagents](guide/en/agents.md) | Built-in Development / Ops roles, custom and imported agents, background subagents, stop one or all, thinking depth |
 | [Terminal](guide/en/terminal.md) | Local & SSH, split & broadcast, search, quick commands, compose bar, highlight alerts, command marks, instant replay |
 | [Hosts & connections](guide/en/hosts.md) | Hosts & groups, imports, keys & credentials, jump / proxy / ProxyCommand, port forwarding, OTP, reconnect |

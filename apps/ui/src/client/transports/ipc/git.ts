@@ -5,6 +5,8 @@ export function createGitIpc(): GitApi {
   return {
     git: {
       branchOf: (dir) => window.electronAPI.invoke('git:branchOf', dir) as Promise<string | undefined>,
+      branches: (dir) => window.electronAPI.invoke('git:branches', dir) as Promise<{ current?: string; branches: string[] }>,
+      switchBranch: (dir, branch) => window.electronAPI.invoke('git:switchBranch', dir, branch) as Promise<void>,
       scanRepos: (dir) => window.electronAPI.invoke('git:scanRepos', dir) as ReturnType<AppClient['git']['scanRepos']>,
       scanReposRemote: (terminalId, dir) => window.electronAPI.invoke('git:scanReposRemote', terminalId, dir) as ReturnType<AppClient['git']['scanReposRemote']>,
       status: (id, dir) => window.electronAPI.invoke('git:status', id, dir) as ReturnType<AppClient['git']['status']>,

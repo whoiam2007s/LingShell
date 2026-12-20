@@ -1,70 +1,312 @@
 // 左栏「项目」列表：项目分组（可折叠）→ 其下会话；末尾「未归类」放没有项目 / 项目已删的会话。
 // 项目只是管理单元：会话各自的工作目录独立，这里只负责归组与入口。
-import { useState } from 'react'
-import { ArrowRightLeft, ChevronDown, ChevronRight, Folder, MoreHorizontal, Plus } from 'lucide-react'
-import { tr, type ProjectView, type SessionMeta } from '@lingshell/shared'
+// 会话管理（搜索标题 / 对话内容 / 命令、改名、删除、状态点、时间、问 AI）都在这里，不再有单独的历史会话抽屉。
+// 拖拽：拖会话到另一条会话上调整顺序；拖到项目 / 未归类标题上改归属（只改归属，不动工作目录）。
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Archive, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Folder, FolderInput, FolderOpen, Loader2, MoreHorizontal, Pencil, Pin, Plus, Search, Sparkles, TerminalSquare, Trash2, User, Workflow, X } from 'lucide-react'
+import { fmtDateTime, searchContextText, searchTokens, sessionTime, tk, tr, type ChatSearchHit, type ProjectPatch, type ProjectView, type SessionMeta } from '@lingshell/shared'
+import { client } from '../../client/index.js'
+import { useNow } from '../../lib/useNow.js'
+import { Highlight } from '../help/index.js'
+import { pushChatContext, requestChatJump, requestSessionAction } from '../../lib/chatBus.js'
+import { useRunStates } from '../../lib/sessionStates.js'
+import { RunStateDot } from '../sessions/index.js'
 
 const ROW = 'group flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-[12px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]'
+const KIND = { user: { icon: User, label: tk('提问') }, ai: { icon: Bot, label: 'AI' }, cmd: { icon: TerminalSquare, label: tk('命令') } } as const
+const errText = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
+const DROP_RING = 'ring-1 ring-[var(--color-accent)] bg-[color:color-mix(in_srgb,var(--color-accent)_8%,transparent)]'
 
-export function ProjectList({ projects, sessions, activeId, activeProjectId, onSelect, onSelectProject, onNewSession, onNewProject, onEdit, onDelete, onMoveSession }: {
+export function ProjectList({ projects, sessions, activeId, activeProjectId, initialQuery, onSelect, onSelectProject, onNewSession, onNewUngrouped, onNewProject, onEdit, onUpdate, onDelete, onMoveSession, onDropSession, onRename, onDeleteSession, onClose }: {
   projects: ProjectView[]
   sessions: SessionMeta[]
   activeId: string
   activeProjectId: string
+  initialQuery?: string   // 命令面板「搜索会话内容」带进来的词
   onSelect: (id: string) => void
   onSelectProject: (id: string) => void
   onNewSession: (projectId: string) => void
+  onNewUngrouped: () => void
   onNewProject: () => void
   onEdit: (p: ProjectView) => void
+  onUpdate: (p: ProjectView, patch: ProjectPatch) => void
   onDelete: (p: ProjectView) => void
   onMoveSession: (sessionId: string, projectId: string | null) => void
+  onDropSession: (sessionId: string, targetProjectId: string | null, orderedIds: string[]) => void
+  onRename: (id: string, title: string) => void
+  onDeleteSession: (id: string, title: string) => void
+  onClose: () => void
 }) {
+  const now = useNow(60_000)   // 相对时间每分钟刷新
+  const runState = useRunStates()
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
-  const [menu, setMenu] = useState('')
-  const [moveFor, setMoveFor] = useState('')
+  const [menu, setMenu] = useState<{ p: ProjectView; left: number; top: number } | null>(null)
+  const [sessMenu, setSessMenu] = useState<{ s: SessionMeta; mode: 'main' | 'move'; left: number; top: number } | null>(null)
+  const [editing, setEditing] = useState('')
+  const [draft, setDraft] = useState('')
+  const commit = (s: SessionMeta) => { onRename(s.id, draft.trim() || s.title); setEditing('') }
+  // 拖拽：dragRef 供 dragover/drop 同步读取，dragId 只用于渲染态（半透明 / 显示可拖入的「未归类」）
+  const dragRef = useRef('')
+  const [dragId, setDragId] = useState('')
+  const [dropTarget, setDropTarget] = useState<{ type: 'project'; id: string } | { type: 'ungrouped' } | null>(null)
+  const [lineTop, setLineTop] = useState<number | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const prevRects = useRef(new Map<string, DOMRect>())
+  const endDrag = () => { dragRef.current = ''; setDragId(''); setDropTarget(null); setLineTop(null) }
+
+  // 搜索：标题本地即时过滤 + 跨会话全文检索（用户提问 / AI 回复 / 执行过的命令），停手 300ms 再搜、只认最后一次结果
+  const [query, setQuery] = useState(initialQuery ?? '')
+  const [hits, setHits] = useState<ChatSearchHit[]>([])
+  const [searching, setSearching] = useState(false)
+  const [searchErr, setSearchErr] = useState('')
+  const seq = useRef(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { if (initialQuery !== undefined) { setQuery(initialQuery); inputRef.current?.focus() } }, [initialQuery])
+  useEffect(() => {
+    const q = query.trim()
+    const my = ++seq.current
+    if (!q) { setHits([]); setSearching(false); setSearchErr(''); return }
+    setSearching(true)
+    const t = setTimeout(() => {
+      client.chatPlus.search(q)
+        .then((r) => { if (my === seq.current) { setHits(r); setSearchErr('') } })
+        .catch((e) => { if (my === seq.current) setSearchErr(errText(e)) })
+        .finally(() => { if (my === seq.current) setSearching(false) })
+    }, 300)
+    return () => clearTimeout(t)
+  }, [query])
+  // 浮层菜单：点外面 / Esc 关闭
+  useEffect(() => {
+    if (!menu) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(null) }
+    const onDoc = (e: MouseEvent) => {
+      const t = e.target as HTMLElement
+      if (!t.closest?.('[data-project-menu-pop]') && !t.closest?.(`[data-project-menu="${menu.p.id}"]`)) setMenu(null)
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDoc)
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDoc) }
+  }, [menu])
+  useEffect(() => {
+    if (!sessMenu) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSessMenu(null) }
+    const onDoc = (e: MouseEvent) => {
+      const t = e.target as HTMLElement
+      if (!t.closest?.('[data-session-menu-pop]') && !t.closest?.(`[data-session-menu="${sessMenu.s.id}"]`)) setSessMenu(null)
+    }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('mousedown', onDoc)
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDoc) }
+  }, [sessMenu])
+
+  // 排序 / 跨项目移动后做 FLIP：按会话行前后位置做位移过渡，让「交换上去」有整体运动过程而不是瞬间跳
+  useLayoutEffect(() => {
+    const root = listRef.current
+    if (!root) return
+    const els = new Map<string, HTMLElement>()
+    root.querySelectorAll<HTMLElement>('[data-session-row]').forEach((el) => {
+      const id = el.dataset.sessionRow
+      if (id) els.set(id, el)
+    })
+    for (const el of els.values()) { el.style.transition = 'none'; el.style.transform = '' }
+    const next = new Map<string, DOMRect>()
+    for (const [id, el] of els) next.set(id, el.getBoundingClientRect())
+    const prev = prevRects.current
+    const moves: { el: HTMLElement; dy: number }[] = []
+    for (const [id, rect] of next) {
+      const old = prev.get(id)
+      if (!old) continue
+      const dy = old.top - rect.top
+      if (Math.abs(dy) >= 1) moves.push({ el: els.get(id)!, dy })
+    }
+    if (moves.length) {
+      for (const m of moves) m.el.style.transform = `translateY(${m.dy}px)`
+      void root.offsetHeight   // 提交起始位置后再过渡回 0
+      for (const m of moves) {
+        m.el.style.transition = 'transform 200ms cubic-bezier(0.2, 0.7, 0.2, 1)'
+        m.el.style.transform = ''
+      }
+    }
+    prevRects.current = next
+  }, [sessions])
+
+  const q = query.trim().toLowerCase()
+  const tokens = searchTokens(q)
+  const bySession = new Map<string, ChatSearchHit[]>()
+  for (const h of hits) bySession.set(h.sessionId, [...(bySession.get(h.sessionId) ?? []), h])
+  // 有内容命中的按命中先后（得分高的在前），其后是只有标题匹配的
+  const ranked = [...bySession.keys()].map((id) => sessions.find((s) => s.id === id)).filter((s): s is SessionMeta => !!s)
+  const shown = q ? [...ranked, ...sessions.filter((s) => !bySession.has(s.id) && (s.title.toLowerCase().includes(q) || tr(s.title).toLowerCase().includes(q)))] : []
+  const titleOf = (id: string) => { const t = sessions.find((s) => s.id === id)?.title; return t ? tr(t) : tr('会话') }
+
   const known = new Set(projects.map((p) => p.id))
   // 项目已删 / projectId 指向不存在的项目 → 落到「未归类」，不报错
   const ungrouped = sessions.filter((s) => !s.projectId || !known.has(s.projectId))
   const live = projects.filter((p) => !p.archived)
   const archived = projects.filter((p) => p.archived)
   const toggle = (id: string) => setCollapsed((m) => ({ ...m, [id]: !m[id] }))
-  const sessionRow = (s: SessionMeta) => (
-    <div key={s.id} className="relative">
-      <button onClick={() => onSelect(s.id)} title={tr(s.title)}
-        className={`${ROW} pl-7 pr-7 ${s.id === activeId ? 'bg-[var(--color-bg-raised)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
-        <span className="min-w-0 flex-1 truncate">{tr(s.title)}</span>
-        {s.id === activeId && <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{tr('当前')}</span>}
-      </button>
-      {/* 移到别的项目：只改归属，不动这个会话的工作目录 */}
-      <button onClick={() => setMoveFor((m) => (m === s.id ? '' : s.id))} title={tr('移到项目…')}
-        className="absolute right-1 top-1.5 hidden h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)] group-hover:flex">
-        <ArrowRightLeft className="h-3 w-3" />
-      </button>
-      {moveFor === s.id && (
-        <div className="ml-7 mb-1 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-raised)] p-1">
-          {projects.filter((p) => !p.archived && p.id !== s.projectId).map((p) => (
-            <button key={p.id} onClick={() => { setMoveFor(''); onMoveSession(s.id, p.id) }}
-              className="block w-full truncate rounded px-1.5 py-1 text-left text-[11.5px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">
-              {p.name}
-            </button>
-          ))}
-          {s.projectId && (
-            <button onClick={() => { setMoveFor(''); onMoveSession(s.id, null) }}
-              className="block w-full rounded px-1.5 py-1 text-left text-[11.5px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]">
-              {tr('移出项目')}
+  const groupOf = (s: SessionMeta): string | null => (s.projectId && known.has(s.projectId) ? s.projectId : null)
+  const groupSessions = (pid: string | null) => (pid ? sessions.filter((s) => s.projectId === pid) : ungrouped)
+
+  const openHit = (h: ChatSearchHit) => { requestChatJump({ sessionId: h.sessionId, itemId: h.itemId, q: query.trim() }); onSelect(h.sessionId) }
+  const askAi = () => {
+    const top = hits.slice(0, 3).map((h) => ({ ...h, title: titleOf(h.sessionId), when: h.at ? fmtDateTime(h.at) : undefined }))
+    if (!top.length) return
+    pushChatContext({ chips: [{ ctx: 'session', name: tr('检索：{q}', { q: query.trim() }), text: searchContextText(query.trim(), top) }], text: tr('上次怎么解决「{q}」的？参考这些历史片段，说说当时的原因和处理步骤，现在能不能照做。', { q: query.trim() }), send: true })
+    onClose()
+  }
+  const openMenu = (e: React.MouseEvent, p: ProjectView) => {
+    e.stopPropagation()
+    if (menu?.p.id === p.id) { setMenu(null); return }
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const W = 168, H = 236
+    setMenu({ p, left: Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8)), top: Math.max(8, Math.min(r.bottom + 4, window.innerHeight - H - 8)) })
+  }
+  const updateMenu = (patch: ProjectPatch) => { const p = menu?.p; setMenu(null); if (p) onUpdate(p, patch) }
+  const openSessionMenu = (e: React.MouseEvent, s: SessionMeta) => {
+    e.stopPropagation()
+    if (sessMenu?.s.id === s.id) { setSessMenu(null); return }
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const W = 200, H = 260
+    setSessMenu({ s, mode: 'main', left: Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8)), top: Math.max(8, Math.min(r.bottom + 4, window.innerHeight - H - 8)) })
+  }
+  // 拖进来的会话是否属于别的组（同一组内拖动只做排序，不触发「拖到项目」）
+  const canDropTo = (pid: string | null) => {
+    const id = dragRef.current
+    if (!id) return false
+    const src = sessions.find((s) => s.id === id)
+    return !!src && groupOf(src) !== pid
+  }
+  // 光晕线的位置：按目标行在滚动容器里的实际坐标算（含滚动偏移），避免 offsetParent 差异算偏看不到
+  const moveLineTo = (el: HTMLElement, bottom: boolean) => {
+    const root = listRef.current
+    if (!root) return
+    const er = el.getBoundingClientRect()
+    const rr = root.getBoundingClientRect()
+    const top = er.top - rr.top + root.scrollTop + (bottom ? er.height : 0)
+    setLineTop((cur) => (cur !== null && Math.abs(cur - top) < 0.5 ? cur : top))
+  }
+
+  // 拖到某条会话上：插入到它的前面 / 后面（同一组就是调顺序，跨组则同时改归属；已归档项目不接收别的会话）
+  const dropOnSession = (e: React.DragEvent, target: SessionMeta) => {
+    e.preventDefault(); e.stopPropagation()
+    const id = dragRef.current
+    if (!id || id === target.id) { endDrag(); return }
+    const src = sessions.find((s) => s.id === id)
+    if (!src) { endDrag(); return }
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const after = e.clientY >= r.top + r.height / 2
+    const pid = groupOf(target)
+    if (pid && archived.some((p) => p.id === pid) && groupOf(src) !== pid) { endDrag(); return }
+    const list = groupSessions(pid).filter((s) => s.id !== id)
+    const idx = list.findIndex((s) => s.id === target.id)
+    const at = Math.max(0, idx + (after ? 1 : 0))
+    const ordered = [...list.slice(0, at), src, ...list.slice(at)].map((s) => s.id)
+    endDrag()
+    onDropSession(id, pid, ordered)
+  }
+  // 拖到项目 / 未归类标题上：移入并排在最前
+  const dropOnGroup = (pid: string | null) => {
+    const id = dragRef.current
+    if (!id) { endDrag(); return }
+    const src = sessions.find((s) => s.id === id)
+    if (!src) { endDrag(); return }
+    const list = groupSessions(pid).filter((s) => s.id !== id)
+    endDrag()
+    onDropSession(id, pid, [id, ...list.map((s) => s.id)])
+  }
+
+  const sessionRow = (s: SessionMeta) => {
+    const isActive = s.id === activeId
+    const sh = bySession.get(s.id) ?? []
+    const t = sessionTime(s, now)
+    return (
+      <div key={s.id}
+        data-session-row={s.id}
+        draggable={!q && editing !== s.id}
+        onDragStart={q ? undefined : (e) => {
+          if (editing === s.id) { e.preventDefault(); return }
+          dragRef.current = s.id; setDragId(s.id); setLineTop(null)
+          e.dataTransfer.setData('text/plain', s.id); e.dataTransfer.effectAllowed = 'move'
+        }}
+        onDragEnd={endDrag}
+        onDragOver={q ? undefined : (e) => {
+          const id = dragRef.current
+          if (!id || id === s.id) return
+          e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'
+          const el = e.currentTarget as HTMLElement
+          const r = el.getBoundingClientRect()
+          const pos = e.clientY < r.top + r.height / 2 ? 'before' : 'after'
+          moveLineTo(el, pos === 'after')
+          setDropTarget(null)
+        }}
+        onDrop={q ? undefined : (e) => dropOnSession(e, s)}
+        className={`relative mb-0.5 rounded-md ${dragId === s.id ? 'opacity-45' : ''}`}>
+        <div onClick={() => onSelect(s.id)} title={tr(s.title)} role="button" tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return   // 行内按钮 / 输入框自己的键
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.id) }
+          }}
+          className={`group flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md py-1 pl-7 pr-2 text-[12px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] ${isActive ? 'bg-[var(--color-bg-raised)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
+          <RunStateDot state={runState(s.id)} corner={false} />
+          {editing === s.id ? (
+            <input autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter') commit(s); else if (e.key === 'Escape') setEditing('') }}
+              onBlur={() => commit(s)}
+              className="min-w-0 flex-1 rounded bg-[var(--color-bg-base)] px-1 text-[var(--color-text-primary)] outline-none" />
+          ) : (
+            <span className="min-w-0 flex-1 truncate">{q ? <Highlight text={tr(s.title)} tokens={tokens} /> : tr(s.title)}</span>
+          )}
+          {isActive && editing !== s.id && <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{tr('当前')}</span>}
+          {editing !== s.id && t && (
+            <span data-session-time className="shrink-0 tabular-nums text-[10.5px] text-[var(--color-text-muted)] group-hover:hidden" title={t.title}>{t.text}</span>
+          )}
+          {/* 会话操作菜单：重命名 / 导出会话 / 会话流程图 / 移到项目 / 删除 */}
+          {editing === s.id ? (
+            <button onClick={(e) => { e.stopPropagation(); commit(s) }} title={tr('确定')}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--color-bg-hover)]"><Check className="h-3 w-3 text-[var(--color-success)]" /></button>
+          ) : (
+            <button onClick={(e) => openSessionMenu(e, s)} data-session-menu={s.id} aria-haspopup="menu" aria-expanded={sessMenu?.s.id === s.id} title={tr('会话操作')}
+              className={`${sessMenu?.s.id === s.id ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--color-bg-hover)]`}>
+              <MoreHorizontal className="h-3.5 w-3.5 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" />
             </button>
           )}
-          {!projects.length && <div className="px-1.5 py-1 text-[11px] text-[var(--color-text-muted)]">{tr('还没有别的项目')}</div>}
         </div>
-      )}
-    </div>
-  )
+        {/* 搜索命中片段：点击打开会话并滚到那条消息 */}
+        {sh.map((h, i) => {
+          const K = KIND[h.kind]
+          return (
+            <div key={i} data-search-hit={h.itemId ?? ''} onClick={() => openHit(h)} title={tr('{kind}：{text}\n点击打开会话并定位', { kind: tr(K.label), text: h.snippet })}
+              role="button" tabIndex={0}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHit(h) } }}
+              className="ml-6 mr-1 flex cursor-pointer items-start gap-1.5 rounded px-1.5 py-1 text-[11px] text-[var(--color-text-muted)] outline-none hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-secondary)] focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]">
+              <K.icon className="mt-[1px] h-3 w-3 shrink-0" />
+              <span className={`min-w-0 flex-1 line-clamp-2 break-all ${h.kind === 'cmd' ? 'font-mono' : ''}`}><Highlight text={h.snippet} tokens={tokens} /></span>
+              {h.at && <span className="shrink-0 tabular-nums text-[10px]">{fmtDateTime(h.at).slice(5, 16)}</span>}
+            </div>
+          )
+        })}
+      </div>
+    )
+  }
+
   const projectRow = (p: ProjectView) => {
     const open = !collapsed[p.id]
     const list = sessions.filter((s) => s.projectId === p.id)
+    const menuOpen = menu?.p.id === p.id
+    const dropHere = dropTarget?.type === 'project' && dropTarget.id === p.id
     return (
       <div key={p.id}>
-        <div className={`${ROW} ${p.id === activeProjectId ? 'text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
+        <div
+          onDragOver={(e) => {
+            if (p.archived || !canDropTo(p.id)) return
+            e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'
+            moveLineTo(e.currentTarget as HTMLElement, true)
+            setDropTarget((cur) => (cur?.type === 'project' && cur.id === p.id ? cur : { type: 'project', id: p.id }))
+          }}
+          onDrop={(e) => { if (p.archived || !canDropTo(p.id)) return; e.preventDefault(); e.stopPropagation(); dropOnGroup(p.id) }}
+          className={`${ROW} ${dropHere ? DROP_RING : ''} ${p.id === activeProjectId ? 'text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
           <button onClick={() => toggle(p.id)} title={open ? tr('收起') : tr('展开')} className="shrink-0 text-[var(--color-text-muted)]">
             {open ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
           </button>
@@ -72,27 +314,31 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, onS
             <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
             <span className="min-w-0 flex-1 truncate">{p.name}</span>
             <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{p.sessionCount || list.length}</span>
+            {p.pinned && <Pin className="h-3 w-3 shrink-0 text-[var(--color-text-muted)]" />}
           </button>
-          <button onClick={() => onNewSession(p.id)} title={tr('在这个项目里新建会话（默认用主目录）')}
-            className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)] group-hover:flex">
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-          <button onClick={() => setMenu((m) => (m === p.id ? '' : p.id))} title={tr('项目操作')}
-            className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] group-hover:flex">
+          {!p.archived && (
+            <button onClick={() => onNewSession(p.id)} title={tr('在这个项目里新建会话（默认用主目录）')}
+              className="hidden h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)] group-hover:flex">
+              <Plus className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button onClick={(e) => openMenu(e, p)} data-project-menu={p.id} aria-haspopup="menu" aria-expanded={menuOpen} title={tr('项目操作')}
+            className={`${menuOpen ? 'flex' : 'hidden group-hover:flex'} h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]`}>
             <MoreHorizontal className="h-3.5 w-3.5" />
           </button>
         </div>
-        {menu === p.id && (
-          <div className="ml-6 flex gap-1 pb-1 pl-1">
-            <button onClick={() => { setMenu(''); onEdit(p) }} className="rounded px-1.5 py-0.5 text-[11px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">{tr('编辑')}</button>
-            <button onClick={() => { setMenu(''); onDelete(p) }} className="rounded px-1.5 py-0.5 text-[11px] text-[var(--color-danger)] hover:bg-[var(--color-bg-hover)]">{tr('删除')}</button>
-          </div>
-        )}
         {open && list.map(sessionRow)}
         {open && !list.length && <div className="pl-7 pb-1 text-[11px] text-[var(--color-text-muted)]">{tr('还没有会话')}</div>}
       </div>
     )
   }
+
+  const menuItem = (label: string, Icon: typeof Pin, fn: () => void, o?: { danger?: boolean; disabled?: boolean; title?: string }) => (
+    <button role="menuitem" onClick={fn} disabled={o?.disabled} title={o?.title}
+      className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-[11.5px] ${o?.danger ? 'text-[var(--color-danger)]' : 'text-[var(--color-text-secondary)]'} ${o?.disabled ? 'cursor-not-allowed opacity-40' : 'hover:bg-[var(--color-bg-hover)]'}`}>
+      <Icon className="h-3.5 w-3.5 shrink-0" />{label}
+    </button>
+  )
 
   return (
     <div className="flex h-full flex-col">
@@ -103,26 +349,146 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, onS
           <Plus className="h-3.5 w-3.5" />{tr('新建')}
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        {live.map(projectRow)}
-        {archived.length > 0 && (
-          <>
-            <div className="mt-2 px-2 text-[10.5px] text-[var(--color-text-muted)]">{tr('已归档')}</div>
-            {archived.map(projectRow)}
-          </>
+      <div className="shrink-0 border-b border-[var(--color-border-subtle)] p-2">
+        <div className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-base)] px-2 py-1 focus-within:border-[color:color-mix(in_srgb,var(--color-accent)_60%,transparent)]">
+          {searching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--color-text-muted)]" /> : <Search className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />}
+          <input ref={inputRef} data-history-search value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr('搜索标题、对话内容、执行过的命令')}
+            onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery('') } }}
+            className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]" />
+          {query && <button onClick={() => setQuery('')} title={tr('清空')}><X className="h-3 w-3 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" /></button>}
+        </div>
+        {searchErr && <div className="mt-1 px-0.5 text-[11px] text-[var(--color-danger)]">{tr('内容搜索失败：{err}（标题过滤仍有效）', { err: searchErr })}</div>}
+        {q && hits.length > 0 && (
+          <button data-history-ask onClick={askAi} title={tr('把下面前 3 条命中片段作为上下文发到当前对话，让 AI 总结上次是怎么解决的')}
+            className="mt-1.5 flex w-full items-center gap-1.5 rounded-md border border-[color:color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-accent)_8%,transparent)] px-2 py-1 text-left text-[11.5px] text-[var(--color-accent)] hover:bg-[color:color-mix(in_srgb,var(--color-accent)_15%,transparent)]">
+            <Sparkles className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{tr('问 AI：上次怎么解决「{q}」的', { q: query.trim() })}</span>
+          </button>
         )}
-        {ungrouped.length > 0 && (
+      </div>
+      <div ref={listRef} className="relative min-h-0 flex-1 overflow-y-auto p-1.5">
+        {q ? (
           <>
-            <div className="mt-2 px-2 text-[10.5px] text-[var(--color-text-muted)]">{tr('未归类')}</div>
+            {shown.length === 0 && (
+              <div className="px-2 py-3 text-center text-[11px] text-[var(--color-text-muted)]">{searching ? tr('搜索中…') : tr('没有匹配的会话')}</div>
+            )}
+            {shown.map(sessionRow)}
+          </>
+        ) : (
+          <>
+            {live.map(projectRow)}
+            {archived.length > 0 && (
+              <>
+                <div className="mt-2 px-2 text-[10.5px] text-[var(--color-text-muted)]">{tr('已归档')}</div>
+                {archived.map(projectRow)}
+              </>
+            )}
+            {/* 未归类：始终显示，允许在这里直接建临时会话（不属于任何项目） */}
+            <div
+              onDragOver={(e) => {
+                if (!canDropTo(null)) return
+                e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'
+                moveLineTo(e.currentTarget as HTMLElement, true)
+                setDropTarget((cur) => (cur?.type === 'ungrouped' ? cur : { type: 'ungrouped' }))
+              }}
+              onDrop={(e) => { if (!canDropTo(null)) return; e.preventDefault(); e.stopPropagation(); dropOnGroup(null) }}
+              className={`group mt-2 mx-1 flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)] ${dropTarget?.type === 'ungrouped' ? DROP_RING : ''}`}>
+              <span className="flex-1">{tr('未归类')}</span>
+              <button onClick={onNewUngrouped} title={tr('新建会话（未归类）')}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)]">
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
             {ungrouped.map(sessionRow)}
+            {!projects.length && !sessions.length && (
+              <div className="px-2 py-6 text-center text-[11px] text-[var(--color-text-muted)]">
+                {tr('把常用的文件夹建成项目，项目里的会话会共享记忆')}
+              </div>
+            )}
           </>
         )}
-        {!projects.length && !sessions.length && (
-          <div className="px-2 py-6 text-center text-[11px] text-[var(--color-text-muted)]">
-            {tr('把常用的文件夹建成项目，项目里的会话会共享记忆')}
+        {dragId && lineTop !== null && (
+          <div aria-hidden data-drop-line
+            className="pointer-events-none absolute left-1.5 right-1.5 z-30 h-px"
+            style={{ top: lineTop, transition: 'top 130ms cubic-bezier(0.2, 0.7, 0.2, 1), opacity 130ms ease' }}>
+            {/* 中间大、两侧散开的光晕（扁平光源） */}
+            <div className="absolute left-1/2 top-1/2 h-[7px] w-[68%] -translate-x-1/2 -translate-y-1/2 rounded-full blur-[3px]"
+              style={{ background: 'radial-gradient(ellipse 50% 50% at 50% 50%, color-mix(in srgb, var(--color-accent) 55%, transparent) 0%, color-mix(in srgb, var(--color-accent) 22%, transparent) 45%, transparent 75%)' }} />
+            {/* 1px 细线，两端渐变透明 */}
+            <div className="relative h-px w-full"
+              style={{ background: 'linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--color-accent) 80%, transparent) 18%, var(--color-accent) 50%, color-mix(in srgb, var(--color-accent) 80%, transparent) 82%, transparent 100%)' }} />
           </div>
         )}
       </div>
+      {menu && createPortal(
+        <div data-project-menu-pop role="menu" style={{ left: menu.left, top: menu.top }}
+          className="fixed z-[400] w-[168px] rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-raised)] p-1 shadow-lg">
+          {menuItem(tr('项目概览'), FolderOpen, () => { const p = menu.p; setMenu(null); onSelectProject(p.id) })}
+          {!menu.p.archived && menuItem(tr('新建会话'), Plus, () => { const p = menu.p; setMenu(null); onNewSession(p.id) })}
+          <div className="my-1 h-px bg-[var(--color-border-subtle)]" />
+          {menuItem(tr('编辑'), Pencil, () => { const p = menu.p; setMenu(null); onEdit(p) })}
+          {!menu.p.archived && menuItem(menu.p.pinned ? tr('取消置顶') : tr('置顶'), Pin, () => updateMenu({ pinned: !menu.p.pinned }))}
+          {menuItem(menu.p.archived ? tr('取消归档') : tr('归档'), Archive, () => updateMenu({ archived: !menu.p.archived }))}
+          <div className="my-1 h-px bg-[var(--color-border-subtle)]" />
+          {menuItem(tr('删除'), Trash2, () => { const p = menu.p; setMenu(null); onDelete(p) }, { danger: true })}
+        </div>,
+        document.body,
+      )}
+      {sessMenu && createPortal(
+        <div data-session-menu-pop role="menu" style={{ left: sessMenu.left, top: sessMenu.top }}
+          className="fixed z-[400] w-[200px] rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-raised)] p-1 shadow-lg">
+          {sessMenu.mode === 'move' ? (
+            <>
+              <button role="menuitem" onClick={() => setSessMenu({ ...sessMenu, mode: 'main' })}
+                className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]">
+                <ChevronLeft className="h-3.5 w-3.5" />{tr('返回')}
+              </button>
+              <div className="my-1 h-px bg-[var(--color-border-subtle)]" />
+              {projects.filter((p) => !p.archived && p.id !== sessMenu.s.projectId).map((p) => (
+                <button key={p.id} role="menuitem" onClick={() => { const s = sessMenu.s; setSessMenu(null); onMoveSession(s.id, p.id) }}
+                  className="flex w-full items-center gap-2 truncate rounded px-2 py-1 text-left text-[11.5px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]">
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" /><span className="min-w-0 flex-1 truncate">{p.name}</span>
+                </button>
+              ))}
+              {sessMenu.s.projectId && (
+                <button role="menuitem" onClick={() => { const s = sessMenu.s; setSessMenu(null); onMoveSession(s.id, null) }}
+                  className="flex w-full items-center rounded px-2 py-1 text-left text-[11.5px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]">
+                  {tr('移出项目')}
+                </button>
+              )}
+              {!projects.filter((p) => !p.archived && p.id !== sessMenu.s.projectId).length && (
+                <div className="px-2 py-1 text-[11px] text-[var(--color-text-muted)]">{tr('还没有别的项目')}</div>
+              )}
+            </>
+          ) : (() => {
+            const s = sessMenu.s
+            const isActive = s.id === activeId
+            const act = (action: 'export-chat' | 'export-report' | 'export-html' | 'flow') => {
+              setSessMenu(null)
+              if (!isActive) onSelect(s.id)
+              requestSessionAction({ sessionId: s.id, action })
+            }
+            return (
+              <>
+                <div className="truncate px-2 py-0.5 text-[10.5px] text-[var(--color-text-muted)]" title={tr(s.title)}>{tr(s.title)}</div>
+                {menuItem(tr('重命名'), Pencil, () => { setSessMenu(null); setEditing(s.id); setDraft(s.title) })}
+                {menuItem(tr('移到项目…'), FolderInput, () => setSessMenu({ ...sessMenu, mode: 'move' }))}
+                <div className="my-1 h-px bg-[var(--color-border-subtle)]" />
+                {menuItem(tr('仅对话（Markdown）'), FileText, () => act('export-chat'))}
+                {menuItem(tr('完整报告（Markdown）'), Download, () => act('export-report'))}
+                {menuItem(tr('完整报告（HTML）'), FileText, () => act('export-html'))}
+                {menuItem(tr('会话流程图'), Workflow, () => act('flow'))}
+                {!isActive && (
+                  <>
+                    <div className="my-1 h-px bg-[var(--color-border-subtle)]" />
+                    {menuItem(tr('删除'), Trash2, () => { setSessMenu(null); onDeleteSession(s.id, s.title) }, { danger: true })}
+                  </>
+                )}
+              </>
+            )
+          })()}
+        </div>,
+        document.body,
+      )}
     </div>
   )
 }

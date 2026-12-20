@@ -37,6 +37,15 @@ describe('SessionStore', () => {
     s.touch('a', '2026-01-03')
     expect(s.list().map((m) => m.id)).toEqual(['a', 'b'])
   })
+  it('sortOrder 手动排序优先于最近活跃时间，新会话（无 sortOrder）排在最前', () => {
+    dir = mkdtempSync(join(tmpdir(), 'ss-'))
+    const s = new SessionStore(dir)
+    s.upsert({ ...meta('a', '2026-01-01'), sortOrder: 2 })
+    s.upsert({ ...meta('b', '2026-01-02'), sortOrder: 0 })
+    s.upsert({ ...meta('c', '2026-01-03'), sortOrder: 1 })
+    s.upsert(meta('new', '2026-01-04'))
+    expect(s.list().map((m) => m.id)).toEqual(['new', 'b', 'c', 'a'])
+  })
   it('损坏/不存在返回空', () => {
     dir = mkdtempSync(join(tmpdir(), 'ss-'))
     const s = new SessionStore(join(dir, 'nope'))

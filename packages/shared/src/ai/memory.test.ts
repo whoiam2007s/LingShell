@@ -29,6 +29,17 @@ describe('relevantCards / buildMemoryContext', () => {
   it('主机 → 分组 → 全局，段内新的在前；无关主机 / 分组不选', () => {
     expect(relevantCards(cards, hosts).map((c) => c.id)).toEqual(['h1new', 'h1old', 'grp', 'g1'])
   })
+  it('全局 / 本地卡总是带上；项目卡只带所属项目；未归类无主机也带本地和全局', () => {
+    const cs = [
+      card({ id: 'g', scope: 'global', target: '', title: '全局' }),
+      card({ id: 'l', target: 'local', title: '本地' }),
+      card({ id: 'p1', scope: 'project', target: 'prj_a', title: '项目A' }),
+      card({ id: 'p2', scope: 'project', target: 'prj_b', title: '项目B' }),
+      card({ id: 'h', target: 'h9', title: '别的主机' }),
+    ]
+    expect(relevantCards(cs, []).map((c) => c.id)).toEqual(['l', 'g'])
+    expect(relevantCards(cs, [], 'prj_a').map((c) => c.id)).toEqual(['p1', 'l', 'g'])
+  })
   it('注入文本带 id / 标题 / 归属 / 分类；没有相关卡返回空', () => {
     const t = buildMemoryContext(cards, hosts)
     expect(t).toContain('## 主机记忆库')

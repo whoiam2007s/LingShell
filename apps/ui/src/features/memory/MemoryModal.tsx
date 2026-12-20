@@ -225,7 +225,7 @@ function MemoryBody({ initial, onClose }: { initial: MemoryFilter; onClose: () =
         </div>
       </div>
       <ConfirmDialog open={!!del} title={tr('删除记忆卡')} message={tr('确定删除「{title}」？删除后 AI 不再读到这条知识。', { title: tr(del?.title ?? '') })} onConfirm={remove} onCancel={() => setDel(null)} />
-      <ConsolidateDialog open={consolidating} cards={cards} pending={pendingConsolidate}
+      <ConsolidateDialog open={consolidating} cards={cards} pending={pendingConsolidate} projects={projectList} hosts={hostKeys} hostLabel={hostLabel}
         onClose={() => setConsolidating(false)} onApplied={() => { setPendingConsolidate(null); void load() }} />
     </div>
   )

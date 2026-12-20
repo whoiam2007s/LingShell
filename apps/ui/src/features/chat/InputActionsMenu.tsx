@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Plus, ClipboardList, BookOpen, ChevronRight, Settings2, Sparkles, FileText, FolderOpen, Paperclip } from 'lucide-react'
+import { Plus, ClipboardList, BookOpen, ChevronRight, Settings2, Sparkles, FileText, FolderOpen, Image as ImageIcon, Monitor, Paperclip, Scissors, Timer } from 'lucide-react'
+import { keyHint } from '../../lib/keybindings.js'
 import { tr, type ProjectSkillView, type PromptTemplate, type Runbook, type SkillInfo } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 
@@ -8,7 +9,7 @@ type Sub = 'context' | 'templates' | 'runbooks' | 'skills' | null
 // 「Skills」二级菜单：列出启用且可由用户调用的 skill，选中后作为本轮显式调用（输入框上方显示标签）
 export interface SkillMenuProps { onPick: (name: string, body?: string) => void; onManage?: () => void }
 // 「添加上下文」▸ 文件 / 目录（图片也是文件：选到图片自动显示为图片 tag，模型支持图片时按图片发送）
-export interface AttachMenuProps { multimodal: boolean; onFiles: () => void; onDirs: () => void }
+export interface AttachMenuProps { multimodal: boolean; onFiles: () => void; onDirs: () => void; onScreenshot?: (delayMs?: number) => void }
 
 // 输入框前的「+」：一级菜单 添加上下文 ▸ / Skills ▸ / 常用任务 ▸ / 运维手册 ▸（工作区在 + 后面单独一个按钮，模型在输入区底栏）
 // 二级菜单只负责「选哪个」，选中后交给原来的 TemplatePicker / RunbookPicker（经 onTemplate / onRunbook → preset）去填参数、选终端。
@@ -79,6 +80,33 @@ export function InputActionsMenu({ workDir, canChat, onTemplate, onRunbook, onMa
               <button onClick={() => { close(); attach.onDirs() }} className={ROW} title={tr('附上本机目录的路径（不上传内容）')}>
                 <FolderOpen className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" /><span className="text-[var(--color-text-primary)]">{tr('目录')}</span>
               </button>
+              {attach.onScreenshot && (
+                <>
+                  <button onClick={() => { close(); window.setTimeout(() => attach.onScreenshot?.(), 80) }} className={ROW}
+                    title={`${tr('截取屏幕或应用窗口区域，支持标注，确认后加入输入框')}${keyHint('app.screenshot')}`}>
+                    <Scissors className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" />
+                    <span className="flex-1 text-[var(--color-text-primary)]">{tr('系统截图')}</span>
+                    <span className="text-[10px] text-[var(--color-text-muted)]">{keyHint('app.screenshot').replace(/^（|）$/g, '')}</span>
+                  </button>
+                  {[3, 5, 10].map((sec) => (
+                    <button key={sec} onClick={() => { close(); window.setTimeout(() => attach.onScreenshot?.(sec * 1000), 80) }} className={ROW}
+                      title={tr('{s} 秒后开始截图，期间可以先切换到目标窗口', { s: sec })}>
+                      <Timer className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" />
+                      <span className="flex-1 text-[var(--color-text-primary)]">{tr('延迟 {s} 秒截图', { s: sec })}</span>
+                    </button>
+                  ))}
+                  <button onClick={() => { close(); window.setTimeout(() => { void client.screenshot.start({ mode: 'all' }).catch(() => {}) }, 80) }} className={ROW}
+                    title={tr('截取全部显示器并按虚拟桌面位置拼接成一张图，再进入标注')}>
+                    <Monitor className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" />
+                    <span className="flex-1 text-[var(--color-text-primary)]">{tr('全部显示器（拼接）')}</span>
+                  </button>
+                  <button onClick={() => { close(); window.setTimeout(() => { void client.screenshot.start({ clipboard: true }).catch(() => {}) }, 80) }} className={ROW}
+                    title={tr('把剪贴板里的图片放进截图覆盖层继续标注')}>
+                    <ImageIcon className="h-4 w-4 shrink-0 text-[var(--color-text-muted)]" />
+                    <span className="flex-1 text-[var(--color-text-primary)]">{tr('标注剪贴板图片')}</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
           {sub === 'skills' && skills && (

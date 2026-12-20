@@ -1,12 +1,11 @@
-// 会话切换器：不再占一行 tab —— 就是标题后面那个向下箭头，hover 展开最近的会话列表。
+// 会话切换器：不再占一行 tab —— 就是标题栏的会话名本身，点击展开最近会话列表。
 //
 // 约定（与用户定稿）：
 //  - 当前会话用**主题色高亮**，不打勾。
-//  - 列表是**最近 10 条**会话（按最后活跃时间），底部固定「全部会话…」「新建会话」。
+//  - 列表是当前项目（或未归类）内的**最近 RECENT_N 条**会话（由 ChatPanel 按归属过滤后传入）。
 //  - 列表用 tooltip 的方式浮在最上层（挂 body + fixed 定位），不受父级层叠上下文影响。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown } from 'lucide-react'
 import { tr, type SessionMeta } from '@lingshell/shared'
 import { cn } from '../../lib/cn.js'
 import { RECENT_N, recentSessions, tabTitle } from './sessionTabsModel.js'
@@ -16,6 +15,8 @@ import { RunStateDot } from '../sessions/index.js'
 export interface SessionSwitcherProps {
   sessions: SessionMeta[]
   activeId: string
+  /** 会话完整名称（按钮文本 + hover 提示） */
+  title: string
   /** 当前会话是否在跑（转圈） */
   activeBusy?: boolean
   activeAttention?: 'confirm' | 'failed'
@@ -36,9 +37,6 @@ const whenOf = (iso?: string): string => {
   return tr('{n} 天前', { n: Math.floor(hours / 24) })
 }
 
-const OPEN_DELAY = 90      // 悬停多久出列表（鼠标扫过标题时不要闪）
-const CLOSE_DELAY = 180    // 移开后多久收起（给鼠标从箭头移到列表留时间）
-
 export function SessionSwitcher(p: SessionSwitcherProps) {
   const [open, setOpen] = useState(false)
   const runState = useRunStates()   // 每个会话的执行状态（与历史会话列表同一套）
@@ -46,8 +44,6 @@ export function SessionSwitcher(p: SessionSwitcherProps) {
   const menuRef = useRef<HTMLDivElement>(null)
   // 浮层挂 body、fixed 定位（同全局 tooltip）：不会被消息气泡 / 工具卡片盖住
   const [at, setAt] = useState<{ left: number; top: number } | null>(null)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  const clear = () => { clearTimeout(timer.current); timer.current = undefined }
 
   useEffect(() => {
     if (!open) return
@@ -60,9 +56,8 @@ export function SessionSwitcher(p: SessionSwitcherProps) {
     document.addEventListener('mousedown', onDoc)
     return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDoc) }
   }, [open])
-  useEffect(() => clear, [])
 
-  // 位置：贴箭头下方，超出视口就往上翻，左右夹在视口里
+  // 位置：贴标题下方，超出视口就往上翻，左右夹在视口里
   useLayoutEffect(() => {
     if (!open || !boxRef.current || !menuRef.current) return
     const a = boxRef.current.getBoundingClientRect()
@@ -85,14 +80,13 @@ export function SessionSwitcher(p: SessionSwitcherProps) {
   }
 
   return (
-    <div ref={boxRef} data-session-switcher className="relative shrink-0"
-      onMouseEnter={() => { clear(); timer.current = setTimeout(() => setOpen(true), OPEN_DELAY) }}
-      onMouseLeave={() => { clear(); timer.current = setTimeout(() => setOpen(false), CLOSE_DELAY) }}>
+    <div ref={boxRef} data-session-switcher className="relative min-w-0">
       <button data-session-switcher-btn aria-expanded={open} aria-haspopup="menu"
-        title={tr('切换会话（最近 {n} 条）', { n: RECENT_N })}
+        title={p.title}
         onClick={() => setOpen((v) => !v)}
-        className="flex h-5 w-5 items-center justify-center rounded text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)]">
-        <ChevronDown className={cn('h-3.5 w-3.5 transition-transform duration-150', open && 'rotate-180')} />
+        className={cn('flex min-w-0 max-w-[420px] items-center truncate rounded px-1 py-0.5 text-left text-[12px] font-medium transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)]',
+          open ? 'bg-[var(--color-bg-hover)] text-[var(--color-accent)]' : 'text-[var(--color-text-primary)]')}>
+        <span className="truncate">{p.title}</span>
       </button>
       {open && createPortal(
         <div ref={menuRef} data-session-switcher-menu role="menu"

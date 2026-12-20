@@ -1,18 +1,18 @@
 // AI 领域：授权卡 / 计划卡、dsh 控制器、会话与对话、记忆库、安全规则、用量、MCP、模板（从 ipc.ts 原样搬来，顺序不变）
-import { ipcMain, app, shell, dialog, clipboard } from 'electron'
+import { ipcMain, app, shell, dialog, clipboard, nativeImage, ClipboardItem } from 'electron'
 import { join, posix, resolve } from 'node:path'
 import { existsSync } from 'node:fs'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import type { ApprovalRequest, PlanRequest, DshController, LocalAgents, LocalSkills } from '@lingshell/dsh-controller'
 import { TemplateStore, newProfileId } from '@lingshell/config'
 import { type AppEvent, type ApprovalAnswer, type UsageRange, type UsagePrices, type TemplateInput, type McpServerInput, type ModelProfile, providerMeta,
   tr, decodeText, encodeText, type NlCommandRequest, buildNlCommandPrompt, sanitizeNlCommand, summarizeUsage, sessionUsage,
-  applyRuleVerdict, evaluateCommandRules, dangerCheck, mergeSystemPatch, INPUT_MAX, tooLong, toActivity, buildActivityDigest } from '@lingshell/shared'
+  applyRuleVerdict, evaluateCommandRules, dangerCheck, mergeSystemPatch, INPUT_MAX, tooLong } from '@lingshell/shared'
 import { randomUUID } from 'node:crypto'
 import { log, type MainContext } from '../core/index.js'
 import { type FileAccess, localAccess, sftpAccess, writeEnsureDir, writeWithBackup, MAX_FILE_BYTES, EXT_EDIT_MAX_BYTES } from '../files/index.js'
 import { unattendedDecide, neededForExec, isReadOnlyCommand, hostRunner, runOnHosts, type registerHostCheck } from '../ops/index.js'
-import { recordingPath, createSideExec } from '../terminal/index.js'
+import { recordingPath, createSideExec, runSh } from '../terminal/index.js'
 import { createTurnNotifier } from './turnNotify.js'
 import { initUsage, recordUsage } from './usage.js'
 import { registerModelProfiles } from './modelProfilesIpc.js'
@@ -344,18 +344,9 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
       const project = projectId ? ctx.projectStore.get(projectId) : undefined
       const mem = memory.context(keys, window, project)
       if (!project) return mem
-      // 项目最近进展（其他会话做的）：与会话工作目录无关，同项目的会话都能看到
-      const digest = buildActivityDigest(ctx.projectActivity.recent(project.id, 20))
-      return [mem, digest].filter(Boolean).join('\n\n')
-    },
-    // 写文件 / 执行命令完成后记一条项目进展（不阻塞对话；记不上就忽略）
-    projectActivity: (sessionId, input) => {
-      try {
-        const m = ctx.sessionStore.list().find((x) => x.id === sessionId)
-        if (!m?.projectId) return
-        const entry = toActivity({ ...input, sessionId, ...(m.title ? { sessionTitle: m.title } : {}) })
-        if (entry) ctx.projectActivity.append(m.projectId, entry)
-      } catch { /* 活动记录失败不影响对话 */ }
+      // 项目进展：只注入 INDEX.md（短索引 + 详情目录提示），详情由模型按需 read_file
+      const progress = ctx.projectProgress.promptText(project.id)
+      return [mem, progress].filter(Boolean).join('\n\n')
     },
     // 跨主机提问：只给名称 / id / 分组 / 环境；只读判定同巡检白名单
     fleetHosts: () => hostStore.list().map((h) => ({ id: h.id, label: h.label, ...(h.group ? { group: h.group } : {}), ...(h.env ? { env: h.env } : {}) })),
@@ -421,6 +412,57 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
   controllerRef.current = controller
 
   controller.onEvent(send)
+  // 项目进展摘要：每轮成功结束后，把「用户问题 + 助手最终答复」压成一条摘要写入项目进展文件
+  // （INDEX.md 注入上下文；<会话id>.md 与 BY_BRANCH.md 供模型按需 read_file）。
+  const lastAssistantText = new Map<string, string>()
+  const lastUserPrompts = new Map<string, string[]>()
+  // 分支不带缓存：以回合结束时工作目录实际所在分支为准（用户可能在本轮里切分支）
+  const gitBranchOf = async (dir?: string): Promise<string | undefined> => {
+    if (!dir) return undefined
+    const r = await runSh('git rev-parse --abbrev-ref HEAD', { cwd: dir, timeoutMs: 2000 }).catch(() => undefined)
+    const branch = r && r.code === 0 ? r.output.trim().split('\n')[0] : undefined
+    return branch || undefined
+  }
+  controller.onEvent((ev) => {
+    if (ev.type === 'agent:turnStarted') {
+      lastAssistantText.delete(ev.sessionId); lastUserPrompts.delete(ev.sessionId)
+      return
+    }
+    if (ev.type === 'agent:turnFailed') {
+      lastAssistantText.delete(ev.sessionId); lastUserPrompts.delete(ev.sessionId)
+      return
+    }
+    if (ev.type === 'agent:itemUpdated') {
+      if (ev.kind === 'user_message' && ev.status === 'completed' && ev.text?.trim()) {
+        const list = lastUserPrompts.get(ev.sessionId) ?? []
+        list.push(ev.text.trim()); lastUserPrompts.set(ev.sessionId, list)
+      } else if (ev.kind === 'agent_message' && ev.status === 'completed' && ev.text?.trim()) {
+        lastAssistantText.set(ev.sessionId, ev.text)
+      }
+      return
+    }
+    if (ev.type !== 'agent:turnCompleted') return
+    const text = lastAssistantText.get(ev.sessionId)
+    const prompts = lastUserPrompts.get(ev.sessionId) ?? []
+    lastAssistantText.delete(ev.sessionId); lastUserPrompts.delete(ev.sessionId)
+    if (!text?.trim()) return
+    const meta = sessionStore.list().find((m) => m.id === ev.sessionId)
+    if (!meta?.projectId) return
+    const projectId = meta.projectId
+    // 在 turnCompleted 之后查分支 = 本轮结束时的分支（中途切分支也只记最终分支）
+    void gitBranchOf(meta.workDir).then((branch) => {
+      try {
+        ctx.projectProgress.append(projectId, {
+          sessionId: meta.id,
+          sessionTitle: meta.title,
+          ...(branch ? { branch } : {}),
+          ...(meta.workDir ? { workDir: meta.workDir } : {}),
+          ...(prompts.length ? { prompt: prompts.join('\n') } : {}),
+          summary: text.trim(),
+        })
+      } catch (e) { log('warn', 'main', 'project', `progress append failed: ${String(e)}`) }
+    })
+  })
   // AI 回合完成 / 出错时提醒（见 turnNotify.ts）：窗口在前台不打扰；点通知回到窗口并切到那个会话（已是当前会话就不切）
   controller.onEvent(createTurnNotifier({
     enabled: () => sys().aiDoneNotify !== false && sys().notifyDesktop !== false,
@@ -478,12 +520,20 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
     // 否则界面不知道这一轮还在跑（不显示停止按钮，发消息也走错分支）
     const turnId = controller.activeTurn(id)
     if (turnId) send({ type: 'agent:turnStarted', sessionId: id, turnId })
+    const stepLimit = controller.stepLimitOf(id)
+    if (stepLimit) send({ type: 'agent:stepLimit', sessionId: id, ...stepLimit })
     // 重载前还没处理的授权 / 计划卡重新发给界面（卡片只在内存里，重载后丢了就没人能批准）
     for (const c of pendingCards.values()) if (c.sid === id) send(c.ev)
     return info
   })
   ipcMain.handle('agent:deleteSession', async (_e, id: string) => { await controller.deleteSession(id); auth.revokeSession(id); clearCardsOnTurnEnd(id) })
   ipcMain.handle('agent:renameSession', (_e, id: string, title: string) => controller.renameSession(id, title))
+  ipcMain.handle('agent:autoTitle', (_e, id: string, text: string) => controller.autoTitle(String(id ?? ''), String(text ?? '')))
+  // 会话拖拽排序：orderedIds 是这一组（项目 / 未归类）从上到下的完整顺序，写回 sortOrder（0 起）
+  ipcMain.handle('agent:reorderSessions', (_e, _projectId: string | null, orderedIds: string[]) => {
+    const ids = Array.isArray(orderedIds) ? orderedIds.map(String) : []
+    sessionStore.reorder(ids)
+  })
   ipcMain.handle('agent:setWorkDir', (_e, sessionId: string, workDir: string) => controller.setWorkDir(sessionId, workDir))
   ipcMain.handle('agent:resetContext', (_e, sessionId: string, seed?: string) => controller.resetContext(sessionId, seed))
   // 接续：用摘要开新会话（源会话保留在列表里，工作目录 / 模型配置照搬）
@@ -582,6 +632,24 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
 
   // AI 对话附件：选择文件 / 目录 / 图片、带附件发送、历史回放取图、打开附件（见 attachIpc.ts）
   registerAttachments({ handle: (ch, fn) => ipcMain.handle(ch, fn), send: (sid, p, a) => controller.sendTurn(sid, p, a), readImage: (id) => controller.readImage(id), openPath: (p) => shell.openPath(p),
+    copyImage: async (dataUrl) => {
+      const img = nativeImage.createFromDataURL(dataUrl)
+      if (img.isEmpty()) throw new Error(tr('无法读取图片'))
+      const png = img.toPNG()
+      // Electron 45 起剪贴板是异步 ClipboardItem API（没有 writeImage）
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
+    },
+    saveImage: async (dataUrl, name) => {
+      const m = /^data:image\/(png|jpeg|jpg|webp|gif);base64,([\s\S]*)$/.exec(dataUrl)
+      if (!m) throw new Error(tr('非法的图片数据'))
+      const ext = m[1] === 'jpeg' ? 'jpg' : m[1]
+      const base = (name || tr('图片')).replace(/[\\/:*?"<>|]/g, '_').trim() || tr('图片')
+      const defaultName = /\.[a-z0-9]+$/i.test(base) ? base : `${base}.${ext}`
+      const r = await dialog.showSaveDialog(win, { defaultPath: defaultName, filters: [{ name: tr('图片'), extensions: [ext] }] })
+      if (r.canceled || !r.filePath) return undefined
+      await writeFile(r.filePath, Buffer.from(m[2], 'base64'))
+      return r.filePath
+    },
     clipboardFiles: async () => {
       if (process.platform !== 'win32') return []
       // Electron 45 起剪贴板改成异步 API、readBuffer 已移除：资源管理器复制文件在 Windows 上是

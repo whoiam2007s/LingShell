@@ -10,7 +10,7 @@ export function registerProjectIpc(ctx: MainContext, deps: { controller: { setSe
   return registerProject({
     handle: (ch, fn) => ipcMain.handle(ch, fn),
     store: ctx.projectStore,
-    activity: ctx.projectActivity,
+    progress: ctx.projectProgress,
     sessions: ctx.sessionStore,
     setSessionProject: (sid, pid) => deps.controller.setSessionProject(sid, pid),
     // 项目记忆卡落在 memory.json：按 scope=project 数一遍

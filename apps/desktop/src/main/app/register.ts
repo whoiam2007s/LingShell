@@ -13,6 +13,7 @@ import { initUpdater } from './updater.js'
 import os from 'node:os'
 import { registerSshUrl } from './sshUrl.js'
 import { registerGlobalHotkey } from './globalHotkey.js'
+import { registerScreenshot } from '../screenshot/index.js'
 import { registerAppInfo } from './appInfoIpc.js'
 import { currentTheme } from './appearance.js'
 import { beginQuit, registerBackground } from './background.js'
@@ -25,6 +26,7 @@ export function registerAppIpc(ctx: MainContext, deps: Deps) {
     startLog, layoutStore, settings, appLock, sessionStore, unattended, hostOf, hiddenTerms, transfer, hostStore, sendTaps,
     electronEncryptor } = ctx
   const { watchdogs } = deps
+  const screenshot = registerScreenshot({ win, send, rootDir: paths.root, getSettings: () => settings.get() })
   ipcMain.handle('system:pickDirectory', async (_e, defaultPath?: unknown) => {
     // 调用方给了默认路径就打开到那里（Git 面板：默认当前仓库目录，别每次都弹到用户主目录）
     const d = typeof defaultPath === 'string' && defaultPath.trim() ? defaultPath : undefined
@@ -125,6 +127,7 @@ export function registerAppIpc(ctx: MainContext, deps: Deps) {
       for (const t of terminals.list()) startLog(t)
       sshUrl.apply()
       globalHotkey.apply()
+      screenshot.applyShortcut()
     }
     const { password: _pw, ...logged } = opts
     log('info', 'main', 'config', `配置已导入 ${importPath}`, { opts: logged, report })   // i18n-ignore 日志
@@ -150,6 +153,7 @@ export function registerAppIpc(ctx: MainContext, deps: Deps) {
     for (const t of terminals.list()) startLog(t)
     sshUrl.apply()   // ssh:// 链接开关：注册 / 注销系统协议
     globalHotkey.apply()   // 双击 Alt 呼出：开关变了重新开 / 关检测
+    screenshot.applyShortcut()   // 截图快捷键（默认 Alt+Shift+A）改了立即重新注册
     return r
   })
   // 终端长命令完成 / 关键字告警的系统通知（见 notifyIpc.ts）
@@ -207,6 +211,7 @@ export function registerAppIpc(ctx: MainContext, deps: Deps) {
     iconPath: app.isPackaged ? join(process.resourcesPath, 'icon.ico') : join(app.getAppPath(), 'build', 'icon.ico'),
     ballPage: devUrl ? { url: `${devUrl.replace(/\/$/, '')}/ball.html` } : { file: join(process.resourcesPath, 'ui', 'ball.html') },
     ballPreload: join(app.getAppPath(), 'out', 'preload', 'ball.cjs'),
+    screenshot: (opts) => { void screenshot.start(opts) },
     log: (lv, m, d) => log(lv, 'main', 'background', m, d),
   })
   sendTaps.push(bg.onEvent)

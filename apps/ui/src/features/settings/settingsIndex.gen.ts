@@ -498,6 +498,39 @@ export const SETTINGS_INDEX: SettingEntry[] = [
  {
   "tab": "general",
   "kind": "section",
+  "label": "系统截图"
+ },
+ {
+  "tab": "general",
+  "kind": "row",
+  "label": "确认后加入对话",
+  "section": "系统截图",
+  "tip": "截图确认后把图片作为附件加入当前对话输入框。关掉可只复制/只保存。"
+ },
+ {
+  "tab": "general",
+  "kind": "row",
+  "label": "自动保存到截图目录",
+  "section": "系统截图",
+  "tip": "确认后把图片保存到 ~/.lingshell/screenshots/。关掉且不加入对话时不会落盘，避免文件越积越多。"
+ },
+ {
+  "tab": "general",
+  "kind": "row",
+  "label": "自动复制到剪贴板",
+  "section": "系统截图",
+  "tip": "确认后自动把图片写入系统剪贴板。"
+ },
+ {
+  "tab": "general",
+  "kind": "row",
+  "label": "截图前隐藏主窗口",
+  "section": "系统截图",
+  "tip": "触发截图前先把灵壳主窗口藏起来，避免把灵壳自己截进去。"
+ },
+ {
+  "tab": "general",
+  "kind": "section",
   "label": "文件传输"
  },
  {

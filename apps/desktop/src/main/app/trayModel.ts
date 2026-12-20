@@ -12,6 +12,7 @@ export type BgAction =
   | { type: 'hideBall' }
   | { type: 'lock' }
   | { type: 'opacity'; value: number }
+  | { type: 'screenshot'; mode: 'region' | 'window' | 'fullscreen' | 'all'; delaySec?: number }
   | { type: 'quit' }
 
 export interface MenuNode {
@@ -105,6 +106,19 @@ export function trayMenu(s: BgSnapshot): MenuNode[] {
     SEP,
     { label: tr('新建会话'), action: { type: 'ui', action: { type: 'newSession' } } },
     { label: tr('新建本地终端'), action: { type: 'ui', action: { type: 'newLocal' } } },
+    {
+      label: tr('系统截图'),
+      submenu: [
+        { label: tr('选区截图'), action: { type: 'screenshot', mode: 'region' } },
+        { label: tr('活动窗口'), action: { type: 'screenshot', mode: 'window' } },
+        { label: tr('全屏'), action: { type: 'screenshot', mode: 'fullscreen' } },
+        { label: tr('全部显示器（拼接）'), action: { type: 'screenshot', mode: 'all' } },
+        SEP,
+        { label: tr('延迟 3 秒截图'), action: { type: 'screenshot', mode: 'region', delaySec: 3 } },
+        { label: tr('延迟 5 秒截图'), action: { type: 'screenshot', mode: 'region', delaySec: 5 } },
+        { label: tr('延迟 10 秒截图'), action: { type: 'screenshot', mode: 'region', delaySec: 10 } },
+      ],
+    },
     { label: tr('连接主机'), submenu: hosts },
     approvalsMenu(s, tr('待授权')),
     SEP,
