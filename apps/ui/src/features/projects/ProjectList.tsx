@@ -341,7 +341,7 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
   )
 
   return (
-    <div className="flex h-full flex-col">
+    <div data-onboarding="projects-panel" className="flex h-full flex-col">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--color-border-subtle)] px-3">
         <span className="flex-1 text-[12.5px] font-semibold text-[var(--color-text-primary)]">{tr('项目')}</span>
         <button onClick={onNewProject} title={tr('新建项目')}

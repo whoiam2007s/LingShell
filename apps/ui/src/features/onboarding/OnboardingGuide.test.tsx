@@ -69,6 +69,17 @@ describe('新手引导', () => {
     expect(onClose).toHaveBeenCalled()
   })
 
+  it('切到「项目」步骤时通知宿主展开项目面板', () => {
+    const onStep = vi.fn()
+    render(<OnboardingGuide onClose={onClose} onStep={onStep} />)
+    expect(onStep).toHaveBeenLastCalledWith(ONBOARDING_STEPS[0])
+    fireEvent.click(screen.getByTestId('onboarding-next'))
+    fireEvent.click(screen.getByTestId('onboarding-next'))
+    const projectsStep = ONBOARDING_STEPS.find((s) => s.id === 'projects')
+    expect(projectsStep?.selector).toBe('[data-onboarding="projects-panel"]')
+    expect(onStep).toHaveBeenLastCalledWith(projectsStep)
+  })
+
   it('每一步都有唯一的高亮选择器（不重复介绍同一个区域）', () => {
     const selectors = ONBOARDING_STEPS.map((s) => s.selector)
     expect(new Set(selectors).size).toBe(selectors.length)

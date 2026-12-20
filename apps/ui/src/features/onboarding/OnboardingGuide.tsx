@@ -6,15 +6,17 @@ import { ArrowLeft, ArrowRight, Check, X } from 'lucide-react'
 import { tr } from '@lingshell/shared'
 import { saveSystemPatch } from '../../lib/systemSave.js'
 import { useLook } from '../../lib/appearance.js'
-import { ONBOARDING_STEPS, ONBOARDING_VERSION } from './steps.js'
+import { ONBOARDING_STEPS, ONBOARDING_VERSION, type OnboardingStep } from './steps.js'
 
 const CARD_WIDTH = 360
 
 interface Props {
   onClose: () => void
+  /** 切到某一步时通知宿主（例如「项目」步骤需要先展开项目面板） */
+  onStep?: (step: OnboardingStep) => void
 }
 
-export function OnboardingGuide({ onClose }: Props) {
+export function OnboardingGuide({ onClose, onStep }: Props) {
   const [index, setIndex] = useState(0)
   const [box, setBox] = useState<{ sel: string; rect: DOMRect } | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -27,23 +29,59 @@ export function OnboardingGuide({ onClose }: Props) {
   const last = index === ONBOARDING_STEPS.length - 1
   const total = ONBOARDING_STEPS.length
 
+  // 通知宿主当前步骤（用 ref 存回调，只在切步骤时触发，宿主重渲染不重复通知）
+  const onStepRef = useRef(onStep)
+  onStepRef.current = onStep
+  useEffect(() => {
+    onStepRef.current?.(step)
+  }, [step])
+
   // 定位高亮目标：步骤切换、窗口缩放 / 滚动时重算。
-  // 找不到目标时先用左侧对话区兜底（每一步都要有区域），再找不到才退化成居中卡片。
+  // 目标可能晚一帧才显示（如引导自动展开的项目面板）：可见前逐帧重试（最多 1 秒），
+  // 期间先用左侧对话区兜底（每一步都要有区域），都没有才退化成居中卡片。
   // 切步骤先清空，避免上一步的框 / 粒子残留一帧。
   useEffect(() => {
     setBox(null)
     const sel = step.selector
     if (!sel) return
+    let raf = 0
+    let tries = 0
+    let lastKey = ''
+    const target = () => document.querySelector(sel) as HTMLElement | null
+    const fallback = () => document.querySelector('[data-onboarding="chat-panel"]') as HTMLElement | null
+    const visible = (el: HTMLElement | null): el is HTMLElement => {
+      if (!el) return false
+      const r = el.getBoundingClientRect()
+      return r.width > 0 && r.height > 0
+    }
+    const apply = (el: HTMLElement | null) => {
+      if (!el) { setBox(null); return }
+      const r = el.getBoundingClientRect()
+      const key = `${r.x},${r.y},${r.width},${r.height}`
+      if (key === lastKey) return
+      lastKey = key
+      setBox({ sel, rect: r })
+    }
     const measure = () => {
-      const el = document.querySelector(sel) ?? document.querySelector('[data-onboarding="chat-panel"]')
-      setBox(el ? { sel, rect: el.getBoundingClientRect() } : null)
+      const t = target()
+      if (visible(t)) { apply(t); return }
+      const fb = fallback()
+      if (visible(fb)) apply(fb)
+      if (tries++ < 60) { raf = requestAnimationFrame(measure); return }
+      if (!visible(fb)) setBox(null)
     }
     measure()
-    window.addEventListener('resize', measure)
-    window.addEventListener('scroll', measure, true)
+    const remeasure = () => {
+      const el = target()
+      const shown = visible(el) ? el : fallback()
+      if (visible(shown)) apply(shown)
+    }
+    window.addEventListener('resize', remeasure)
+    window.addEventListener('scroll', remeasure, true)
     return () => {
-      window.removeEventListener('resize', measure)
-      window.removeEventListener('scroll', measure, true)
+      cancelAnimationFrame(raf)
+      window.removeEventListener('resize', remeasure)
+      window.removeEventListener('scroll', remeasure, true)
     }
   }, [step.selector])
 

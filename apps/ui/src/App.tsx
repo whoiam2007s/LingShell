@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FolderTree, ShieldCheck, GitBranch, Database, Table2, Code2, ClipboardCheck } from 'lucide-react'
 import { ActivityBar, ActBtn, ActSep } from './components/ActivityBar.js'
 import { ChatPanel, errToPhase, logSessionFailure, needsApiKeySetup } from './features/chat/index.js'
@@ -94,6 +94,28 @@ function AppShell() {
   useEffect(() => {
     if (drawer && !drawerSeen[drawer]) setDrawerSeen((m) => ({ ...m, [drawer]: true }))
   }, [drawer, drawerSeen])
+  // 引导步骤「项目」会先展开项目面板：记住进该项目步骤前的抽屉，离开 / 关闭引导时还原
+  const guideDrawerRef = useRef<'auth' | 'explorer' | 'git' | 'database' | 'projects' | null | undefined>(undefined)
+  const onOnboardingStep = useCallback((step: { id: string }) => {
+    if (step.id === 'projects') {
+      setDrawer((d) => {
+        if (d !== 'projects') guideDrawerRef.current = d
+        return 'projects'
+      })
+    } else if (guideDrawerRef.current !== undefined) {
+      const prev = guideDrawerRef.current
+      guideDrawerRef.current = undefined
+      setDrawer(prev)
+    }
+  }, [])
+  const closeOnboarding = useCallback(() => {
+    if (guideDrawerRef.current !== undefined) {
+      const prev = guideDrawerRef.current
+      guideDrawerRef.current = undefined
+      setDrawer(prev)
+    }
+    setOnboarding(false)
+  }, [])
   // 左边活动栏的 Git 抽屉：进去时带哪个终端 + 起始目录（本地终端默认用对话工作目录）
   const [leftGit, setLeftGit] = useState<{ term?: TerminalInfo; dir?: string }>({})
   const [dbHostKey, setDbHostKey] = useState('local')   // 数据库抽屉按 hostKey 分连接：随当前终端走，没有就本地
@@ -721,7 +743,7 @@ function AppShell() {
         <TrayBridge onNewSession={() => { setHelp(false); setPalette(false); closeDashboard(); void newSession() }} onOpenSettings={() => openSettingsAt('general')}
           onCloseOverlays={() => { setShowSettings(false); setHelp(false); setPalette(false); closeDashboard() }} />
         {/* 新手引导：首次启动自动弹；帮助里「重新查看」也会打开同一组件 */}
-        {onboarding && <OnboardingGuide onClose={() => setOnboarding(false)} />}
+        {onboarding && <OnboardingGuide onClose={closeOnboarding} onStep={onOnboardingStep} />}
         {palette && (
           <CommandPalette sessions={sessions} activeSessionId={activeId} onClose={() => setPalette(false)}
             onSelectSession={fromPalette((id: string) => { void selectSession(id) })}

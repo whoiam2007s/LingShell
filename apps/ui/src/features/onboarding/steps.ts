@@ -29,8 +29,8 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
     id: 'projects',
     title: '项目：把会话归到一起',
-    body: '点左侧活动栏的「项目」打开项目面板：新建项目并设置主目录，会话可拖进项目、置顶或归档；同一项目的会话共享项目记忆与自动进展。面板顶部能搜索标题、对话内容和执行过的命令。',
-    selector: '[data-onboarding="projects-btn"]',
+    body: '左侧展开的是项目面板（点活动栏的「项目」可展开 / 收起）：顶部「新建」创建项目并设置主目录，会话可拖进项目、置顶或归档；同一项目的会话共享项目记忆与自动进展。面板顶部能搜索标题、对话内容和执行过的命令。',
+    selector: '[data-onboarding="projects-panel"]',
   },
   {
     id: 'session-header',
