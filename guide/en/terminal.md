@@ -2,7 +2,7 @@
 
 A terminal built for AI assistance but with the feel you already know: xterm.js on a real PTY, with structured command capture, replay and AI hand-off.
 
-![Split terminals with command marks](../assets/terminal.png)
+![Local terminal with command highlighting](../assets/terminal.png)
 
 ## What you get
 

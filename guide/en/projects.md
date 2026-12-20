@@ -2,6 +2,8 @@
 
 A project is a management unit that groups sessions working on the same thing — not a working directory. It records a name, a root folder (the default folder for new sessions) and optional related folders (for display and opening). Sessions in a project still work in their own working folders; the only things shared automatically are **project memory** and **automatic progress notes**.
 
+![Project overview: folders, sessions and shared progress notes](../assets/projects.png)
+
 ## Projects and sessions
 
 - Click **Projects** in the left activity bar to open the projects panel; **New** at the top creates a project with a name, root folder and related folders.

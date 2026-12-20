@@ -11,7 +11,7 @@ English · [简体中文](README.md) · [Feature guide](#feature-guide) · [Docs
 
 LingShell is an open-source AI terminal workbench built for **two roles: developers and operators**. Pick a role in the session — **Development (default)** works like an engineer (read and change code, run tests, check CI); **Ops** works like an on-call engineer (evidence first, state impact and rollback before any change, read-only investigation by default). The role shapes the system prompt, working habits, and examples; execution modes still govern the safety boundary.
 
-![LingShell main window: chat and terminals](guide/assets/hero.png)
+![LingShell main window: projects panel, AI chat and terminal](guide/assets/hero.png)
 
 - **Two roles, one toolset**: built-in Development (default) and Ops agents, switchable from the bottom bar or with `@` in the composer. You can also write your own or import agents from Claude Code / Codex. Roles change how the AI works, never the safety boundary.
 - **Background subagents**: split parallel work (reading code, scanning hosts, running tests) into subagents that run in the background while the main conversation continues. See what each one is doing in the title bar, stop one or all.

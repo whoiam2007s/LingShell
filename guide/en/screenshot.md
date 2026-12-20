@@ -2,6 +2,8 @@
 
 LingShell ships a built-in system screenshot tool: capture a region, the active window, the current display or all displays stitched together, with delayed capture, annotation, OCR, image export and pinned-on-top snapshots — no third-party snipping tool needed.
 
+![System screenshot entry in the composer + menu](../assets/screenshot.png)
+
 ## How to start
 
 - Composer **+** → **Add context** → **System screenshot** (or the default shortcut `Alt+Shift+A`); the same menu also offers **Capture after 3 / 5 / 10 seconds**, **All displays (stitched)** and **Annotate clipboard image**.

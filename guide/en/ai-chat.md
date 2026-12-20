@@ -2,7 +2,7 @@
 
 The left pane is the AI chat, the right pane is your terminals and hosts. The AI does not just hand you advice in a chat box — it **works in the terminal**: reads command output, decides the next step, edits files, inspects hosts. Every command that touches a machine needs your approval, and everything is logged.
 
-![AI chat with approval card](../assets/ai-chat.png)
+![Projects panel, AI chat and terminal working together](../assets/ai-chat.png)
 
 ## What you get
 

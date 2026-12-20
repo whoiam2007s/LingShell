@@ -2,7 +2,7 @@
 
 Since 0.2.0, the *way* the AI works is a role: built-in **Development (default)** and **Ops** agents, switchable per session. Heavy parallel work can be handed to **subagents** that run in the background while the main conversation continues.
 
-![Role picker and subagent list](../assets/agents.png)
+![Agents settings: dev and ops roles](../assets/agents.png)
 
 ## What you get
 
