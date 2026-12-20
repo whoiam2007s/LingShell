@@ -763,7 +763,7 @@ export const sharedA: Record<string, string> = {
   '模型设置（全部模型配置 + 单价）': 'Model settings (all model profiles + prices)',
   '告警机器人（地址含 token，需设导出密码）': 'Alert bots (URLs contain tokens; needs an export password)',
   '自动应答（密钥应答需设导出密码）': 'Auto replies (secret replies need an export password)',
-  '记忆库（主机 / 分组 / 全局记忆卡）': 'Memory (host / group / global cards)',
+  '记忆库（主机 / 分组 / 项目 / 全局记忆卡）': 'Memory (host / group / project / global cards)',
   '密钥保险箱（名称 / 说明 / 范围；值需设导出密码）': 'Secret vault (names / descriptions / scopes; values need an export password)',
 
   // commandRules.ts

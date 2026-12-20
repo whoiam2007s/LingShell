@@ -16,6 +16,7 @@ Local and remote files in one place: browse, search, edit, transfer, compare and
 - **Directory bookmarks**: keep frequently used paths one click away.
 - **Search and quick filter**: find files in large trees.
 - **Edit and preview**: built-in editor with a diff check on save; preview images, PDFs, tables and Office documents.
+- **Image preview**: chat images and file previews support zoom / fit / 1:1, copy to clipboard, download locally and annotation; local images in Markdown render inline.
 - **Open in local editor**: edit a remote file in VS Code and have it uploaded on save; if the remote copy changed meanwhile you get a conflict prompt (overwrite / save as / discard).
 - **Follow terminal cwd**: the explorer follows wherever the terminal `cd`s.
 - **Drop files onto the terminal**: inserts the path for you.

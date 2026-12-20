@@ -231,11 +231,11 @@ function MsgToolbar({ item, isUser, regenFrom, turnUserMsgId }: { item: ConvItem
       </button>
       {isUser && act && (
         <button data-msg-fork onClick={() => msgId && act.onFork(msgId)} disabled={off} className={TB}
-          title={tip(tr('从这里分叉：把当前对话完整带到新会话（含这一条），输入框留空'))}><GitBranchPlus className="h-3.5 w-3.5" /></button>
+          title={tip(tr('从这里分叉：以这条消息为切点新开会话（带上一会话摘要和最近几轮，含这一条），输入框留空'))}><GitBranchPlus className="h-3.5 w-3.5" /></button>
       )}
       {!isUser && forkFrom && act && (
         <button data-msg-fork-reply onClick={() => act.onFork(forkFrom, true)} disabled={!act || act.busy} className={TB}
-          title={tip(tr('从这里分叉：把当前对话完整带到新会话（含这一条），输入框留空'))}><GitBranchPlus className="h-3.5 w-3.5" /></button>
+          title={tip(tr('从这里分叉：以这条消息为切点新开会话（带上一会话摘要和最近几轮，含这一条），输入框留空'))}><GitBranchPlus className="h-3.5 w-3.5" /></button>
       )}
       {!isUser && regenFrom && act && (
         <button data-msg-regen onClick={() => act.onRegenerate(regenFrom)} disabled={off} className={TB}

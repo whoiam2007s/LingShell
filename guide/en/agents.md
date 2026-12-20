@@ -14,7 +14,7 @@ Since 0.2.0, the *way* the AI works is a role: built-in **Development (default)*
 - **Visible progress**: the title-bar "Subagent N" dropdown shows each subagent's status, latest step, and execution trail (which tool it called, what it wrote).
 - **Stoppable**: every running subagent has a stop button; the dropdown header shows "In progress: N subagents · M background tasks" with **Stop all**. When the session is idle, a line above the composer shows "N task(s) running (it will continue automatically…)" plus a stop entry.
 - **Plan progress bar**: after the AI proposes a plan with ≥3 steps and you approve it, a bar appears above the composer with step 1 active; done steps go blue→purple, the active one purple→magenta with particles, pending steps are dark grey with a diagonal sweep. Turn it off under Settings → General → Appearance → UI effects.
-- **Thinking depth**: every model offers off / low / medium / high; set a default per profile and override per session. "Off" sends no thinking parameter at all.
+- **Thinking depth**: every model offers off / low / medium / high; set a default per profile and override per session. "Off" sends no thinking parameter at all. High / medium / low levels show different speeds and densities of current and leaking arcs around the model slider; turn them off under Settings → General → Appearance → UI effects.
 
 ## How to use
 

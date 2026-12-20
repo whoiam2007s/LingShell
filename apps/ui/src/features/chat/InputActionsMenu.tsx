@@ -58,7 +58,7 @@ export function InputActionsMenu({ workDir, canChat, onTemplate, onRunbook, onMa
 
   return (
     <div ref={ref} className="relative shrink-0">
-      <button onClick={() => setOpen((o) => !o)} title={tr('更多：添加上下文 / Skills / 常用任务 / 运维手册')} aria-expanded={open}
+      <button onClick={() => setOpen((o) => !o)} title={tr('更多：添加上下文（文件 / 目录 / 系统截图）/ Skills / 常用任务 / 运维手册')} data-onboarding="composer-plus" aria-expanded={open}
         className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)] ${open ? 'bg-[var(--color-bg-hover)] text-[var(--color-accent)]' : 'text-[var(--color-text-muted)]'}`}>
         <Plus className={`h-4 w-4 transition-transform ${open ? 'rotate-45' : ''}`} />
       </button>

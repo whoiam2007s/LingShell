@@ -15,9 +15,9 @@ export function ActivityBar({ side, children, bottom }: { side: 'left' | 'right'
 }
 
 /** 活动栏图标按钮；active = 对应面板开着时高亮 */
-export function ActBtn({ title, active, onClick, children }: { title: string; active?: boolean; onClick: () => void; children: ReactNode }) {
+export function ActBtn({ title, active, onClick, children, onboarding }: { title: string; active?: boolean; onClick: () => void; children: ReactNode; onboarding?: string }) {
   return (
-    <button title={title} onClick={onClick}
+    <button title={title} data-onboarding={onboarding} onClick={onClick}
       className={`relative flex h-[var(--act-btn)] w-[var(--act-btn)] items-center justify-center rounded-md transition-colors hover:bg-[var(--color-bg-hover)] ${active ? 'bg-[var(--color-bg-hover)] text-[var(--color-accent)]' : 'text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]'}`}>
       {children}
     </button>

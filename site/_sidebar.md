@@ -1,5 +1,8 @@
 - **中文**
   - [AI 对话](zh/ai-chat.md)
+  - [项目、项目记忆与进展](zh/projects.md)
+  - [系统截图、标注与贴图](zh/screenshot.md)
+  - [Agent 角色与子代理](zh/agents.md)
   - [终端](zh/terminal.md)
   - [主机管理](zh/hosts.md)
   - [文件与编辑器](zh/files.md)
@@ -12,6 +15,9 @@
 
 - **English**
   - [AI chat](en/ai-chat.md)
+  - [Projects, project memory and progress](en/projects.md)
+  - [System screenshot, annotation and pinning](en/screenshot.md)
+  - [Agents and subagents](en/agents.md)
   - [Terminal](en/terminal.md)
   - [Hosts](en/hosts.md)
   - [Files & editor](en/files.md)

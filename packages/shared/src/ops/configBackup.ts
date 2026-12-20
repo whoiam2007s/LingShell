@@ -13,7 +13,7 @@ export const CONFIG_SECTIONS: { id: ConfigSection; label: string }[] = [
   { id: 'model', label: tk('模型设置（全部模型配置 + 单价）') },
   { id: 'webhooks', label: tk('告警机器人（地址含 token，需设导出密码）') },
   { id: 'autoReplies', label: tk('自动应答（密钥应答需设导出密码）') },
-  { id: 'memory', label: tk('记忆库（主机 / 分组 / 全局记忆卡）') },
+  { id: 'memory', label: tk('记忆库（主机 / 分组 / 项目 / 全局记忆卡）') },
   { id: 'secrets', label: tk('密钥保险箱（名称 / 说明 / 范围；值需设导出密码）') },
 ]
 

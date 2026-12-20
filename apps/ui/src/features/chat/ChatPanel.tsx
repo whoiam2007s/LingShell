@@ -1561,7 +1561,7 @@ function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, titl
   const showBranchTag = barW >= 480
   const commit = () => { onRename?.(draft.trim() || title); setEditing(false) }
   return (
-    <div ref={barRef} className="relative z-30 flex h-10 shrink-0 items-center gap-1 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-2 pl-3">
+    <div ref={barRef} data-onboarding="session-header" className="relative z-30 flex h-10 shrink-0 items-center gap-1 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-2 pl-3">
       {/* 无会话：标题区显示占位，仅保留 新建/历史 入口（其余按钮依赖会话，隐藏） */}
       {!hasSession ? (
         <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--color-text-muted)]">

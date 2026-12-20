@@ -1,4 +1,4 @@
-// 新手引导：全屏遮罩 + 高亮目标 + 分步卡片。首次启动（onboardingDoneVersion 为空）由 App 自动挂载；
+// 新手引导：全屏遮罩 + 高亮目标 + 分步卡片。首次启动或引导版本更新（onboardingDoneVersion ≠ 当前版本）时由 App 自动挂载；
 // 帮助 →「快速开始」也能重新打开（同一组件，完成标记已写过就不再写）。
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'

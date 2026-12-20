@@ -11,7 +11,7 @@ export interface OnboardingStep {
 }
 
 /** 完成 / 跳过时写进 SystemSettings.onboardingDoneVersion 的版本号 */
-export const ONBOARDING_VERSION = '0.2.1'
+export const ONBOARDING_VERSION = '0.3.0'
 
 export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
@@ -23,20 +23,38 @@ export const ONBOARDING_STEPS: OnboardingStep[] = [
   {
     id: 'activity-bar',
     title: '左侧活动栏：各功能入口',
-    body: '从上到下：资源管理器（当前会话目录）、历史会话、会话授权 / 执行记录、记忆库；分隔线后是表格查看、Git、数据库、接口调试、部署评审。点图标打开对应抽屉，再点一次收起。',
+    body: '从上到下：项目、资源管理器（当前会话目录）、Git、会话授权 / 执行记录、记忆库；分隔线后是数据库、表格查看、接口调试、部署评审。点图标打开对应抽屉，再点一次收起。',
     selector: '[data-activity-bar="left"]',
+  },
+  {
+    id: 'projects',
+    title: '项目：把会话归到一起',
+    body: '点左侧活动栏的「项目」打开项目面板：新建项目并设置主目录，会话可拖进项目、置顶或归档；同一项目的会话共享项目记忆与自动进展。面板顶部能搜索标题、对话内容和执行过的命令。',
+    selector: '[data-onboarding="projects-btn"]',
+  },
+  {
+    id: 'session-header',
+    title: '对话标题栏：分支与会话切换',
+    body: '会话名前的标签是绑定的工作目录和当前 Git 分支，点分支可直接切换；点会话名切换同项目最近会话。新会话发出第一条消息后，会按需求自动生成简短标题，分叉 / 拆分新对话则按最新摘要生成，都不阻塞对话，可随时在「⋯」里重命名。',
+    selector: '[data-onboarding="session-header"]',
   },
   {
     id: 'chat-messages',
     title: '对话区：AI 在这里干活',
-    body: 'AI 的回答、工具调用、授权卡都显示在这里；多步任务会出现执行计划进度条；子代理和后台任务在标题栏汇总，可以单独停止。随时能打断或追问。',
+    body: 'AI 的回答、工具调用、授权卡都显示在这里；多步任务会出现执行计划进度条；子代理和后台任务在标题栏汇总，可以单独停止。图片消息点击可预览、复制、下载或标注，随时能打断或追问。',
     selector: '[data-onboarding="chat-messages"]',
   },
   {
     id: 'composer',
     title: '输入框：提问、引用与执行模式',
-    body: 'Enter 发送、Shift+Enter 换行；# 引用终端 / 主机 / 历史会话 / 文件，/ 选 Skill，! 直接跑命令，@ 切角色；下方底栏管工作区、Agent、模型与思考深度、用量和执行模式（预演 / 逐条确认 / 确认一次 / 信任）。',
+    body: 'Enter 发送、Shift+Enter 换行；# 引用终端 / 主机 / 历史会话 / 文件，/ 选 Skill，! 直接跑命令，@ 切角色；「+」菜单可附加文件 / 目录 / 系统截图、Skills、常用任务和运维手册。下方底栏管工作目录、Agent、模型与思考深度、用量和执行模式（预演 / 逐条确认 / 确认一次 / 信任）。',
     selector: '[data-compose-box]',
+  },
+  {
+    id: 'screenshot',
+    title: '系统截图、标注与贴图',
+    body: '按 Alt+Shift+A 或点「+」→「添加上下文」→「系统截图」：可框选区域、选活动窗口或截全屏 / 全部显示器，支持标注、马赛克、OCR 识别文字、导出和置顶贴图；截图确认后按设置加入对话、保存到截图目录或复制到剪贴板。',
+    selector: '[data-onboarding="composer-plus"]',
   },
   {
     id: 'terminal-area',
