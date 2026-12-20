@@ -808,7 +808,7 @@ export function TerminalPane({ info, active, focused, style, onFocus, onInput, b
       clearTimeout(predTimer); aiOffs.forEach((f) => f())
       el.removeEventListener('mousemove', onSelMove); el.removeEventListener('mousedown', onSelDown, true); el.removeEventListener('mouseup', onSelUp, true)
       el.removeEventListener('dragstart', onDragStart); el.removeEventListener('dragend', onDragEnd)
-      cancelAnimationFrame(hovRaf); offScroll.dispose(); box?.removeEventListener('mousemove', onHover); box?.removeEventListener('mouseleave', onLeave); clearTimeout(hlTimer); clearTimeout(liveTimer); clearTimeout(compTimer); term.textarea?.removeEventListener('blur', onBlur); clearTimeout(noteTimer.current); ro.disconnect(); offPrefs(); offBuf(); offProbe(); setTermBadge(info.id, null); fitRef.current = null; termRef.current = null; searchRef.current = null; el.removeEventListener('mouseup', onSelCopy); el.removeEventListener('contextmenu', onCtx); el.removeEventListener('paste', onPaste, true); off(); term.dispose() }
+      cancelAnimationFrame(hovRaf); offScroll.dispose(); box?.removeEventListener('mousemove', onHover); box?.removeEventListener('mouseleave', onLeave); clearTimeout(hlTimer); clearTimeout(liveTimer); flushLive(); clearTimeout(compTimer); term.textarea?.removeEventListener('blur', onBlur); clearTimeout(noteTimer.current); ro.disconnect(); offPrefs(); offBuf(); offProbe(); setTermBadge(info.id, null); fitRef.current = null; termRef.current = null; searchRef.current = null; el.removeEventListener('mouseup', onSelCopy); el.removeEventListener('contextmenu', onCtx); el.removeEventListener('paste', onPaste, true); off(); term.dispose() }
   }, [info.id])
 
   // 切到前台时补一次 fit：ResizeObserver 在容器由 hidden 变可见的同一帧不一定触发，显式兜底

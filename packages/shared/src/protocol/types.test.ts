@@ -90,6 +90,7 @@ describe('阶段三：SystemSettings', () => {
       sshUrlHandler: false,
       bashPath: '',
       keybindings: {},
+      screenshotAddToChat: true, screenshotAutoSave: true, screenshotAutoCopy: true, screenshotHideMainWindow: false,
       commandRules: [],
       uiTheme: 'dark', uiThemeDark: 'dark', uiThemeLight: 'light', uiZoom: 1, iconSize: 'small',
       uiEffects: true,

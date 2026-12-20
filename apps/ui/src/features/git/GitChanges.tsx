@@ -231,19 +231,19 @@ export function GitChanges({ ctx, refresh, setErr, onFileHistory }: { ctx: GitCt
       <div className="shrink-0 space-y-1.5 border-t border-[var(--color-border-default)] px-3 py-2">
         <Textarea data-git-msg value={msg} onChange={(e) => setMsg(e.target.value)} rows={3}
           placeholder={st.detached ? tr('分离头指针状态下不能提交：先切到一个分支') : staged || amend ? tr('提交说明（可点左下角 ✨ 让 AI 生成后再改）') : tr('先暂存要提交的文件')} className="resize-none font-mono text-[11.5px]" />
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           <button data-git-suggest disabled={!staged || !!busy} onClick={suggest} title={tr('AI 写提交说明\n根据已暂存的 diff 生成{scope}，发给模型前脱敏', { scope: scopeHint })} className={cn(IB, 'text-[var(--color-accent)]')}>
             {busy === 'suggest' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
           </button>
           <button data-git-review disabled={!staged} onClick={() => ctx.openReview(scope)} title={tr('AI 审查已暂存的改动\n提交前找 bug、误提交的密钥、调试代码、不该提交的文件{scope}', { scope: scopeHint })} className={cn(IB, 'text-[var(--color-accent)]')}><ShieldCheck className="h-3.5 w-3.5" /></button>
-          <label title={tr('把这次的改动并进上一个提交（改写历史：上一个提交已经推送过的话，推送时会被拒绝）')} className="flex cursor-pointer items-center gap-1 text-[11px] text-[var(--color-text-secondary)]">
+          <label title={tr('把这次的改动并进上一个提交（改写历史：上一个提交已经推送过的话，推送时会被拒绝）')} className="flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap text-[11px] text-[var(--color-text-secondary)]">
             <Checkbox checked={amend} onCheckedChange={toggleAmend} aria-label={tr('修改上次提交')} />{tr('修改上次提交')}
           </label>
           <span className="ml-auto" />
           <button data-git-undo-commit disabled={!st.oid || !!ctx.busy || st.detached} onClick={undoCommit} title={tr('撤销上次提交\n去掉最近一次提交，它的改动回到「已暂存」（不丢代码）')} className={IB}><UndoDot className="h-3.5 w-3.5" /></button>
           <button data-git-commit-push disabled={!canCommit} onClick={() => setConfirm({ push: true })} title={tr('提交并推送\n提交后推送到上游（没有上游就推到 origin 并设为上游）')} className={IB}><Upload className="h-3.5 w-3.5" /></button>
           <button data-git-commit disabled={!canCommit} onClick={() => setConfirm({ push: false })}
-            className="flex shrink-0 items-center gap-1 rounded border border-transparent bg-[var(--color-accent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-bg-base)] hover:opacity-90 disabled:opacity-40">
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-transparent bg-[var(--color-accent)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-bg-base)] hover:opacity-90 disabled:opacity-40">
             {ctx.busy === '提交' /* i18n-ignore busy 是 GIT_OP_LABEL 原值（未翻译） */ ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitCommitHorizontal className="h-3.5 w-3.5" />}{amend ? (partial ? tr('修改提交（所选 {n}）', { n: staged }) : tr('修改提交')) : partial ? tr('提交所选（{n}）', { n: staged }) : tr('提交（{n}）', { n: staged })}
           </button>
         </div>

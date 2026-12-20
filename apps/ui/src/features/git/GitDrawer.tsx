@@ -96,21 +96,26 @@ export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; 
   }, [ok, tid, dir])
   // 起始目录：打开面板时带来的「会话项目目录」优先（用户要求：默认就是当前会话的项目），
   // 其次这台终端上次看的仓库，最后终端当前目录
+  // 目录请求序号：连续切会话 / 终端时，晚回来的 pwd 结果不能覆盖新目录
+  const dirSeq = useRef(0)
   const followTerm = useCallback(async () => {
+    const seq = ++dirSeq.current
     const last = tid ? localStorage.getItem(`lingshell.git.lastRepo.${tid}`) : null
-    const d = initialDir || last || getTermCwd(tid) || await client.terminal.pwd(tid).catch(() => '') || ''
+    // 目录优先级：当前会话的工作目录 → 终端当前目录 → 终端实时 pwd → 上次看的仓库（兜底）
+    const d = initialDir || getTermCwd(tid) || await client.terminal.pwd(tid).catch(() => '') || last || ''
+    if (seq !== dirSeq.current) return
     if (!d) { setErr(tr('取不到终端当前目录：在下面输入仓库目录后回车')); return }
     setDir(d); setDirDraft(d); refresh(d)
   }, [tid, refresh, initialDir])
   useEffect(() => { if (ok) void followTerm() }, [ok])
   // 切会话时外层传来的目录会变，而且可能比挂载晚一拍（App 里是异步取终端的）：
-  // initialDir 变一次就跟着换一次仓库，不能只认挂载时那一次
+  // initialDir 变一次就跟着换一次仓库，不能只认挂载时那一次；手动钉住某台终端（follow=false）时不跟着重置
   const initDirRef = useRef(initialDir)
   useEffect(() => {
-    if (!ok || initDirRef.current === initialDir) return
+    if (!ok || !follow || initDirRef.current === initialDir) return
     initDirRef.current = initialDir
     void followTerm()
-  }, [ok, initialDir, followTerm])
+  }, [ok, follow, initialDir, followTerm])
   // 目录变了就重扫周边项目：本地走 fs 扫描，SSH 走该终端通道跑 find；同一目录 30 秒内用缓存
   useEffect(() => {
     if (!dir || !source) { setRepos([]); setReposTrunc(false); return }
@@ -131,21 +136,24 @@ export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; 
       .finally(() => { if (alive) setRepoBusy(false) })
     return () => { alive = false }
   }, [dir, source?.id, source?.type, repoVersion])
-  // 切到某台终端：重置到那台终端当前的目录（先读提示符上报的缓存，没有再主动探一次）
-  const switchTo = (t: TerminalInfo) => {
+  // 切到某台终端：跟随「当前对话」且会话有工作目录时以会话目录为准；否则重置到那台终端当前的目录
+  const switchTo = (t: TerminalInfo, fixedDir?: string) => {
     setSource(t)
     setRepos([]); setReposTrunc(false); setRepoOpen(false)
+    if (fixedDir) { setDir(fixedDir); setDirDraft(fixedDir); refresh(fixedDir, t.id); return }
     const cached = getTermCwd(t.id)
     if (cached) { setDir(cached); setDirDraft(cached); refresh(cached, t.id); return }
+    const seq = ++dirSeq.current
     void client.terminal.pwd(t.id).then((d) => {
+      if (seq !== dirSeq.current) return
       const p = d || (t.type === 'ssh' ? '/' : '')
       setDir(p); setDirDraft(p)
       if (p) refresh(p, t.id)
-    }).catch(() => { setDir(''); setDirDraft('') })
+    }).catch(() => { if (seq === dirSeq.current) { setDir(''); setDirDraft('') } })
   }
   const pickSource = (id: string) => {
-    // 选回「当前对话」：重新跟随当前终端，并把仓库目录重置回它的当前目录
-    if (id === FOLLOW) { setFollow(true); if (term) switchTo(term); return }
+    // 选回「当前对话」：重新跟随当前终端；会话有工作目录就以它为准，否则重置回终端当前目录
+    if (id === FOLLOW) { setFollow(true); if (term) switchTo(term, initialDir); return }
     const t = terms.find((x) => x.id === id)
     if (!t) return
     setFollow(false)
@@ -157,7 +165,7 @@ export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; 
   switchRef.current = switchTo
   useEffect(() => {
     if (!follow || !term || term.id === source?.id) return
-    switchRef.current(term)
+    switchRef.current(term, initialDir)
   }, [follow, term, source?.id])
   const pickRepo = (p: string) => { setRepoOpen(false); setDir(p); setDirDraft(p); refresh(p) }
   const repoRow = (r: GitRepoHit, text: string, badge?: string) => (
@@ -265,7 +273,7 @@ export function GitDrawer({ term, onClose, initialDir }: { term?: TerminalInfo; 
       {header}
       <div className="flex shrink-0 items-center gap-1 border-b border-[var(--color-border-subtle)] px-3 py-1.5">
         {/* 来源：默认「当前对话」（跟随当前终端，切会话自动回到它）；也可以钉住某一台终端 */}
-        <Select size="sm" value={follow ? FOLLOW : (source?.id ?? '')} onValueChange={pickSource} className="max-w-[128px] shrink-0"
+        <Select size="sm" value={follow ? FOLLOW : (source?.id ?? '')} onValueChange={pickSource} className="max-w-[96px] shrink-0"
           options={[{ value: FOLLOW, label: tr('当前对话') }, ...(terms.length ? terms.map((t) => ({ value: t.id, label: t.title })) : [{ value: '', label: tr('没有可用终端') }])]}
           aria-label={tr('选择终端（本地 / 远程）')} title={tr('选择终端（本地 / 远程）')} />
         <Input size="sm" value={dirDraft} onChange={(e) => setDirDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { setDir(dirDraft); refresh(dirDraft) } }}

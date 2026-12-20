@@ -76,10 +76,10 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         '"Import from third-party" scans agents / skills / MCP configs from 14 platforms (Claude Code, Codex, Cursor, DeepSeek Harness and more). It only reads the other tools\' folders; imported items become yours, and name clashes are greyed out.',
         'The composer footer is "Agent · Model · Usage · Mode": model, reasoning level, tok/s, cache hit rate and context usage all live there.',
       ] },
-      { h: 'Sessions', p: 'The top of the chat area: session title (hovering shows the session name and its bound working directory, the "⋯" menu next to it holds "Rename", "Export session" and "Session flow"; drawer edges can be dragged to resize (up to half the window, double-click resets); unbound ones say "No working directory bound (using the default workspace)"; a small "▾" after the title lists recent sessions on hover, click one to switch), and "New session" (+). The model, thinking depth, usage, Agent and workspace live on the toolbar below the composer (`+` → workspace → Agent → model → usage). The vertical activity bar on the far left of the chat area, top to bottom: "Explorer", "Session history", "Session permissions / Execution log" (shield), "Memory base", and after a separator "Table viewer", "Git", "Database", "API debugger", "Deploy review" — those five relate to the current project / machine but don\'t depend on which terminal is active, so they now live here instead of the terminal activity bar. Drawers slide out next to their own activity bar, and the open one\'s icon is highlighted. Session history can be searched by title, chat content, and commands that were run.' },
+      { h: 'Sessions', p: 'The top of the chat area: session title (hovering shows the session name and its bound working directory, the "⋯" menu next to it holds "Rename", "Export session" and "Session flow"; drawer edges can be dragged to resize (up to half the window, double-click resets); unbound ones say "No working directory bound (using the default workspace)"; clicking the session name lists recent sessions in the same project (or ungrouped), click one to switch), and "New session" (+). The model, thinking depth, usage, Agent and workspace live on the toolbar below the composer (`+` → workspace → Agent → model → usage). The vertical activity bar on the far left of the chat area, top to bottom: "Projects", "Explorer", "Git", and after a separator "Session permissions / Execution log" (shield), "Memory base", and after a separator "Database", "Table viewer", "API debugger", "Deploy review" — the last four relate to the current project / machine but don\'t depend on which terminal is active, so they now live here instead of the terminal activity bar. Drawers slide out next to their own activity bar, and the open one\'s icon is highlighted. The Projects panel can be searched by title, chat content, and commands that were run. After you send the first message, a new session gets a short, clear title generated from your request (forks and split sessions generate it from the latest summary); you can rename it anytime.' },
       { h: 'Folder / branch tags before the title', p: 'Two small tags sit in front of the session title: on the left the **bound working folder name** (e.g. `source`), on the right the **current Git branch** (e.g. `feat/0.1.16`). Both are capped at 100px with an ellipsis; hover for the full value. The folder tag is hidden when no folder is bound, the branch tag when it is not a Git repository.', tips: [
         'Click the folder tag: open that folder in the system file manager.',
-        'Click the branch tag: open the Git panel.',
+        'Click the branch tag: expand local branches and switch the working folder to another local Git branch with one click; if uncommitted changes block the switch, the reason is shown.',
         'The session title itself is capped at 300px with an ellipsis; hover for the full name.',
       ] },
       { h: 'Git panel: nearby repositories / open current folder', steps: [
@@ -88,7 +88,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'The external-link icon opens the current repository folder in the system file manager.',
         '"Choose folder…" now opens at the current repository folder instead of your home directory.',
       ], tips: ['Local folders only; repositories on SSH hosts are out of scope for this version.', 'The "Source" dropdown defaults to "Current conversation": it follows the working folder bound to the conversation and switches back to it when you change conversations; pick a terminal in the dropdown to look at that host\'s repositories.'] },
-      { h: 'Status dots in session history', p: 'Each session in "Session history" has a small dot before its title showing the result of **the last turn** of that session: running = blue (breathing), waiting for your approval / plan = orange, failed = red.', tips: [
+      { h: 'Status dots in the project panel', p: 'Each session in the "Projects" panel has a small dot before its title showing the result of **the last turn** of that session: running = blue (breathing), waiting for your approval / plan = orange, failed = red.', tips: [
         'Opening the drawer or the session does not clear it; the red dot goes away only after that session\'s **next turn succeeds**.',
         'It reflects the last turn only, not historical failures; no dot = the last turn finished normally.',
       ] },
@@ -1038,17 +1038,20 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'First turn on "Supports images" for the profile you use in "Settings → Model settings" (models known to support vision have it on by default and show an "Image" tag in the list).',
         'Use "+" → "Add context" → "File" to pick images (png / jpg / jpeg / gif / webp / bmp / svg, up to 10MB each and up to 8 per message; you can multi-select them with ordinary files), press Ctrl+V in the input box to paste a screenshot, or drag images in. All of them show as images.',
         'Tags start with a small thumbnail; click to open the preview. After sending, the images go to the model with the message.',
-        'Let the AI look at images itself: say "look at D:\\logs\\shot.png" or "compare these two images" and it calls the image tool (`read_image`). It reads 1–8 images at a time (≤ 5MB each, ≤ 20MB total, png / jpg / webp / gif), and multiple images go out in a single request. It can also read image paths on SSH hosts (downloaded to your machine first) and images you pasted earlier. Reading images needs no approval, and each call leaves a "Read N image(s)" entry in the execution log.',
+        '"+" → "Add context" → "System screenshot" or the default Alt+Shift+A shortcut captures, annotates and adds an image to the composer (see "System screenshot, annotation and pinning").',
+        'Let the AI look at images itself: say "look at D:\\logs\\shot.png" or "compare these two images" and it calls the image tool (`read_image`). It reads 1–8 images at a time (≤ 5MB each, ≤ 20MB total, png / jpg / webp / gif), and multiple images go out in a single request. It can also read image paths on SSH hosts (downloaded to your machine first) and images you pasted earlier. Reading images needs no approval, and each call leaves a "Read N image(s)" entry in the execution log; the tool card lists image paths and thumbnails, and clicking one opens the image viewer.',
       ] },
       { h: 'Image preview', steps: [
         'Scroll to zoom around the cursor. Use "−" / "+" in the top bar to zoom, and "Fit to window" / "1:1" to switch; the current percentage is shown in the middle.',
         'Double-click the image to toggle between "Fit to window" and "1:1"; when zoomed in, drag with the mouse to pan.',
         'When a message has several images, switch with the ← → keys or the arrows on either side. Press Esc or × in the top-right corner to close.',
+        'The top bar also has "Copy image to clipboard", "Download to local file" and "Annotate image"; Ctrl+C also copies the current image. The same works for image previews embedded in the file panel.',
       ], tips: [
         'If the current model doesn\'t have "Supports images" on, image files can still be added via "File", drag or paste, but the tag says "The current model doesn\'t support images; only the path will be sent", and only the path is sent. Pasted screenshots have no path, so you\'ll see "The current model doesn\'t support images. Turn it on in Model settings or switch models".',
         'Before sending, images are scaled down so the long side is at most 2048 pixels and re-compressed as PNG / JPEG. For GIFs only the first frame is used; BMP and SVG are converted to PNG too (SVG is rendered as a vector to a long side of at least 1024 pixels first). Images are archived under `sessions/attachments/` in the data folder, and history shows that copy, so deleting the original doesn\'t matter.',
         '"Redact before sending to AI" only handles text. Images are sent as-is, so blur any sensitive information in screenshots yourself first.',
         'If "Supports images" is on but the model doesn\'t actually support images, requests with images will fail with an API error.',
+        'Markdown images in AI replies support local paths (absolute paths, `file://`, paths relative to the session working folder, `~`) and remote links; local images that fail to load show the reason instead of a broken image, and clicking a local image opens the file preview.',
       ] },
     ],
   },
@@ -1061,7 +1064,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'The replaced turn is no longer shown but is still stored locally, and Session history search can still find its content.',
         'Regenerating makes the AI run the turn\'s commands again (with permission as usual). Changes already made in the terminal are not undone.',
       ] },
-      { h: 'Fork from here', p: '"Fork from here" (branch icon) starts a new session at this message and switches to it; the title is "Original title · 2" (then · 3, · 4 for the same session).', steps: [
+      { h: 'Fork from here', p: '"Fork from here" (branch icon) starts a new session at this message and switches to it; the title is generated from the latest summary generated before forking.', steps: [
         'The new session does not copy the original events: the AI first summarizes the history before the fork point with the current session model, then attaches that summary plus the last 3 turns verbatim as context to your first message in the new session (sent once).',
         'The top of the chat shows a collapsible summary card and the last 3 turns as read-only bubbles; their text is also sent to the model with the first message, not just shown to you.',
         'The input box is not pre-filled: the message at the fork point and its reply are already covered by the summary / recent turns, so just write your new question. Forking from an AI reply includes that whole turn (question + reply).',
@@ -1069,7 +1072,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'Summarizing takes a moment; the original session shows "Summarizing the previous session" meanwhile. On failure it falls back to a locally generated brief digest.',
         'The summary is generated at fork time and does not follow later changes in the original session; fork again for a fresh one.',
         'The forked session keeps the original session\'s working directory, model profile and thinking depth. Terminal permissions aren\'t inherited; like a new session, they\'re granted again as needed.',
-        'Existing "(fork)" suffixes and trailing numbers are stripped first, then "· N" is appended, so repeated forks do not pile up.',
+        'The title is generated by the model from the latest summary; only when the model is unavailable does it fall back to "Original title · N" (existing "(fork)" suffixes and trailing numbers are stripped first, so repeated forks do not pile up).',
       ] },
       { h: 'Code blocks in AI replies', p: 'Hover a code block in an AI reply and buttons appear in the top-right corner. Every code block has "Copy code"; command code blocks (bash / sh / shell / zsh / console / PowerShell / cmd, or no language) also have "Insert into terminal" and "Run in current terminal". The "current terminal" is the one showing in the terminal area on the right (the focused pane when split). With no terminal open, these two buttons are grayed out.', steps: [
         'Insert into terminal (cursor icon): a single-line command is written after the current terminal\'s prompt without pressing Enter, and keyboard focus moves to the terminal so you can check or edit it and press Enter yourself. A multi-line command opens the "Compose bar" at the bottom of the terminal and fills it in (without running); review it and send from the Compose bar.',
@@ -1149,19 +1152,19 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     ],
   },
   {
-    id: 'memory', title: 'Memory base (host / group / global cards)', icon: BookMarked,
+    id: 'memory', title: 'Memory base (host / group / project / global cards)', icon: BookMarked,
     blocks: [
-      { p: 'Record long-lived memory about your servers as memory cards: how things are deployed, where logs are, how to start / stop, known issues and so on. Each card has a title, content (Markdown) and a category (Deployment / Log locations / Start & stop / Known issues / Other), and is attached to a host, a group or "Global". Once the AI uses a host, it automatically reads the cards for that host, its group and global (newest first, about 4,000 characters total; beyond that only titles are listed), so it gets to know your servers better over time.' },
+      { p: 'Record long-lived knowledge as memory cards: deployment, log locations, start / stop, known issues, project conventions and so on. Each card has a title, content (Markdown) and a category (Deployment / Log locations / Start & stop / Known issues / Other), and is attached to a host, a group, a project or "Global". On injection, global and local cards are always included; project cards are included only in sessions of that project (regardless of the session working folder). Once the AI uses a host, it automatically reads the cards for that host, its group and global (newest first, about 4,000 characters total; beyond that only titles are listed), so it gets to know your servers better over time.' },
       { h: 'Open the memory base', steps: [
         'Click the "Memory base" icon (bookmark) in the left activity bar, or search "Open memory base" in the command palette.',
         'In the Host panel ("Hosts" in the title bar), right-click a host → "Memory base" to see that host\'s cards directly; right-click a group header → "Group memory base".',
-        'Filter by "All / Global / Group / Host" on the left; the search box at the top searches titles and content in full text (separate multiple words with spaces); the dropdown on the right filters by category.',
+        'Filter by "All / Global / Group / Host / Project" on the left; the search box at the top searches titles and content in full text (separate multiple words with spaces); the dropdown on the right filters by category.',
       ] },
       { h: 'Add / edit / delete manually', steps: [
-        'Click "New card" in the top-right corner: choose where it belongs (Global / a group / a host) and a category, fill in the title and content, and click "Save".',
+        'Click "New card" in the top-right corner: choose where it belongs (Global / a group / a host / a project) and a category, fill in the title and content, and click "Save".',
         'The pencil on the right of a card is "Edit"; the trash can is "Delete" (asks once more).',
       ] },
-      { h: 'AI-suggested cards', p: 'When troubleshooting turns up something worth remembering long term (where a service is deployed, log locations, how to start / stop it, pitfalls you hit), the AI shows an "AI suggests saving to memory base" card in the chat (or "AI suggests updating a memory card" when correcting an existing card; expand it to see the original). You can edit the title, category and content first. Nothing is written until you click "Save"; "Ignore" writes nothing. The card collapses after you save or ignore; click the title row to expand it again. After saving, click "View in memory base".', tips: [
+      { h: 'AI-suggested cards', p: 'When troubleshooting turns up something worth remembering long term (where a service is deployed, log locations, how to start / stop it, pitfalls you hit, project conventions), the AI shows an "AI suggests saving to memory base" card in the chat (or "AI suggests updating a memory card" when correcting an existing card; expand it to see the original). You can edit the title, category and content first. Nothing is written until you click "Save"; "Ignore" writes nothing. The card collapses after you save or ignore; click the title row to expand it again. After saving, click "View in memory base".', tips: [
         'The AI only suggests stable, non-sensitive facts. Don\'t put passwords, keys or tokens in the memory base.',
         'Memory cards are your own notes and can go stale. When the AI finds they don\'t match what\'s actually on the host, it trusts the host and suggests an update.',
       ] },
@@ -1861,9 +1864,9 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
     id: 'layout', title: 'Layout: activity bars, drawers and the input box', icon: AppWindow,
     blocks: [
       { h: 'Two activity bars', p: 'There are two vertical icon bars, split by what they manage rather than where they sit:', steps: [
-        '**Left (next to the chat)**, three groups: (1) Files & project — Explorer (chat working directory), Git; (2) History & records — History, Session permissions / execution log, Memory base; (3) Data & tools — Database, Table viewer, API debugger, Deploy review. The last group relates to "this project / this machine" but doesn\'t depend on which terminal is active, so it lives here.',
+        '**Left (next to the chat)**, three groups: (1) Files & project — Projects (session list, history search, project memory and progress), Explorer (chat working directory), Git; (2) Records & memory — Session permissions / execution log, Memory base; (3) Data & tools — Database, Table viewer, API debugger, Deploy review. The last group relates to "this project / this machine" but doesn\'t depend on which terminal is active, so it lives here.',
         '**Right (in the terminal area)**, five groups: (1) Files — Explorer (current terminal directory), Dual-pane files, Command history; (2) Host status — Host health check, Processes, Services, Containers, Listening ports; (3) Deep dive — Disk usage, Scheduled tasks, Firewall, Service topology, Kubernetes; (4) Alerts & records — Alerts, Logs, Session log, Instant replay; (5) Multi-host & tools — Connectivity probe, Batch run, File compare, Runbooks. The transfer queue is at the bottom.',
-        'Drawers open next to their bar, side by side with the chat / terminal (they no longer float on top): the left bar\'s drawers sit between the activity bar and the chat (Git, Database, History, Permissions, Memory base), the right bar\'s between the terminal and the activity bar. Click the same icon again to close; drag the drawer\'s inner edge to resize, double-click to reset the width.',
+        'Drawers open next to their bar, side by side with the chat / terminal (they no longer float on top): the left bar\'s drawers sit between the activity bar and the chat (Projects, Git, Database, Permissions, Memory base), the right bar\'s between the terminal and the activity bar. Click the same icon again to close; drag the drawer\'s inner edge to resize, double-click to reset the width.',
         'Every icon has a tooltip saying what it does and what it needs (e.g. "Linux SSH only", "local terminal shows local Docker"); hover first when unsure.',
       ], tips: [
         'Icons never wrap or collapse; when the window is short they simply continue downwards.',
@@ -1885,6 +1888,48 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'The question is prefilled but **never sent automatically**: an empty input gets the question directly; if you already typed something, the question is appended on a new line below; if the text is just the previously auto-filled question, it is replaced.',
         'Clicking the same object again keeps one chip instead of stacking several.',
       ], tips: ['Long content (thousands of log lines, a whole health report) is only sent in full when you send the message; the chip previews it, and a single attachment over 12000 characters is truncated with a note.'] },
+    ],
+  },
+  {
+    id: 'projects', title: 'Projects, project memory and progress', icon: FolderTree,
+    blocks: [
+      { p: 'A project is a management unit that groups sessions, not a working folder: it stores a name, a root folder (the default folder for new sessions) and extra folders (only for display and opening). Sessions under a project each work in their own working folder and never cross into another; the only shared things are project memory and automatic progress.' },
+      { h: 'Managing projects', steps: [
+        'Click "Projects" in the left activity bar to open the project panel; click "New" at the top to create a project (name, root folder, extra folders). Projects can be expanded / collapsed, pinned, archived, edited and deleted.',
+        '"New session" inside a project uses its root folder by default; sessions created outside projects (Ungrouped) belong to no project. A session can still change its own working folder freely, regardless of the project folder list.',
+        'Use "⋯" → "Move to project…" on a session, or drag it to another project / "Ungrouped": only the membership changes, never the working folder. Sessions can also be dragged to reorder within a group.',
+        'Deleting a project only moves its sessions to "Ungrouped" and never deletes sessions or history. Project overview shows the root / extra folders (unavailable ones are marked), sessions, project memory count and recent progress, with an entry to open the rules file.',
+      ] },
+      { h: 'Project memory', p: 'Memory cards support the "Project" scope: cards created manually or suggested by the AI in a project session land in the current project, and every session of that project sees them (even with different working folders); other projects never see them. The memory base can filter by project on the left.' },
+      { h: 'Automatic progress', steps: [
+        'After each successful turn, a short progress entry is generated from "user question + final assistant reply" and written under `~/.lingshell/config/projects/<project id>/progress/` for that project: `INDEX.md` (short index injected into context), `BY_BRANCH.md` (index by branch), `<session id>.md` (details) and `entries.json`.',
+        'New sessions and every later request include the INDEX.md short index of the current project and tell the model to read detail files with `read_file` when needed; Ungrouped sessions neither read nor write project progress.',
+        'Recent progress in the project overview lists the latest entries; click a row to expand details inline (time, session name, branch, detail file, user question, assistant reply). Only one row is expanded at a time; click again to collapse.',
+      ], tips: [
+        'Project memory and progress belong to their project. After a session moves to another project, the old project cards and progress are no longer injected and the new project ones start being injected.',
+        'Progress only records conversation conclusions, not tool calls, command output or reasoning; old entries are dropped when the limit is exceeded.',
+      ] },
+    ],
+  },
+  {
+    id: 'screenshot', title: 'System screenshot, annotation and pinning', icon: AppWindow,
+    blocks: [
+      { p: 'Built-in system screenshot: capture a region, the active window, the current display or all displays stitched together, with delayed capture, annotation, OCR text recognition, image export and always-on-top pinned images.' },
+      { h: 'How to trigger', steps: [
+        'Composer "+" → "Add context" → "System screenshot" (default shortcut Alt+Shift+A); the same menu also has "Delayed screenshot 3 / 5 / 10 s", "All displays (stitched)" and "Annotate clipboard image".',
+        'Default shortcuts: System screenshot Alt+Shift+A, Capture active window Alt+Shift+W, Capture current display Alt+Shift+F. Change them in "Settings → Keyboard shortcuts"; changes take effect immediately. The tray menu System screenshot submenu works too.',
+        '"Settings → General → System screenshot" has switches for: add to conversation on confirm, auto-save to `~/.lingshell/screenshots/`, auto-copy to clipboard, and hide the main window before capture.',
+      ] },
+      { h: 'Selection and annotation', steps: [
+        'A mask covers every display: hover to highlight a window and click to select the whole window or display, or drag to select any region; drag edges or corners to resize, drag inside to move, or drag empty space to reselect.',
+        'Tools: Select, Rectangle (rounded option), Ellipse, Arrow, Line, Brush, Text, Mosaic, Blur, Magnifier, Highlighter and Number; change color, stroke width, font size / weight / alignment / background and layer order; undo / redo, copy / paste annotations, and pick colors.',
+        'Enter or "Confirm" exports the annotated PNG / JPG / WebP (with quality, rounded corners, shadow and watermark options); Esc or "Cancel" discards. "OCR" on the selection recognizes text that you can copy, insert into the composer or attach as text; "Pin" puts the selection in an always-on-top window (draggable, Esc / × closes, size capped at half the display width and height).',
+        'Wheel zoom, Space or middle-button pan, double-click text to re-edit, arrow keys to nudge, Shift multi-select and Delete remove; the overlay covers the whole display including the taskbar and handles multiple displays with different scaling.',
+      ], tips: [
+        'What happens on confirm follows the settings: add to the current composer, save to the screenshots folder, copy to the clipboard. Each can be toggled independently.',
+        'OCR uses built-in system capabilities: Windows OCR on Windows (install the matching language pack), Vision on macOS, and tesseract on Linux (install it yourself). If unavailable you get a message; screenshots still work.',
+        'The "Annotate image" button in the image preview top bar opens the same overlay to keep editing that image.',
+      ] },
     ],
   },
 ]

@@ -24,6 +24,21 @@ const stash = (s: string) => { if (!isStashRef(s)) throw new Error(tr('非法的
 
 // ── 分支 / 标签 ──
 export interface GitRef { kind: 'local' | 'remote' | 'tag'; name: string; full: string; current: boolean; upstream?: string; ahead: number; behind: number; gone: boolean; oid: string; date: string; subject: string }
+/** 标题栏分支下拉：解析 `git for-each-ref '%(HEAD)%09%(refname:short)' refs/heads` 输出 */
+export function parseLocalBranches(out: string): { current?: string; branches: string[] } {
+  const branches: string[] = []
+  let current: string | undefined
+  for (const raw of out.split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    if (!line.trim()) continue
+    const isCurrent = line.startsWith('*')
+    const name = line.replace(/^\*?\s*/, '').replace(/^\t/, '').trim()
+    if (!name) continue
+    branches.push(name)
+    if (isCurrent) current = name
+  }
+  return { ...(current ? { current } : {}), branches }
+}
 export const gitRefsCommand = (root: string) =>
   `${gitEnter(root)}; ${GIT} for-each-ref --sort=-creatordate --format='%(HEAD)${US}%(refname)${US}%(refname:short)${US}%(upstream:short)${US}%(upstream:track,nobracket)${US}%(objectname:short)${US}%(creatordate:iso-strict)${US}%(contents:subject)${RS}' refs/heads refs/remotes refs/tags 2>&1; ${rc}`
 

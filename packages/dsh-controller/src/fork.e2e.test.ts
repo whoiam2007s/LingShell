@@ -28,7 +28,9 @@ function fake(reqs: any[]): Server {
       const last = askedIn(body).at(-1) ?? ''
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const chunk = (delta: any, finish: string | null = null) => res.write(`data: ${JSON.stringify({ id: 'c', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
-      chunk({ role: 'assistant', content: `答:${last}` })
+      // 标题生成是一次性调用：返回固定短标题（其余对话照旧回「答:<最后一条用户消息>」）
+      const titleReq = JSON.stringify(body).includes('会话标题生成器')
+      chunk({ role: 'assistant', content: titleReq ? '模型标题' : `答:${last}` })
       chunk({}, 'stop')
       res.end('data: [DONE]\n\n')
     })
@@ -69,6 +71,15 @@ describe.skipIf(!hasZstd)('对话分叉 / 重新生成端到端', () => {
     })
   })
   const runTurn = async (s: string, text: string) => { const w = waitTurn(s); await ctrl.sendTurn(s, text); await w }
+  // 分叉 / 续写标题在后台生成：轮询到标题从初始值更新（最多 5 秒）
+  const waitTitleChanged = async (id: string, before: string): Promise<string> => {
+    for (let i = 0; i < 200; i++) {
+      const t = store.get(id)?.title
+      if (t && t !== before) return t
+      await new Promise((r) => setTimeout(r, 25))
+    }
+    return store.get(id)?.title ?? before
+  }
   // 某会话收到的消息（user_message / 完成的 agent_message），按顺序
   const msgsOf = (s: string, evs = events) => evs
     .filter((e): e is Extract<AgentEvent, { type: 'agent:itemUpdated' }> => e.type === 'agent:itemUpdated' && e.sessionId === s && (e.kind === 'user_message' || (e.kind === 'agent_message' && e.status === 'completed')))
@@ -83,6 +94,8 @@ describe.skipIf(!hasZstd)('对话分叉 / 重新生成端到端', () => {
     await runTurn(sid, '问一')
     await runTurn(sid, '问二')
     ids = events.filter((e) => e.type === 'agent:itemUpdated' && e.kind === 'user_message' && e.sessionId === sid).map((e: any) => e.itemId)
+    // 源会话归属某个项目：分叉出来的新会话要继承它
+    store.set(sid, { ...store.get(sid)!, projectId: 'prj_fork' })
   }, 60_000)
   afterAll(async () => {
     await ctrl.stopAll()
@@ -95,6 +108,15 @@ describe.skipIf(!hasZstd)('对话分叉 / 重新生成端到端', () => {
     expect(msgsOf(sid)).toEqual(['U:问一', 'A:答:问一', 'U:问二', 'A:答:问二'])
   })
 
+  it('新会话首条消息：按需求生成标题；用户已改名就不覆盖', async () => {
+    const s = await ctrl.createSession({ title: '新会话' })
+    await expect(ctrl.autoTitle(s.id, '帮我排查 nginx 502')).resolves.toBe('模型标题')
+    expect(store.get(s.id)?.title).toBe('模型标题')
+    ctrl.renameSession(s.id, '我自己起的')
+    await expect(ctrl.autoTitle(s.id, '别的需求')).resolves.toBeUndefined()
+    expect(store.get(s.id)?.title).toBe('我自己起的')
+  }, 60_000)
+
   it('从第 1 条之前分叉：新的空会话，发改后的内容不带原会话内容', async () => {
     events.length = 0
     const r = await ctrl.forkSession(sid, ids[0], 'fork')
@@ -103,6 +125,7 @@ describe.skipIf(!hasZstd)('对话分叉 / 重新生成端到端', () => {
     const m = store.get(r.session.id)!
     expect(m.title).toBe('排查 · 2')   // 新命名：原标题 · 第几个分支（不再追加（分叉））
     expect(m.workDir).toBe(dir)
+    expect(m.projectId).toBe('prj_fork')
     expect(msgsOf(r.session.id)).toEqual([])
     reqs.length = 0
     await runTurn(r.session.id, '问一改')
@@ -116,12 +139,17 @@ describe.skipIf(!hasZstd)('对话分叉 / 重新生成端到端', () => {
     const r = await ctrl.forkSession(sid, ids[1], 'fork')
     fork2 = r.session.id
     expect(r.text).toBe('问二')
+    expect(store.get(fork2)!.projectId).toBe('prj_fork')
+    // 标题按最新摘要后台生成（不阻塞分叉返回），生成后发事件让界面刷新
+    expect(await waitTitleChanged(fork2, r.session.title)).toBe('模型标题')
+    expect(events.some((e) => e.type === 'agent:sessionTitle' && e.sessionId === fork2 && e.title === '模型标题')).toBe(true)
     // 最近几轮不再拷真事件（长会话里拷种子会被 dsh 拒收，新会话直接空白），改成 meta 上的只读展示
     expect(msgsOf(fork2)).toEqual([])
     expect(store.get(fork2)!.forkPreview).toEqual([{ role: 'user', text: '问一' }, { role: 'ai', text: '答:问一' }])
     expect(r.digest).toBe('')                              // 摘要记在 meta 上，界面不再拼一遍
     // 从 AI 回复分叉：这一轮也要带上（用户反馈「丢了最新的一轮」）
     const r2 = await ctrl.forkSession(sid, ids[1], 'fork', { includeTurn: true })
+    await waitTitleChanged(r2.session.id, r2.session.title)
     expect(store.get(r2.session.id)!.forkPreview).toEqual([
       { role: 'user', text: '问一' }, { role: 'ai', text: '答:问一' },
       { role: 'user', text: '问二' }, { role: 'ai', text: '答:问二' },

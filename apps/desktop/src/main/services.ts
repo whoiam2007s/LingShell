@@ -2,7 +2,7 @@
 // 多个领域都用到的才放这里；只有一个领域用的在那个领域的 register.ts 里创建。返回值即 MainContext（见 core/context.ts）
 import { type BrowserWindow, app, ipcMain, clipboard, safeStorage } from 'electron'
 import { type Encryptor, SettingsStore, CommandHistoryStore, AuditStore, HostStore, WebhookStore, AutoReplyStore, SessionStore,
-  LayoutStore, McpStore, SecretStore } from '@lingshell/config'
+  LayoutStore, McpStore, SecretStore, ProjectStore, ProjectProgressStore } from '@lingshell/config'
 import { join } from 'node:path'
 import { TerminalManager, PortForwardManager, connectSsh, execFull } from '@lingshell/terminal-core'
 import { DshController, McpManager, AUTO_COMPACT_CAP, unifiedDiff, wireOf } from '@lingshell/dsh-controller'
@@ -191,6 +191,10 @@ export function createMainContext(win: BrowserWindow) {
   // 会话元数据 + 终端布局持久化（非敏感，明文）放 ~/.lingshell/config
   const sessionStore = new SessionStore(paths.config)
   const layoutStore = new LayoutStore(paths.config)
+  // 项目：把会话归到一起共享记忆（项目记忆仍在 memory.json）。进展摘要是多文件 + 索引，
+  // 存在 projects/<id>/progress/（INDEX.md 注入上下文，详情按需读），不放 dsh-sessions。
+  const projectStore = new ProjectStore(paths.config)
+  const projectProgress = new ProjectProgressStore(paths.config)
   // 端口转发（仅用户手动，不给 AI）：断线重连等状态变化 → 通知 UI 刷新；已保存的转发存 port-forwards.json
   const forwards = new PortForwardManager((id) => send({ type: 'portForward:changed', id }))
 
@@ -309,6 +313,7 @@ export function createMainContext(win: BrowserWindow) {
     notifyIfUnfocused, DshController, McpManager, AUTO_COMPACT_CAP, userWatching, notify, wireOf, unifiedDiff, recUnsub, termSize,
     recorder, recMask, startLog, startAutoReply, stopRecording, stopLog, autoReply, sessionLog, dashboard, sessionLogDir, forwards,
     cmdHistory, layoutStore, autoReplyStore, summaryPathOf, electronEncryptor, dashProfiles, webhookStore, visibleTerm, logUnsub,
+    projectStore, projectProgress,
     auditRaw, auditTerminal, auditHost, liveTerminal,
     // 数据库连接的内存表：由 db 领域在 registerDbIpc 里填（AI 的 list_config / save_db_connection 要用）。
     // 必须走这个共享槽：连接状态的唯一来源是 dbIpc 里的内存数组，直接读写 db-conns.json 会与它不同步

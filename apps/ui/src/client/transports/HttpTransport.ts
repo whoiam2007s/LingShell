@@ -13,7 +13,10 @@ export class HttpTransport implements AppClient {
   }
   agent: AppClient['agent'] = {
     createSession: ni, listSessions: ni, sendTurn: ni, interruptTurn: ni, compact: ni, refreshUsage: ni, steer: ni, unsteer: ni,
-    listPersisted: ni, reconnectSession: ni, deleteSession: ni, renameSession: ni, search: ni, setWorkDir: ni, resetContext: ni, continueSession: ni, suggestCommand: ni, forkSession: ni,
+    listPersisted: ni, reconnectSession: ni, deleteSession: ni, renameSession: ni, autoTitle: ni, reorderSessions: ni, search: ni, setWorkDir: ni, resetContext: ni, continueSession: ni, suggestCommand: ni, forkSession: ni,
+  }
+  project: AppClient['project'] = {
+    list: ni, create: ni, update: ni, remove: ni, setSessionProject: ni, progress: ni, clearProgress: ni,
   }
   settings: AppClient['settings'] = {
     get: ni, save: ni,
@@ -60,7 +63,7 @@ export class HttpTransport implements AppClient {
   skills: AppClient['skills'] = { list: ni, listProject: ni, read: ni, save: ni, remove: ni, resetBuiltin: ni, setFlags: ni, pickImport: ni, inspect: ni, commitImport: ni, cancelImport: ni, openDir: ni }
   agents: AppClient['agents'] = { list: ni, read: ni, save: ni, remove: ni, restoreBuiltin: ni, setEnabled: ni, openDir: ni, sessionAgent: ni, setSessionAgent: ni }
   importer: AppClient['importer'] = { platforms: ni, scan: ni, commit: ni, openDir: ni }
-  attachments: AppClient['attachments'] = { pickFiles: ni, pickDirs: ni, pickImages: ni, kinds: ni, imageFile: ni, clipboardPaths: ni, send: ni, image: ni, open: ni }
+  attachments: AppClient['attachments'] = { pickFiles: ni, pickDirs: ni, pickImages: ni, kinds: ni, imageFile: ni, clipboardPaths: ni, send: ni, image: ni, open: ni, copyImage: ni, saveImage: ni }
   ports: AppClient['ports'] = { list: ni, forwards: ni, forward: ni, stop: ni }
   turnChanges: AppClient['turnChanges'] = { list: ni, check: ni, diff: ni, undo: ni }
   rollback: AppClient['rollback'] = { check: ni, run: ni }
@@ -89,9 +92,10 @@ export class HttpTransport implements AppClient {
   deployReview: AppClient['deployReview'] = { list: ni, get: ni, create: ni, delete: ni, update: ni, importDoc: ni, pasteDoc: ni, addArtifacts: ni, removeArtifact: ni, analyze: ni, probe: ni, toRunbook: ni, exportPdf: ni }
   compliance: AppClient['compliance'] = { config: ni, setDisabled: ni, run: ni, batch: ni }
   background: AppClient['background'] = { status: ni, configure: ni }
+  screenshot: AppClient['screenshot'] = { start: ni }
   logMulti: AppClient['logMulti'] = { start: ni, poll: ni, stop: ni, search: ni }
   probe: AppClient['probe'] = { run: ni, cancel: ni }
-  git: AppClient['git'] = { branchOf: ni, scanRepos: ni, scanReposRemote: ni, status: ni, diff: ni, stage: ni, commit: ni, suggest: ni, refs: ni, log: ni, show: ni, commitDiff: ni, stashes: ni, stashFiles: ni, stashDiff: ni, progress: ni, op: ni, blame: ni, readFile: ni, compare: ni, compareDiff: ni, changelog: ni, review: ni, remotes: ni, rebasePlan: ni }
+  git: AppClient['git'] = { branchOf: ni, branches: ni, switchBranch: ni, scanRepos: ni, scanReposRemote: ni, status: ni, diff: ni, stage: ni, commit: ni, suggest: ni, refs: ni, log: ni, show: ni, commitDiff: ni, stashes: ni, stashFiles: ni, stashDiff: ni, progress: ni, op: ni, blame: ni, readFile: ni, compare: ni, compareDiff: ni, changelog: ni, review: ni, remotes: ni, rebasePlan: ni }
   api: AppClient['api'] = { load: ni, save: ni, send: ni, cancelStream: ni, deleteFile: ni, clearHistory: ni }
   db: AppClient['db'] = { list: ni, save: ni, delete: ni, ping: ni, view: ni, explain: ni, query: ni, databases: ni, schemaTables: ni, schemaTable: ni, redisScan: ni, redisKey: ni, redisDel: ni, redisSet: ni, redisDelMany: ni, kill: ni, script: ni, backupPlan: ni, backupStart: ni, backupStatus: ni, backupCancel: ni, backupList: ni, backupDelete: ni, restore: ni, countObjects: ni, backupScheduleGet: ni, backupScheduleSave: ni, backupScheduleRun: ni }
   k8s: AppClient['k8s'] = { probe: ni, namespaces: ni, list: ni, text: ni, logs: ni, restart: ni, health: ni, openTerminal: ni, forward: ni, forwards: ni, stopForward: ni }

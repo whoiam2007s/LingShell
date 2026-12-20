@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { parseStagedReview, splitHunks, hunkable, parseConflicts, mergeResult, hasConflictMarkers, parseGitBlame, isUncommittedHash, gitGraph, gitNetHint, gitOpCommand, gitOpDangerous, isRefName, isStashRef, parseGitLog, parseGitRefs, parseNameStatusZ, parseGitProgress,
-  gitStashFilesCommand, gitReadFileCommand, gitChangelogCommand, gitRebasePlanCommand, parseRebasePlan } from './gitOps.js'
+  gitStashFilesCommand, gitReadFileCommand, gitChangelogCommand, gitRebasePlanCommand, parseRebasePlan, parseLocalBranches } from './gitOps.js'
 
 describe('名称校验', () => {
   it('分支 / 标签名', () => {
@@ -17,6 +17,16 @@ describe('名称校验', () => {
     expect(gitOpCommand('/r', { op: 'checkout', branch: 'x' }).cmd).not.toContain('GIT_TERMINAL_PROMPT')
     expect(gitOpDangerous({ op: 'reset', hash: 'abcd', mode: 'hard' })).toBe(true)
     expect(gitOpDangerous({ op: 'reset', hash: 'abcd', mode: 'soft' })).toBe(false)
+  })
+})
+
+describe('parseLocalBranches', () => {
+  it('解析当前分支与全部本地分支', () => {
+    expect(parseLocalBranches('*\tfeat/0.3.0\n \tmain\n \tdev\n')).toEqual({
+      current: 'feat/0.3.0',
+      branches: ['feat/0.3.0', 'main', 'dev'],
+    })
+    expect(parseLocalBranches('')).toEqual({ branches: [] })
   })
 })
 

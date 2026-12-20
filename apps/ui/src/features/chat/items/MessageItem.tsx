@@ -4,8 +4,10 @@ import remarkGfm from 'remark-gfm'
 import { ChevronDown, Copy, Check, GitBranchPlus, RefreshCw } from 'lucide-react'
 import { tr } from '@lingshell/shared'
 import type { ConvItem } from '../useConversation.js'
+import { ChatWorkDirContext } from '../chatWorkDir.js'
 import { cn } from '../../../lib/cn.js'
 import { openPathPreview } from '../../../lib/chatBus.js'
+import { loadLocalImageSrc, localImageUrlTransform, resolveLocalImagePath } from '../../../lib/localImage.js'
 import { UserMsgTime } from './TurnTime.js'
 import { CodeBlock } from './CodeBlock.js'
 import { MdTable } from './MdTable.js'
@@ -23,6 +25,7 @@ export interface MsgActions {
   onRegenerate(msgId: string): void
 }
 export const MsgActionsContext = createContext<MsgActions | null>(null)
+export { ChatWorkDirContext } from '../chatWorkDir.js'
 
 // 用户消息正文：末尾的终端块（见 termBlock.ts）折成 tag 显示，悬停看内容
 function UserText({ text }: { text: string }) {
@@ -54,6 +57,49 @@ function HostNoticeItem({ notice }: { notice: HostNotice }) {
         <div className="mt-1.5 max-h-80 overflow-y-auto whitespace-pre-wrap break-words border-t border-[var(--color-border-subtle)] pt-1.5">{notice.body || tr('（无更多内容）')}</div>
       )}
     </div>
+  )
+}
+
+/** 对话 Markdown 图片：本地路径经主进程读取（相对路径按会话工作目录解析），外链 / data / blob 直接显示 */
+function MarkdownImg({ src, alt, title }: { src?: string; alt?: string; title?: string }) {
+  const baseDir = useContext(ChatWorkDirContext)
+  return <ChatMarkdownImage src={src} alt={alt} title={title} baseDir={baseDir} />
+}
+
+function ChatMarkdownImage({ src, alt, title, baseDir }: { src?: string; alt?: string; title?: string; baseDir?: string }) {
+  const source = (src ?? '').trim()
+  const remote = /^(?:https?:|data:|blob:)/i.test(source)
+  const local = useMemo(() => (remote || !source ? null : resolveLocalImagePath(source, baseDir)), [source, baseDir, remote])
+  const name = useMemo(() => {
+    if (alt) return alt
+    const base = source.split(/[\\/]/).pop() ?? source
+    try { return decodeURIComponent(base.split(/[?#]/)[0] ?? base) } catch { return base }
+  }, [alt, source])
+  const [state, setState] = useState<{ url?: string; err?: boolean }>(() => (remote ? { url: source } : {}))
+  useEffect(() => {
+    let alive = true
+    if (!source) return
+    if (remote) { setState({ url: source }); return }
+    if (!local) { setState({ err: true }); return }
+    setState({})
+    loadLocalImageSrc(local).then((url) => {
+      if (!alive) return
+      setState(url ? { url } : { err: true })
+    }, () => { if (alive) setState({ err: true }) })
+    return () => { alive = false }
+  }, [source, local, remote])
+  if (!source) return null
+  if (state.err || (!remote && !local)) {
+    return <span data-md-local-image-error className="text-[var(--color-text-muted)]" title={local ?? source}>{tr('无法读取图片：{name}', { name })}</span>
+  }
+  if (!state.url) {
+    return <span className="inline-flex max-w-full items-center rounded border border-[var(--color-border-subtle)] bg-[var(--color-bg-base)] px-2 py-0.5 align-middle text-[11.5px] text-[var(--color-text-muted)]">{name}</span>
+  }
+  return (
+    <img src={state.url} alt={alt ?? ''} title={title ?? (local ? tr('打开文件预览') : undefined)} loading="lazy"
+      data-md-local-image={local ? 'true' : undefined}
+      onClick={local ? () => openPathPreview(local) : undefined}
+      className={`my-1 max-h-[420px] max-w-full rounded-md border border-[var(--color-border-subtle)] object-contain align-middle ${local ? 'cursor-zoom-in' : ''}`} />
   )
 }
 
@@ -116,6 +162,7 @@ export const MarkdownBody = memo(function MarkdownBody({ text, streaming }: { te
       return <CodeBlock lang={langOf(code?.properties?.className)} text={hastText(code)} live={streaming}>{children}</CodeBlock>
     },
     table({ node, children }) { return <MdTable node={node}>{children}</MdTable> },
+    img: MarkdownImg,
     // 外链一律交给系统浏览器：绝不在应用内导航（否则会把整个页面冲掉）
     a({ href, children, title }) {
       // 只有真能打开的地址才渲染成链接：http(s) 走系统浏览器，mailto 交给系统邮件程序；
@@ -145,7 +192,7 @@ export const MarkdownBody = memo(function MarkdownBody({ text, streaming }: { te
   }), [streaming])
   return (
     <div className={cn('markdown-body break-words', streaming && 'stream-cursor')}>
-      <Markdown remarkPlugins={[remarkGfm]} components={components}>{text}</Markdown>
+      <Markdown remarkPlugins={[remarkGfm]} urlTransform={localImageUrlTransform} components={components}>{text}</Markdown>
     </div>
   )
 })

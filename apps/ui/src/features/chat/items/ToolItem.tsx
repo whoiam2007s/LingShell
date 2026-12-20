@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useState } from 'react'
-import { Terminal, FileEdit, FileText, Download, Upload, Wrench, Timer, Loader2, Check, X, ChevronRight, Plug, LocateFixed } from 'lucide-react'
+import { Terminal, FileEdit, FileText, Download, Upload, Wrench, Timer, Loader2, Check, X, ChevronRight, Plug, LocateFixed, Image as ImageIcon } from 'lucide-react'
 import { LINGSHELL_TOOLS, gotoAiMark } from '../../terminals/index.js'
 import { openPathPreview } from '../../../lib/chatBus.js'
 import type { ConvItem } from '../useConversation.js'
@@ -7,6 +7,7 @@ import { cn } from '../../../lib/cn.js'
 import { DiffView } from '../../../components/DiffView.js'
 import { ToolElapsed } from './TurnTime.js'
 import { ToolRollback } from '../../auth/index.js'
+import { ReadImageStrip, parseImagePaths } from './ReadImageStrip.js'
 import { Network, BookMarked, MessageCircleQuestion, BookPlus, Zap, Bot } from 'lucide-react'
 import { fleetStatusText, fmtMs, tr, type FleetRow, type FleetSummary } from '@lingshell/shared'
 
@@ -37,7 +38,7 @@ function mcpArgs(input?: Record<string, unknown>): string {
 const TERMINAL_TOOLS = new Set([
   'exec_in_terminal', 'exec_on_terminals', 'read_terminal', 'create_terminal', 'list_terminals', 'start_background', 'check_background',
 ])
-const FILE_TOOL_ICON: Record<string, typeof Terminal> = { read_file: FileText, write_file: FileEdit, download_file: Download, upload_file: Upload, wait: Timer, run_on_hosts: Network, propose_host_memory: BookMarked, propose_runbook: BookPlus, propose_quick_commands: Zap, spawn_subagent: Bot, ask_user: MessageCircleQuestion,
+const FILE_TOOL_ICON: Record<string, typeof Terminal> = { read_file: FileText, read_image: ImageIcon, write_file: FileEdit, download_file: Download, upload_file: Upload, wait: Timer, run_on_hosts: Network, propose_host_memory: BookMarked, propose_runbook: BookPlus, propose_quick_commands: Zap, spawn_subagent: Bot, ask_user: MessageCircleQuestion,
   propose_host_knowledge: BookMarked }   // 0.1.20 前的旧工具名：老会话历史里记的还是它，图标不能丢
 
 interface FleetOut { command: string; results: FleetRow[]; summary: FleetSummary }
@@ -57,10 +58,14 @@ function ToolItemInner({ item, live = false }: { item: ConvItem; live?: boolean 
 
   // 提取命令/主要参数用于一行预览
   const input = tool?.input as Record<string, unknown> | undefined
+  // read_image 的入参是 paths（数组 / 逗号换行文本）——卡片里另列图片路径和缩略图
+  const imagePaths = useMemo(() => (name === 'read_image' ? parseImagePaths(input?.paths) : []), [name, input])
   // check_background 没有命令，预览显示它查的是哪个后台任务；记忆卡提议显示标题
   const command = mcp ? mcpArgs(input) : (input?.command as string) ?? (input?.path as string)
     ?? (input?.job_id ? `job ${input.job_id as string}` : '')
-  const preview0 = (name === 'propose_host_memory' || name === 'propose_host_knowledge' || name === 'propose_runbook') && typeof input?.title === 'string' ? input.title
+  const preview0 = name === 'read_image' && imagePaths.length
+    ? (imagePaths.length > 1 ? `${tr('识别 {n} 张图片', { n: imagePaths.length })} · ${imagePaths[0]}` : imagePaths[0])
+    : (name === 'propose_host_memory' || name === 'propose_host_knowledge' || name === 'propose_runbook') && typeof input?.title === 'string' ? input.title
     : name === 'propose_quick_commands' && typeof input?.set_name === 'string' ? input.set_name
     : name === 'ask_user' && typeof input?.question === 'string' ? input.question
     // run_skill_script 的入参只有 skill / script，不拼出来卡片那一行就是空的
@@ -109,6 +114,10 @@ function ToolItemInner({ item, live = false }: { item: ConvItem; live?: boolean 
         </button>
         {/* AI 对命令的说明作副标题，不展开也能看懂这步在干什么 */}
         {explain && <div className="truncate px-2.5 pb-1.5 pl-[42px] text-[11px] text-[var(--color-text-muted)]">{explain}</div>}
+        {/* read_image：列出图片路径 + 缩略图，点击打开图片查看器 */}
+        {!preparing && name === 'read_image' && imagePaths.length > 0 && (
+          <ReadImageStrip paths={imagePaths} terminalId={typeof input?.terminal_id === 'string' ? input.terminal_id : undefined} />
+        )}
         {/* 在终端里执行的命令：切到该终端、滚到这条命令（终端里行首紫色标记） */}
         {LINGSHELL_TOOLS.has(name) && !preparing && <LocateInTerminal callId={item.itemId} />}
         {/* AI 给了回滚方案的执行：卡片上直接「回滚」（与执行记录的一键回滚同一逻辑） */}

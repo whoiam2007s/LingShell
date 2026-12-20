@@ -12,7 +12,7 @@ Review changes, stage, commit and switch branches without leaving LingShell — 
 - **Stage / unstage**: per file, no `git add -p` memorisation.
 - **Commit**: write a message and commit, with the staged content visible first.
 - **AI commit messages**: generate a conventional message from the real diff, edit it if you like.
-- **Branches**: list, create, switch, delete; each with its latest commit.
+- **Branches**: list, create, switch, delete; each with its latest commit. The branch tag in the session title bar also opens the local branch list and switches branches directly.
 - **Merge / rebase**: start a merge and resolve conflicts; conflict list plus two-sided diff markers.
 - **Stash**: stash, restore and list.
 - **History**: browse commits and see what each changed.

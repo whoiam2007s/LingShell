@@ -26,6 +26,20 @@ export function GeneralSettings() {
     <Page onBlur={onBlur}>
       <AppearanceSection />
       <BackgroundSection />
+      <Section title={tr('系统截图')}>
+        <Row label={tr('确认后加入对话')} tip={tr('截图确认后把图片作为附件加入当前对话输入框。关掉可只复制/只保存。')}>
+          <Switch checked={sys.screenshotAddToChat !== false} onCheckedChange={(v) => set({ screenshotAddToChat: v })} />
+        </Row>
+        <Row label={tr('自动保存到截图目录')} tip={tr('确认后把图片保存到 ~/.lingshell/screenshots/。关掉且不加入对话时不会落盘，避免文件越积越多。')}>
+          <Switch checked={sys.screenshotAutoSave !== false} onCheckedChange={(v) => set({ screenshotAutoSave: v })} />
+        </Row>
+        <Row label={tr('自动复制到剪贴板')} tip={tr('确认后自动把图片写入系统剪贴板。')}>
+          <Switch checked={sys.screenshotAutoCopy !== false} onCheckedChange={(v) => set({ screenshotAutoCopy: v })} />
+        </Row>
+        <Row label={tr('截图前隐藏主窗口')} tip={tr('触发截图前先把灵壳主窗口藏起来，避免把灵壳自己截进去。')}>
+          <Switch checked={sys.screenshotHideMainWindow === true} onCheckedChange={(v) => set({ screenshotHideMainWindow: v })} />
+        </Row>
+      </Section>
       <Section title={tr('文件传输')}>
         <Row label={tr('上传默认加密')} tip={tr('上传对话框里默认选「加密上传」还是「不加密」，每次上传时仍可改。')}>
           <Switch checked={sys.uploadEncrypt} onCheckedChange={(v) => set({ uploadEncrypt: v })} />

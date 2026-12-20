@@ -28,6 +28,7 @@ const SAMPLE: Record<ContextKind, { name: string; text: string }> = {
   probe: { name: '连通性探测', text: 'web01 → db01:3306 通 · web01 → api:443 超时' },
   audit: { name: '执行记录 · 3', text: '共 3 条：file_delete 1、process_kill 1、read_allowed 1' },
   usage: { name: '用量 · 7 天', text: '共 10 次请求 · 7500 tokens · 缓存命中 85.7%' },
+  ocr: { name: '截图文字', text: '错误：连接超时\n请检查网络' },
 }
 
 describe('上下文类型守门测试', () => {

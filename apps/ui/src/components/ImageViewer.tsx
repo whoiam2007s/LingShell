@@ -2,7 +2,7 @@
 // 多张时 ← → 键或两侧按钮切换。Esc 或 × 关闭（不点遮罩关闭）。
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronLeft, ChevronRight, Minus, Plus, X, ExternalLink } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Minus, Plus, X, ExternalLink, Copy, Download, Pencil } from 'lucide-react'
 import { tr, type MsgAttachment } from '@lingshell/shared'
 import { imageSrc, naturalSize } from '../lib/imageSrc.js'
 import { client } from '../client/index.js'
@@ -16,17 +16,60 @@ export function ImageViewer({ items, index, onClose, inline }: { items: MsgAttac
   const [src, setSrc] = useState<string | null | undefined>(a.src)
   const [nat, setNat] = useState<{ w: number; h: number } | null>(null)
   const [view, setView] = useState<View | null>(null)
+  const rootRef = useRef<HTMLDivElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const drag = useRef<{ x: number; y: number } | null>(null)
+  const copyRef = useRef<() => void>(() => {})
+  const [act, setAct] = useState('')
+  const actTimer = useRef<number | undefined>(undefined)
   const many = items.length > 1
   const go = (d: number) => setI((k) => (k + d + items.length) % items.length)
+  const flash = (msg: string) => {
+    setAct(msg); window.clearTimeout(actTimer.current)
+    actTimer.current = window.setTimeout(() => setAct(''), 2200)
+  }
+  useEffect(() => () => window.clearTimeout(actTimer.current), [])
+  const dataUrlOf = async (): Promise<string> => {
+    const s = src
+    if (!s) throw new Error('loading')
+    // 剪贴板写入只认位图：svg / webp / gif 等统一经 canvas 光栅化成 PNG
+    if (s.startsWith('data:image/png') || s.startsWith('data:image/jpeg')) return s
+    const img = new Image(); img.src = s; await img.decode()
+    const c = document.createElement('canvas')
+    c.width = img.naturalWidth; c.height = img.naturalHeight
+    c.getContext('2d')!.drawImage(img, 0, 0)
+    return c.toDataURL('image/png')
+  }
+  const copyImage = async () => {
+    try {
+      await client.attachments.copyImage(await dataUrlOf())
+      flash(tr('已复制到剪贴板'))
+    } catch { flash(tr('复制失败')) }
+  }
+  // 键盘监听只挂一次，通过 ref 拿到最新的复制函数（当前图片可能已切换）
+  useEffect(() => { copyRef.current = () => { void copyImage() } })
+  const saveImage = async () => {
+    try {
+      const data = await dataUrlOf()
+      const png = data.startsWith('data:image/png')
+      const name = png && !/\.png$/i.test(a.name) ? `${a.name.replace(/\.[^.]+$/, '')}.png` : a.name
+      const p = await client.attachments.saveImage(data, name)
+      if (p) flash(tr('已保存到本地'))
+    } catch { flash(tr('保存失败')) }
+  }
+  const annotateImage = async () => {
+    try {
+      const data = await dataUrlOf()
+      await client.screenshot.start({ imageDataUrl: data, imageName: a.name })
+    } catch { flash(tr('无法打开标注')) }
+  }
 
   // 按图片身份重载（父组件重渲染会给新对象，不能依赖对象本身）
   const id = a.imageId ?? a.path ?? a.src ?? a.name
   useEffect(() => {
     let alive = true
-    setNat(null); setView(null); setSrc(a.src)
+    setNat(null); setView(null); setSrc(a.src); setAct('')
     if (!a.src) void imageSrc(a).then((s) => { if (alive) setSrc(s) })
     return () => { alive = false }
   }, [id])
@@ -48,10 +91,18 @@ export function ImageViewer({ items, index, onClose, inline }: { items: MsgAttac
   })
   const zoomCenter = (k: number) => { const r = rect(); zoomAt(r.width / 2, r.height / 2, (s) => s * k) }
 
-  // 键盘：Esc 关闭、← → 切换（捕获阶段，不让底下的输入框 / 终端收到）
+  // 键盘：Ctrl+C 复制图片；Esc 关闭、← → 切换（捕获阶段，不让底下的输入框 / 终端收到）
   useEffect(() => {
-    if (inline) return   // 内嵌在文件面板里时让 Esc / 方向键留给外层
     const onKey = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey
+      const root = rootRef.current
+      const t = e.target as Node | null
+      // 弹窗（非内嵌）时整屏都是查看器；内嵌在文件面板里时只有焦点在查看器内才拦 Ctrl+C，避免抢其它输入框的复制
+      const inViewer = !inline || (!!root && ((!!t && root.contains(t)) || (!!document.activeElement && root.contains(document.activeElement))))
+      if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'c' && inViewer) {
+        e.preventDefault(); e.stopPropagation(); copyRef.current(); return
+      }
+      if (inline) return   // 内嵌在文件面板里时让 Esc / 方向键留给外层
       if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); onClose() }
       else if (many && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.stopPropagation(); e.preventDefault(); go(e.key === 'ArrowLeft' ? -1 : 1) }
     }
@@ -107,7 +158,9 @@ export function ImageViewer({ items, index, onClose, inline }: { items: MsgAttac
     : 'flex h-7 min-w-7 items-center justify-center rounded-md px-1.5 text-[12px] text-white/85 hover:bg-white/15 disabled:opacity-40'
 
   const body = (
-    <div data-image-preview className={inline ? 'relative flex h-full min-h-0 w-full flex-col bg-[var(--color-bg-base)]' : 'fixed inset-0 z-[80] flex flex-col bg-black/80 animate-fade-in'}>
+    <div ref={rootRef} tabIndex={inline ? -1 : undefined} data-image-preview
+      onPointerDownCapture={inline ? () => { rootRef.current?.focus({ preventScroll: true }) } : undefined}
+      className={inline ? 'relative flex h-full min-h-0 w-full flex-col bg-[var(--color-bg-base)] outline-none' : 'fixed inset-0 z-[80] flex flex-col bg-black/80 animate-fade-in'}>
       {/* 顶栏：名称 / 序号 · 缩放按钮 · 关闭 */}
       <div className={inline ? 'flex h-9 shrink-0 items-center gap-2 border-b border-[var(--color-border-subtle)] px-2 text-[var(--color-text-secondary)]' : 'flex h-11 shrink-0 items-center gap-2 px-3 text-white/85'}>
         <span className="min-w-0 flex-1 truncate text-[12.5px]" title={a.path ?? a.name}>{a.name}{many && <span className="ml-2 text-white/50">{i + 1} / {items.length}</span>}</span>
@@ -116,6 +169,16 @@ export function ImageViewer({ items, index, onClose, inline }: { items: MsgAttac
         <button data-zoom-in onClick={() => zoomCenter(STEP)} title={tr('放大')} className={BTN}><Plus className="h-4 w-4" /></button>
         <button data-zoom-fit onClick={() => setView(fit())} title={tr('适应窗口')} className={BTN}>{tr('适应窗口')}</button>
         <button data-zoom-1 onClick={() => setView(actual())} title={tr('原始大小')} className={BTN}>1:1</button>
+        {act && <span data-image-action-note className="shrink-0 text-[11px] text-[var(--color-accent)]">{act}</span>}
+        <button data-image-copy onClick={() => void copyImage()} disabled={!src} title={tr('复制图片到剪贴板')} className={BTN}>
+          <Copy className="h-4 w-4" />
+        </button>
+        <button data-image-save onClick={() => void saveImage()} disabled={!src} title={tr('下载到本地')} className={BTN}>
+          <Download className="h-4 w-4" />
+        </button>
+        <button data-image-annotate onClick={() => void annotateImage()} disabled={!src} title={tr('标注图片')} className={BTN}>
+          <Pencil className="h-4 w-4" />
+        </button>
         {a.path && !inline && (
           <button data-open-external onClick={() => { void client.fs.openLocal(a.path as string).catch(() => {}) }}
             title={tr('用系统默认软件打开')} className={BTN}><ExternalLink className="h-4 w-4" /></button>

@@ -1,5 +1,6 @@
 // Git 助手（从 ipc.ts 原样搬来，顺序不变）
 import { ipcMain } from 'electron'
+import { gitShQuote, isRefName, parseLocalBranches, tr } from '@lingshell/shared'
 import type { MainContext } from '../core/index.js'
 import { registerGit } from './gitIpc.js'
 import { scanGitRepos, scanRemoteRepos } from './scanRepos.js'
@@ -36,6 +37,23 @@ export function registerGitIpc(ctx: MainContext, deps: Deps) {
     branchCache.set(d, { at: Date.now(), branch })
     if (branchCache.size > 64) for (const [k, v] of branchCache) if (Date.now() - v.at > 60_000) branchCache.delete(k)
     return branch || undefined
+  })
+  ipcMain.handle('git:branches', async (_e, dir: unknown) => {
+    const d = typeof dir === 'string' ? dir : ''
+    if (!d.trim()) return { branches: [] }
+    const r = await runSh(`git for-each-ref --format='%(HEAD)%09%(refname:short)' refs/heads`, { cwd: d, timeoutMs: 3000 }).catch(() => undefined)
+    if (!r || r.code !== 0) return { branches: [] }
+    return parseLocalBranches(r.output)
+  })
+  ipcMain.handle('git:switchBranch', async (_e, dir: unknown, branch: unknown) => {
+    const d = typeof dir === 'string' ? dir : ''
+    if (!d.trim()) throw new Error(tr('没有绑定工作目录'))
+    if (!isRefName(branch)) throw new Error(tr('非法的名称：{v}', { v: String(branch).slice(0, 60) }))
+    const q = gitShQuote(branch)
+    const r = await runSh(`git switch ${q} 2>&1 || git checkout ${q} 2>&1`, { cwd: d, timeoutMs: 15_000 }).catch(() => undefined)
+    if (!r) throw new Error(tr('切换分支失败'))
+    if (r.code !== 0) throw new Error((r.output || '').trim().slice(-1000) || tr('切换分支失败'))
+    branchCache.delete(d)
   })
   // scanRepos：纯文件系统扫描（不看 git），见 scanRepos.ts
   ipcMain.handle('git:scanRepos', async (_e, dir: unknown) => {

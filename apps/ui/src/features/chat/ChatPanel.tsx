@@ -5,7 +5,7 @@ import { useConversation, type ContextState, type ConvItem, type SessionPhase, t
 import { SessionFlowDrawer } from './SessionFlowDrawer.js'
 import { groupTurns, windowStart, type Turn } from './groupTurns.js'
 import { onOpenPathPreview } from '../../lib/chatBus.js'
-import { MessageItem, MsgActionsContext, MarkdownBody, type MsgActions } from './items/MessageItem.js'
+import { MessageItem, MsgActionsContext, MarkdownBody, ChatWorkDirContext, type MsgActions } from './items/MessageItem.js'
 import { ToolSessionContext } from '../auth/index.js'
 import { ReasoningItem } from './items/ReasoningItem.js'
 import { ToolItem } from './items/ToolItem.js'
@@ -33,6 +33,7 @@ import { client } from '../../client/index.js'
 import { TemplatePicker } from './TemplatePicker.js'
 import { RunbookPicker } from '../runbooks/index.js'
 import { InputActionsMenu } from './InputActionsMenu.js'
+import { BranchSwitcher } from './BranchSwitcher.js'
 import { ModelChip } from './ModelPicker.js'
 import type { ModelMenuProps } from './ModelMenu.js'
 import { Composer } from './Composer.js'
@@ -57,7 +58,7 @@ import { PostmortemSaveBar } from './PostmortemSave.js'
 import { AskRequestItem } from './items/AskRequestItem.js'
 import { useAtMenu, type AtPick } from './AtMenu.js'
 import { ChatFind } from './ChatFind.js'
-import { onChatJump, peekChatJump, clearChatJump, onChatContext } from '../../lib/chatBus.js'
+import { onChatJump, peekChatJump, clearChatJump, onChatContext, onSessionAction, takePendingSessionAction, clearPendingSessionAction } from '../../lib/chatBus.js'
 import { bangCommand, shellBlockText, terminalRefText, hostRefText, sessionRefText, planCompose, pasteLine, type ComposePlan } from '@lingshell/shared'
 import { getActiveTerminal } from '../../lib/activeTerminal.js'
 import { isAction } from '../../lib/keybindings.js'
@@ -70,11 +71,10 @@ import { openUsage } from '../usage/index.js'
 const log = logger.scope('chat')
 
 // 受控对话面板：会话生命周期（创建/重连/选择/phase）由 App 管，这里只按 activeSessionId 渲染对话流。
-export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitle, seedDigest, forkPreview, seedDigestFrom, workDir, onPickWorkDir, onRename, onNew, onOpenHistory, onOpenSettings, onRetry, onBack, onFirstUserMessage, onManageTemplates, onManageRunbooks, onManageModels, onManageSkills, onOpenAgentsSettings, onContinueSession, onOpenSession, onOpenGit }: {
+export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitle, seedDigest, forkPreview, seedDigestFrom, workDir, onPickWorkDir, onRename, onNew, onOpenHistory, onOpenSettings, onRetry, onBack, onFirstUserMessage, onManageTemplates, onManageRunbooks, onManageModels, onManageSkills, onOpenAgentsSettings, onContinueSession, onOpenSession }: {
   onBack?: () => void          // 错误态「返回上一个会话」（没有可回的会话时不传）
   onOpenSession?: (id: string) => Promise<void>   // 切到某会话（分叉出的新会话：刷新列表并打开）
-  onOpenGit?: () => void       // 标题前的分支 tag 点开 Git 面板
-  sessions?: SessionMeta[]     // 会话列表（标签栏「…」下拉里取最近 10 条）
+  sessions?: SessionMeta[]     // 会话列表（标题下拉里取当前项目 / 未归类最近会话）
   activeSessionId: string
   sessionPhase: SessionPhase
   sessionTitle?: string
@@ -96,10 +96,13 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   onOpenAgentsSettings?: () => void
   onContinueSession?: (title: string) => Promise<{ id: string; digest: string } | undefined>   // 接续：用摘要开新会话（旧会话原样保留）
 }) {
-  const { items, queued, steering, withdrawSteer, withdrawQueued, busy, context, usage, stats, turnTimes, planProgress, send, regenerate, fail, interrupt, dismissContextPrompt, takeResetSuggestion } = useConversation(activeSessionId, onFirstUserMessage)
+  const { items, queued, steering, withdrawSteer, withdrawQueued, busy, context, usage, stats, turnTimes, planProgress, send, regenerate, fail, interrupt, dismissContextPrompt, compactContext, takeResetSuggestion, stepLimit } = useConversation(activeSessionId, onFirstUserMessage)
   const models = useSessionModel(activeSessionId, busy, onManageModels, () => setThinkLevel(undefined))
   const turnChanges = useTurnChanges(activeSessionId, busy)   // 回合末「本轮改了 N 个文件」
   const hostChanges = useTurnHostChanges(activeSessionId)     // 回合末「本轮主机变化」
+  // 标题下拉只列同归属（同一项目 / 同为未归类）的会话：其它项目的会话不在会话名下拉里混着出现
+  const activeProjectKey = sessions?.find((s) => s.id === activeSessionId)?.projectId ?? null
+  const scopedSessions = sessions?.filter((s) => (s.projectId ?? null) === activeProjectKey)
   const preview = usePreview(activeSessionId)                 // 预演模式（只说不做）
   const [input, setInput] = useState('')
   // 输入框草稿按会话分开：切会话不把上一条没发出去的文字（和 Skill）带过去
@@ -449,6 +452,24 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   const postmortemRef = useRef(postmortem); postmortemRef.current = postmortem
   paletteCtx.postmortemOff = postmortemOff
   useEffect(() => onPalette((c) => { if (c.type === 'postmortem') void postmortemRef.current() }), [])
+  // 项目列表的会话操作菜单 → 导出 / 打开流程图（切到目标会话、历史到齐后执行）
+  const exportRef = useRef(exportSession); exportRef.current = exportSession
+  useEffect(() => {
+    const run = (a: { sessionId: string; action: 'export-chat' | 'export-report' | 'export-html' | 'flow' }) => {
+      if (a.sessionId !== activeSessionId || !items.length) return false
+      if (a.action === 'flow') setFlowOpen(true)
+      else void exportRef.current(a.action === 'export-chat' ? 'chat' : a.action === 'export-html' ? 'html' : 'report', true)
+      clearPendingSessionAction()
+      return true
+    }
+    const off = onSessionAction((a) => { run(a) })
+    // 目标不是当前会话时，菜单点击后先切会话；这里在切过去 / 历史回放完成后补执行
+    if (items.length) {
+      const queued = takePendingSessionAction(activeSessionId)
+      if (queued) run(queued)
+    }
+    return off
+  }, [activeSessionId, items.length])
 
   // 终端里选中文本点「问 AI」→ 追加到输入框（不直接发，留给用户补一句问题），光标放到末尾
   useEffect(() => onQuoteToChat((q) => {
@@ -609,17 +630,30 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   regenRef.current = regenerate
   const msgActions = useMemo<MsgActions>(() => ({
     // 分叉进行中把 busy 一起置真：所有消息操作（分叉 / 重新生成 / 复制）临时禁用，
-    // 避免用户连点几次分叉出好几个会话
-    busy: busy || forking?.sid === activeSessionId,
+    // 避免用户连点几次分叉出好几个会话；超限会话同时禁用分叉 / 重新生成，只允许走强制拆分
+    busy: busy || forking?.sid === activeSessionId || !!stepLimit,
     // includeTurn 必须透传：之前写成 (id) => forkRef.current(id)，把 AI 回复按钮传的 true 吞掉了，
     // 结果「从最后一条回复分叉」也切在这一轮之前，最后一轮整个丢失（TS 不会报：少接可选参数是合法的）
     onFork: (id, includeTurn) => forkRef.current(id, includeTurn),
     onRegenerate: (id) => regenRef.current(id),
-  }), [busy, forking, activeSessionId])
+  }), [busy, forking, activeSessionId, stepLimit])
 
   // queue：本轮在跑时排到本轮结束后再发（Alt+Enter），默认是在下一步前插入
   // 发送前要问「要不要用摘要开新会话」时，先把待发的状态存这里，用户选完再真正发出
-  const [resetAsk, setResetAsk] = useState<{ steps: number; compactions: number; summary: string } | null>(null)
+  const [resetAsk, setResetAsk] = useState<{ sid: string; steps: number; compactions: number; summary: string; forced?: boolean; limit?: number } | null>(null)
+  // 切换会话时收起上一会话的弹窗；超限会话就绪且空闲后自动弹一次强制拆分对话框（关闭后由横幅继续触发）
+  const forcedShownRef = useRef('')
+  useEffect(() => { setResetAsk(null); forcedShownRef.current = '' }, [activeSessionId])
+  const forcedKey = stepLimit ? `${activeSessionId}:${stepLimit.steps}:${stepLimit.limit}` : ''
+  useEffect(() => {
+    if (!canChat || busy || !stepLimit) return
+    if (forcedShownRef.current === forcedKey) return
+    forcedShownRef.current = forcedKey
+    setResetAsk({
+      sid: activeSessionId, steps: stepLimit.steps, compactions: 0, summary: stepLimit.summary,
+      forced: true, limit: stepLimit.limit,
+    })
+  }, [canChat, busy, activeSessionId, stepLimit, forcedKey])
   // 接续：新会话建好、界面切过去（canChat）之后，再把「摘要上下文 + 用户这条消息」发出去。
   // 旧会话全程不动，它的历史原样留在会话列表里。
   const pendingContinue = useRef<{ sid: string; text: string; atts?: OutgoingAttachments; skill?: string } | null>(null)
@@ -648,14 +682,23 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
       setInput(''); draftRef.current.delete(activeSessionId); setSkill(undefined); setProjectSkill(null); att.clear()
     }
   }
+  const askForcedSplit = () => {
+    if (!stepLimit) return
+    setResetAsk({
+      sid: activeSessionId, steps: stepLimit.steps, compactions: 0, summary: stepLimit.summary,
+      forced: true, limit: stepLimit.limit,
+    })
+  }
   const submit = (opts?: { queue?: boolean }) => {
     const cmd = bangCommand(input)
     if (cmd !== null) { void runBang(cmd); return }   // `!命令`：不发给 AI，在当前终端执行
     if (!input.trim() && !skill && !projectSkill && !att.items.length) return
     if (att.outgoing() === null) return   // 有图片但当前模型不支持：已提示，保留输入
+    // 超过 1000 步：旧会话不能再继续，必须拆分新对话
+    if (stepLimit) { askForcedSplit(); return }
     // 发送前才问：主进程是在压缩完成时记下的建议，那时会话正在跑、弹了也开不了
     const ask = takeResetSuggestion()
-    if (ask) { setResetAsk(ask); return }
+    if (ask) { setResetAsk({ ...ask, sid: activeSessionId }); return }
     doSend(opts)
   }
 
@@ -809,17 +852,17 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
         onTemplate={(id) => setTplPreset((p) => ({ id, n: (p?.n ?? 0) + 1 }))} onRunbook={(id) => setRbPreset((p) => ({ id, n: (p?.n ?? 0) + 1 }))}
         onManageTemplates={onManageTemplates} onManageRunbooks={onManageRunbooks}
         skills={{ onPick: (n, body) => pickSkill(n, body), onManage: onManageSkills }}
-        attach={{ multimodal: !!models.current?.multimodal, onFiles: att.pickFiles, onDirs: att.pickDirs }} />
+        attach={{ multimodal: !!models.current?.multimodal, onFiles: att.pickFiles, onDirs: att.pickDirs, onScreenshot: (delayMs = 0) => { void client.screenshot.start(delayMs > 0 ? { delaySec: Math.max(1, Math.round(delayMs / 1000)) } : undefined).catch(() => {}) } }} />
       <TemplatePicker hideTrigger disabled={!canChat} onManage={onManageTemplates} preset={tplPreset}
         onPick={(t) => { setInput(capInput(t).value); requestAnimationFrame(() => taRef.current?.focus()) }} />
-      <RunbookPicker hideTrigger disabled={!canChat} onManage={onManageRunbooks} onRun={(p) => { send(p) }} preset={rbPreset} />
+      <RunbookPicker hideTrigger disabled={!canChat} onManage={onManageRunbooks} onRun={(p) => { if (!send(p)) setInput(p) }} preset={rbPreset} />
     </div>
   )
   // 上下文快到压缩阈值：提醒一次，可立即压缩或关掉本会话的提示（随输入区渲染）
   const compactHintNode = showCompactHint ? (
     <div data-compact-hint className="mx-3 mb-1 flex items-center gap-2 rounded-md border border-[color:color-mix(in_srgb,var(--color-warn)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-warn)_10%,transparent)] px-2 py-1 text-[11.5px]">
       <span className="min-w-0 flex-1 text-[var(--color-text-secondary)]">{tr('上下文已用 {used}%，到 {at}% 会自动压缩。', { used: usedPct, at: compactAtPct })}</span>
-      <button onClick={() => { setCompactHintOff(activeSessionId); dismissContextPrompt(); void client.agent.compact(activeSessionId).catch(() => {}) }} disabled={busy}
+      <button onClick={() => { setCompactHintOff(activeSessionId); void compactContext().catch(() => {}) }} disabled={busy}
         className="shrink-0 rounded bg-[var(--color-accent)] px-2 py-0.5 text-[11px] text-[var(--color-bg-base)] disabled:opacity-40">{tr('立即压缩')}</button>
       <button onClick={() => setCompactHintOff(activeSessionId)} title={tr('本会话不再提示')}
         className="shrink-0 text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text-primary)]"><X className="h-3 w-3" /></button>
@@ -858,9 +901,9 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
       {/* 会话 header */}
       <SessionHeader hasSession={!!activeSessionId} sessionId={activeSessionId} busy={busy} onExport={items.length ? exportSession : undefined}
         onFlow={activeSessionId && items.length ? () => setFlowOpen(true) : undefined}
-        postmortem={{ off: postmortemOff ?? (canChat ? undefined : tr('AI 会话未就绪')), run: () => void postmortem() }} title={sessionTitle ?? ''} workDir={workDir} onRename={onRename} onNew={onNew} onOpenGit={onOpenGit}
-        switcher={sessions?.length ? {
-          sessions,
+        postmortem={{ off: postmortemOff ?? (canChat ? undefined : tr('AI 会话未就绪')), run: () => void postmortem() }} title={sessionTitle ?? ''} workDir={workDir} onRename={onRename} onNew={onNew}
+        switcher={scopedSessions?.length ? {
+          sessions: scopedSessions,
           activeId: activeSessionId,
           activeBusy: busy,
           activeAttention: sessionPhase.phase === 'error' ? 'failed' as const : undefined,
@@ -906,6 +949,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
       <div ref={scrollRef} data-onboarding="chat-messages" onScroll={onScroll} className="flex-1 overflow-y-auto py-2">
        {/* 空会话时撑满高度，欢迎页才能上下居中 */}
        <div ref={contentRef} className={items.length === 0 ? 'h-full' : undefined}>
+        <ChatWorkDirContext.Provider value={workDir}>
         {seedDigest && <SeedHistoryCard digest={seedDigest} from={seedDigestFrom} />}
         {!!forkPreview?.length && <ForkHistoryPreview turns={forkPreview} />}
         {items.length === 0 && sessionPhase.phase === 'ready' && !seedDigest && !forkPreview?.length && (
@@ -960,6 +1004,7 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
           const item = withdrawQueued(i)
           if (item) setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${item.text}` : item.text))
         }} />}
+        </ChatWorkDirContext.Provider>
        </div>
       </div>
       {/* 离开底部时显示「回到底部」。加载 / 出错遮罩也要盖住它（同一个 z-10 时按钮在 DOM 更靠后会压上去） */}
@@ -974,9 +1019,14 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
       {/* 上下文超线：横幅常驻（收起弹窗后仍在），弹窗问是否重置 */}
       {context && <ContextBanner state={context} onDismiss={dismissContextPrompt} />}
       {/* 该开新会话的提示改到「发送前」问：主进程在压缩完成时记下，用户真要发消息时才弹（见 submit / resetAsk） */}
-      {resetAsk && (
+      {resetAsk && resetAsk.sid === activeSessionId && (
         <ContextResetDialog busy={busy} steps={resetAsk.steps} compactions={resetAsk.compactions}
-          onCancel={() => { setResetAsk(null); doSend() }}
+          forced={resetAsk.forced} limit={resetAsk.limit}
+          onCancel={() => {
+            const forced = !!resetAsk.forced
+            setResetAsk(null)
+            if (!forced) doSend()
+          }}
           onReset={() => {
             setResetAsk(null)
             // 旧对话原样留在会话列表里；新会话带过去的是「模型写的详细摘要 + 最近几轮原文」，
@@ -992,6 +1042,18 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
               setInput(''); draftRef.current.delete(activeSessionId); setSkill(undefined); att.clear()
             })
           }} />
+      )}
+
+      {stepLimit && canChat && (
+        <div data-step-limit-banner className="flex items-center gap-2 border-t border-[color:color-mix(in_srgb,var(--color-danger)_35%,transparent)] bg-[color:color-mix(in_srgb,var(--color-danger)_10%,transparent)] px-3 py-1.5 text-[11.5px] text-[var(--color-text-secondary)]">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[var(--color-danger)]" />
+          <span className="min-w-0 flex-1">{tr('本会话已执行 {steps} 步，超过 {limit} 步上限。请拆分新对话后继续（旧会话历史会保留）。', { steps: stepLimit.steps, limit: stepLimit.limit })}</span>
+          <button data-step-limit-split onClick={askForcedSplit} disabled={busy}
+            title={busy ? tr('本会话还在执行，结束后才能拆分新对话') : undefined}
+            className="shrink-0 rounded-md bg-[var(--color-accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--color-bg-base)] transition-colors hover:bg-[var(--color-accent-dim)] disabled:pointer-events-none disabled:opacity-40">
+            {tr('拆分新对话')}
+          </button>
+        </div>
       )}
 
       {/* 输入区：草稿框 + 底部工具栏（+ 菜单 / 模型 / 性能指标 / 执行模式 / 发送）；计划进度条在输入区顶部（边框线下方） */}
@@ -1013,7 +1075,7 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
             thinking={thinkLevel} note={models.note} onPick={models.onPick} onPickThinking={pickThinking} onManage={models.onManage}
             onViewUsage={() => openUsagePanel()} />
           : null}
-        usage={activeSessionId ? <UsageChip sessionId={activeSessionId} usage={usage} stats={stats ?? lastStats ?? undefined} busy={busy} onCompact={dismissContextPrompt} /> : null}
+        usage={activeSessionId ? <UsageChip sessionId={activeSessionId} usage={usage} stats={stats ?? lastStats ?? undefined} busy={busy} onCompact={compactContext} /> : null}
         mode={activeSessionId ? <ModeChip mode={execMode} onPick={pickExecMode} onTogglePreview={() => preview.set(!preview.on)} /> : null}
       />
       {/* `!命令` 的确认：与撰写栏 / 终端粘贴同一个确认框（危险行标红、隐藏字符显示占位） */}
@@ -1091,7 +1153,7 @@ function ContextBanner({ state, onDismiss }: { state: ContextState; onDismiss: (
       {state.stage === 'compacting' ? (
         <>
           <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin-slow text-[var(--color-warn)]" />
-          <span>{tr('上下文超过阈值，正在自动压缩较早的对话…（任务会继续）')}</span>
+          <span>{state.manual ? tr('正在压缩上下文…') : tr('上下文超过阈值，正在自动压缩较早的对话…（任务会继续）')}</span>
         </>
       ) : (
         <>
@@ -1107,10 +1169,12 @@ function ContextBanner({ state, onDismiss }: { state: ContextState; onDismiss: (
 // 建议开新会话：会话已跑了很多步且压缩过——检查点越叠越多，细节会逐步丢失。
 // 新会话由主进程带着「最近一次压缩的摘要 + 最近保留的原文」建出来（同「从这里分叉」的种子机制），
 // 旧对话原样留在历史记录里，用户这条消息直接在新会话里发出。
-function ContextResetDialog({ steps, compactions, busy, onReset, onCancel }: {
+function ContextResetDialog({ steps, compactions, busy, forced, limit = 1000, onReset, onCancel }: {
   steps: number
   compactions: number
   busy: boolean
+  forced?: boolean
+  limit?: number
   onReset: () => void
   onCancel: () => void
 }) {
@@ -1118,16 +1182,20 @@ function ContextResetDialog({ steps, compactions, busy, onReset, onCancel }: {
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 backdrop-blur-sm animate-fade-in">
       <div className="flex w-[520px] flex-col rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] p-5 shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="mb-2 flex items-center gap-2 text-[14px] font-semibold text-[var(--color-text-primary)]">
-          <AlertTriangle className="h-4 w-4 text-[var(--color-warn)]" />
-          {tr('会话已执行 {steps} 步、自动压缩 {n} 次，要开个新会话吗？', { steps, n: compactions })}
+          <AlertTriangle className={`h-4 w-4 ${forced ? 'text-[var(--color-danger)]' : 'text-[var(--color-warn)]'}`} />
+          {forced
+            ? tr('本会话已执行 {steps} 步，超过 {limit} 步上限，必须拆分新对话', { steps, limit })
+            : tr('会话已执行 {steps} 步、自动压缩 {n} 次，要开个新会话吗？', { steps, n: compactions })}
         </div>
         <p className="mb-3 text-[12.5px] leading-relaxed text-[var(--color-text-secondary)]">
-          {tr('当前任务没有中断，可以继续。但压缩次数多了，较早的细节会逐步丢失。开新会话接着做：当前对话会原样保留在历史记录里（随时能点回去看），新会话会带上最近一次压缩的摘要和最近保留的对话，你这条消息直接在新会话里发出。')}
+          {forced
+            ? tr('旧会话历史过长会影响性能。当前对话会原样保留在历史记录里，新会话会带上摘要和最近几轮对话，你输入的内容会直接在新会话里发出。')
+            : tr('当前任务没有中断，可以继续。但压缩次数多了，较早的细节会逐步丢失。开新会话接着做：当前对话会原样保留在历史记录里（随时能点回去看），新会话会带上最近一次压缩的摘要和最近保留的对话，你这条消息直接在新会话里发出。')}
         </p>
         <div className="flex items-center justify-end gap-2">
-          {busy && <span className="mr-auto text-[11.5px] text-[var(--color-warn)]">{tr('本会话还在执行，结束后才能开新会话')}</span>}
-          <button onClick={onCancel} className="rounded-md border border-[var(--color-border-default)] px-4 py-1.5 text-[12.5px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)]">{tr('继续当前会话')}</button>
-          <button disabled={busy} onClick={onReset} className="rounded-md bg-[var(--color-accent)] px-4 py-1.5 text-[12.5px] font-medium text-[var(--color-bg-base)] transition-colors hover:bg-[var(--color-accent-dim)] disabled:pointer-events-none disabled:opacity-40">{tr('开新会话接着做')}</button>
+          {busy && <span className="mr-auto text-[11.5px] text-[var(--color-warn)]">{forced ? tr('本会话还在执行，结束后才能拆分新对话') : tr('本会话还在执行，结束后才能开新会话')}</span>}
+          <button onClick={onCancel} className="rounded-md border border-[var(--color-border-default)] px-4 py-1.5 text-[12.5px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)]">{forced ? tr('仅查看会话') : tr('继续当前会话')}</button>
+          <button disabled={busy} onClick={onReset} className="rounded-md bg-[var(--color-accent)] px-4 py-1.5 text-[12.5px] font-medium text-[var(--color-bg-base)] transition-colors hover:bg-[var(--color-accent-dim)] disabled:pointer-events-none disabled:opacity-40">{forced ? tr('拆分新对话') : tr('开新会话接着做')}</button>
         </div>
       </div>
     </div>
@@ -1307,7 +1375,7 @@ function EmptyState({ onPick }: { onPick: (text: string) => void }) {
 // 本会话累计 tokens（用量统计）：每次请求后 contextUsage 变 → 重新取一次；改了单价也重取（花费跟着变）
 // 头部用量小标签：「本会话累计 tokens · 上下文进度条 %」合成一个，悬停看明细，点击立即压缩上下文。
 // 累计 tokens 每次请求后（contextUsage 变）重取；改了单价也重取（花费跟着变）
-function UsageChip({ sessionId, usage, stats, busy, onCompact }: { sessionId: string; usage?: { inputTokens: number; limit: number; window?: number; compactAt?: number }; stats?: TurnStats; busy?: boolean; onCompact?: () => void }) {
+function UsageChip({ sessionId, usage, stats, busy, onCompact }: { sessionId: string; usage?: { inputTokens: number; limit: number; window?: number; compactAt?: number }; stats?: TurnStats; busy?: boolean; onCompact?: () => Promise<boolean> }) {
   const [t, setT] = useState<(UsageTotals & { currency: UsageCurrency }) | null>(null)
   const [priceTick, setPriceTick] = useState(0)
   // 点击标签 = 立即压缩上下文（会话空闲时才有意义；忙时 dsh 会报 busy）
@@ -1318,10 +1386,10 @@ function UsageChip({ sessionId, usage, stats, busy, onCompact }: { sessionId: st
     if (compacting) return
     // 本轮还在跑：控制器会排队等它结束，但界面只剩一个转圈、看不到任何解释 —— 直接让人等完再点
     if (busy) { setNote({ ok: false, text: tr('本轮还在跑，等结束再点一次压缩') }); return }
-    onCompact?.()   // 手动压缩：收起「正在自动压缩」提示条
     setCompacting(true)
     setNote({ ok: true, text: tr('正在压缩上下文…') })
-    client.agent.compact(sessionId).then(
+    const run = onCompact ? onCompact() : client.agent.compact(sessionId)
+    run.then(
       (did) => {
         setNote({ ok: true, text: did ? tr('已压缩上下文（较早的对话已换成摘要，最近一轮原文保留）') : tr('没有可压缩的历史') })
         setPriceTick((n) => n + 1)   // 刷新用量显示，能看出压了多少
@@ -1463,26 +1531,23 @@ function ModeChip({ mode, onPick, onTogglePreview }: { mode: ExecMode; onPick: (
   )
 }
 
-function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, title, workDir, onRename, onNew, onOpenGit, switcher, onFlow }: {
-  /** 标题后的会话切换箭头（hover 出最近会话列表） */
-  switcher?: Omit<SessionSwitcherProps, 'sessions'> & { sessions: SessionMeta[] }
+function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, title, workDir, onRename, onNew, switcher, onFlow }: {
+  /** 标题即会话切换触发器（点击展开当前项目最近会话） */
+  switcher?: Omit<SessionSwitcherProps, 'sessions' | 'title'> & { sessions: SessionMeta[] }
   postmortem?: PostmortemAction
   hasSession: boolean
   sessionId?: string | null
   busy?: boolean   // 本轮是否在跑（子代理徽标据此刷新）
   onExport?: (mode: ExportMode, redact: boolean) => void
   title: string
-  workDir?: string   // 当前会话绑定的工作目录（hover 标题时和名称一起显示）
+  workDir?: string   // 当前会话绑定的工作目录（分支下拉用）
   onRename?: (t: string) => void
   onNew?: () => void
-  onOpenGit?: () => void   // 点分支 tag：打开 Git 面板
   onFlow?: () => void      // 打开会话流程图（标题栏「⋯」菜单里）
 }) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
-  // 目录 tag 直接用工作目录最后一段；分支 tag 异步读（主进程带 5 秒缓存），不是仓库/读失败就不显示
-  const [branch, setBranch] = useState<string>()
-  // 标题栏变窄时依次让位：先藏目录 tag、再藏分支 tag（完整信息仍在标题的 tooltip 里，不会丢）
+  // 标题栏变窄时藏分支 tag
   const barRef = useRef<HTMLDivElement>(null)
   const [barW, setBarW] = useState(999)
   useEffect(() => {
@@ -1494,12 +1559,6 @@ function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, titl
     return () => ro.disconnect()
   }, [])
   const showBranchTag = barW >= 480
-  useEffect(() => {
-    if (!workDir) { setBranch(undefined); return }
-    let alive = true
-    void client.git.branchOf(workDir).then((b) => { if (alive) setBranch(b) }).catch(() => { if (alive) setBranch(undefined) })
-    return () => { alive = false }
-  }, [workDir])
   const commit = () => { onRename?.(draft.trim() || title); setEditing(false) }
   return (
     <div ref={barRef} className="relative z-30 flex h-10 shrink-0 items-center gap-1 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-2 pl-3">
@@ -1516,15 +1575,12 @@ function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, titl
       ) : (
         <div className="group flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--color-text-primary)]">
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-          {/* Git 分支 tag（最多 100px，点开 Git 面板） */}
-          {branch && showBranchTag && (
-            <button data-branch-tag onClick={onOpenGit} disabled={!onOpenGit}
-              title={tr('当前分支：{branch}\n点击打开 Git 面板', { branch })}
-              className="max-w-[100px] shrink-0 truncate rounded bg-[color:color-mix(in_srgb,var(--color-accent)_14%,transparent)] px-1.5 py-0.5 text-left font-mono text-[10.5px] font-normal text-[var(--color-accent)] transition-opacity hover:opacity-80">{branch}</button>
-          )}
-          <span className="max-w-[300px] truncate" title={workDir ? `${titleOf(title)}\n${tr('工作目录：{path}', { path: workDir })}` : `${titleOf(title)}\n${tr('未绑定工作目录（用默认工作区）')}`}>{titleOf(title)}</span>
-          {/* 只有点铅笔图标才进入编辑，点标题文字不触发（避免误触） */}
-          {switcher && <SessionSwitcher {...switcher} />}
+          {/* 当前分支：点击展开本地分支列表，直接切换 */}
+          <BranchSwitcher workDir={workDir} visible={showBranchTag} />
+          {/* 会话名本身就是切换触发器；hover 只提示完整名称（目录已在输入框旁展示） */}
+          {switcher
+            ? <SessionSwitcher {...switcher} title={titleOf(title)} />
+            : <span className="max-w-[420px] truncate rounded px-1 py-0.5" title={titleOf(title)}>{titleOf(title)}</span>}
           {/* 编辑 / 导出 / 流程图都收进「⋯」，标题栏不再挂一排图标 */}
           {(onRename || onExport || onFlow) && (
             <MoreMenu
@@ -1727,7 +1783,7 @@ function Overlay({ phase, onOpenSettings, onRetry, onNew, onBack, onOpenHistory 
             <button onClick={onRetry} className={btn}>{tr('重试')}</button>
             {onNew && <button onClick={onNew} className={btn}>{tr('新建会话')}</button>}
             {onBack && <button onClick={onBack} className={btn}>{tr('返回上一个会话')}</button>}
-            {onOpenHistory && <button onClick={onOpenHistory} className={btn}>{tr('历史会话')}</button>}
+            {onOpenHistory && <button onClick={onOpenHistory} className={btn}>{tr('全部会话')}</button>}
           </div>
         </>
       )}

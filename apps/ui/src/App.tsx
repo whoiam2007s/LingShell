@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { FolderTree, History, ShieldCheck, GitBranch, Database, Table2, Code2, ClipboardCheck } from 'lucide-react'
+import { FolderTree, ShieldCheck, GitBranch, Database, Table2, Code2, ClipboardCheck } from 'lucide-react'
 import { ActivityBar, ActBtn, ActSep } from './components/ActivityBar.js'
 import { ChatPanel, errToPhase, logSessionFailure, needsApiKeySetup } from './features/chat/index.js'
 import { SessionDrawer } from './features/sessions/index.js'
-import { HistoryDrawer } from './features/sessions/index.js'
 import { AuthDrawer } from './features/auth/index.js'
 import { ExplorerDrawer } from './features/explorer/index.js'
 import { getLastDir, validLastDir } from './features/explorer/index.js'
@@ -27,8 +26,11 @@ import { useResizable } from './lib/useResizable.js'
 import { isAction, loadKeybindings } from './lib/keybindings.js'
 import { closePalette, paletteCtx, paletteSend } from './lib/paletteBus.js'
 import { onSendToChat, onSendToNewChat, takeNewChatSend, sendToChat } from './lib/sendToChat.js'
+import { attachPathsToChat } from './lib/localPaths.js'
+import { quoteToChat } from './lib/quoteToChat.js'
+import { pushChatContext } from './lib/chatBus.js'
 import type { SessionPhase } from './features/chat/index.js'
-import { tr, type SessionMeta, type TerminalInfo } from '@lingshell/shared'
+import { tr, type ProjectPatch, type ProjectView, type SessionMeta, type TerminalInfo } from '@lingshell/shared'
 import { client } from './client/index.js'
 import { noteSessionEvent } from './lib/sessionStates.js'
 import { loadTermPrefs } from './lib/termPrefs.js'
@@ -50,6 +52,8 @@ import { RUNBOOK_VIEW_EVENT } from './features/runbooks/index.js'
 import { COMPLIANCE_BATCH_EVENT } from './features/hostcheck/index.js'
 import { TrayBridge } from './features/shell/index.js'
 import { OnboardingGuide } from './features/onboarding/index.js'
+import { ProjectList, ProjectDialog, ProjectOverview } from './features/projects/index.js'
+import { FolderKanban } from 'lucide-react'
 
 const MIN_PANE = 500          // 会话面板/终端各自最小宽度
 const DEFAULT_CHAT_WIDTH = 560 // 会话面板默认宽度（未持久化时）
@@ -74,12 +78,16 @@ function AppShell() {
   const [sshNewHostSeq, setSshNewHostSeq] = useState(0)   // 主机面板「+」：设置打开到主机页后直接进新建表单
   const openSettingsAt = (tab: SettingsTab, focus?: Omit<SettingsFocus, 'n'>) => { setSettingsTab(tab); setSettingsFocus(focus && { ...focus, n: Date.now() }); setShowSettings(true) }
   const [sessions, setSessions] = useState<SessionMeta[]>([])
+  // 项目：会话归组 + 共享记忆（项目只是管理单元，会话各自的工作目录独立）。
+  // activeProjectId 只决定「新建会话默认落在哪个项目」，会话切换时跟着当前会话走。
+  const [projects, setProjects] = useState<ProjectView[]>([])
+  const [activeProjectId, setActiveProjectId] = useState('')
   // 事件订阅只挂一次：通知点击 / 托盘动作里要用最新的会话列表和当前会话
   const sessionsRef = useRef(sessions); sessionsRef.current = sessions
   const activeRef = useRef('');
   const [activeId, setActiveIdState] = useState('')
   const [phase, setPhase] = useState<SessionPhase>({ phase: 'starting' })
-  const [drawer, setDrawer] = useState<'history' | 'auth' | 'explorer' | 'git' | 'database' | null>(null)
+  const [drawer, setDrawer] = useState<'auth' | 'explorer' | 'git' | 'database' | 'projects' | null>(null)
   // 抽屉收起时保留挂载（搜索 / 滚动 / 选中都不丢）；第一次打开才挂载，避免一上来就发一堆请求。
   // 上下文变了（切会话）时各抽屉的 key 变化 → 重建，按新目录重置。
   const [drawerSeen, setDrawerSeen] = useState<Record<string, boolean>>({})
@@ -90,8 +98,12 @@ function AppShell() {
   const [leftGit, setLeftGit] = useState<{ term?: TerminalInfo; dir?: string }>({})
   const [dbHostKey, setDbHostKey] = useState('local')   // 数据库抽屉按 hostKey 分连接：随当前终端走，没有就本地
   const [delTarget, setDelTarget] = useState<{ id: string; title: string } | null>(null)
-  const [historyQuery, setHistoryQuery] = useState<string>()   // 命令面板「搜索历史会话内容」带进历史抽屉的词
-  useEffect(() => { if (drawer !== 'history') setHistoryQuery(undefined) }, [drawer])
+  // 项目弹窗：{} = 新建；{ project } = 编辑。删除项目走 ConfirmDialog（会话变未归类，不删会话）
+  const [projectDialog, setProjectDialog] = useState<{ project?: ProjectView } | null>(null)
+  const [delProject, setDelProject] = useState<ProjectView | null>(null)
+  const [projectOpen, setProjectOpen] = useState<ProjectView | null>(null)
+  const [historyQuery, setHistoryQuery] = useState<string>()   // 命令面板「搜索会话内容」带进项目抽屉的词
+  useEffect(() => { if (drawer !== 'projects') setHistoryQuery(undefined) }, [drawer])
   // 左右面板各自独立（都内联占一列，同时开着互不影响）：只有在面板里点关闭、或再点一次活动栏同一个图标才收起
   const [uploadPaths, setUploadPaths] = useState<string[] | null>(null)   // 会话侧资源管理器（本地 FS）要上传的项，同终端本地侧逻辑
 
@@ -164,6 +176,18 @@ function AppShell() {
     return list
   }
 
+  const refreshProjects = async () => {
+    const list = await client.project.list().catch(() => [] as ProjectView[])
+    setProjects(list)
+    return list
+  }
+
+  // 当前会话属于哪个项目 → 项目切换器跟着走（用户手动选了空项目时不覆盖）
+  useEffect(() => {
+    const pid = sessions.find((s) => s.id === activeId)?.projectId
+    if (pid) setActiveProjectId(pid)
+  }, [activeId, sessions])
+
   // 重连历史会话（懒加载：只重连选中的）。切换会话不收起面板（面板就在对话旁边，收起来反而丢上下文）。
   // 快速连点 A→B：A 的重连晚到时不能覆盖 B 的 phase/layout → 只认最后一次请求
   const selectSeq = useRef(0)
@@ -200,13 +224,15 @@ function AppShell() {
     } catch (e) { log.error('setWorkDir failed', { e: String(e) }); if (seq === selectSeq.current) setPhase(errToPhase(e)) }
   }
 
-  const newSession = async (title = '新会话' /* i18n-ignore 存盘的默认标题，下面按它判断是否自动命名；显示处 tr() */): Promise<string | undefined> => {
+  const newSession = async (title = '新会话' /* i18n-ignore 存盘的默认标题，下面按它判断是否自动命名；显示处 tr() */, projectId?: string | null): Promise<string | undefined> => {
     const seq = ++selectSeq.current   // 作废在途的 selectSession，免得它晚到后覆盖新会话的 phase
+    // 新会话继承当前会话的项目（未归类会话 = 不带项目）；显式传的项目优先（null = 强制未归类）
+    const from = activeId
+    const fromMeta = from ? sessionsRef.current.find((s) => s.id === from) : undefined
+    const pid = projectId === null ? undefined : projectId ?? (from && fromMeta ? fromMeta.projectId : activeProjectId)
     setPhase({ phase: 'starting' })
     try {
       // 新会话继承当前会话的：工作目录 / 模型 / 思考等级 / Agent / 执行模式（用户切好的设置不该每次重设）
-      const from = activeId
-      const fromMeta = from ? sessionsRef.current.find((s) => s.id === from) : undefined
       const [model, agent, think, mode] = from ? await Promise.all([
         client.modelProfiles.sessionModel(from).catch(() => null),
         client.agents.sessionAgent(from).catch(() => null),
@@ -215,14 +241,16 @@ function AppShell() {
       ]) : [null, null, null, null]
       const s = await client.agent.createSession({
         title,
-        ...(fromMeta?.workDir ? { workDir: fromMeta.workDir } : {}),
+        // 在项目里新建：默认用项目主目录（主进程按 projectId 取）；没有项目时才继承当前会话的工作目录
+        ...(pid ? { projectId: pid } : fromMeta?.workDir ? { workDir: fromMeta.workDir } : {}),
         ...(model?.profileId ? { modelProfileId: model.profileId } : {}),
         ...(think?.level ? { thinking: think.level } : {}),
         ...(agent?.agentId ? { agentId: agent.agentId } : {}),
       })
       if (mode) client.safety.setExecMode(s.id, mode).catch(() => {})
+      setActiveProjectId(pid ?? '')
       await refreshSessions()
-      // 期间用户已经在历史里选了别的会话：新会话照建，但不要把它抢成当前会话（以前会抢，还盖掉对方的 phase）
+      // 期间用户已经在会话列表里选了别的会话：新会话照建，但不要把它抢成当前会话（以前会抢，还盖掉对方的 phase）
       if (seq !== selectSeq.current) return s.id
       setActiveId(s.id)
       setPhase({ phase: 'ready' })
@@ -263,18 +291,79 @@ function AppShell() {
     await refreshSessions()
   }
 
+  // 删除项目：会话变「未归类」，会话本身与历史不删（确认框里写明）
+  const confirmDeleteProject = async () => {
+    const p = delProject
+    setDelProject(null)
+    if (!p) return
+    await client.project.remove(p.id).catch(() => {})
+    if (activeProjectId === p.id) setActiveProjectId('')
+    await refreshProjects()
+    await refreshSessions()
+  }
+
+  // 会话换项目：只改归属，**工作目录不动**（会话各自的工作目录是它自己的）
+  const moveSession = async (sessionId: string, projectId: string | null) => {
+    await client.project.setSessionProject(sessionId, projectId).catch(() => {})
+    await refreshProjects()
+    await refreshSessions()
+  }
+
+  // 项目属性（置顶 / 归档等）：只改项目自身，不动其下会话与工作目录
+  const updateProject = async (p: ProjectView, patch: ProjectPatch) => {
+    await client.project.update(p.id, patch).catch(() => {})
+    await refreshProjects()
+  }
+
+  // 会话拖拽：先在本地按拖完的结果同步重排（松手立刻生效），再落盘；跨组时先改归属（工作目录不变）
+  const dropSession = async (sessionId: string, targetProjectId: string | null, orderedIds: string[]) => {
+    const cur = sessionsRef.current.find((s) => s.id === sessionId)
+    const known = new Set(projects.map((p) => p.id))
+    const curPid = cur?.projectId && known.has(cur.projectId) ? cur.projectId : null
+    const cross = curPid !== targetProjectId
+    setSessions((prev) => {
+      const rank = new Map(orderedIds.map((id, i) => [id, i]))
+      const next = prev.map((s) => {
+        let m = s
+        if (cross && s.id === sessionId) {
+          m = { ...m }
+          if (targetProjectId) m.projectId = targetProjectId; else delete m.projectId
+          delete m.sortOrder
+        }
+        const r = rank.get(m.id)
+        return r !== undefined ? { ...m, sortOrder: r } : m
+      })
+      return next.sort((a, b) => {
+        const ao = typeof a.sortOrder === 'number', bo = typeof b.sortOrder === 'number'
+        if (ao && bo) return a.sortOrder! - b.sortOrder!
+        if (ao !== bo) return ao ? 1 : -1
+        return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '')
+      })
+    })
+    if (cross) {
+      await client.project.setSessionProject(sessionId, targetProjectId).catch((e) => log.warn('setSessionProject failed', { sessionId, e: String(e) }))
+    }
+    await client.agent.reorderSessions(targetProjectId, orderedIds).catch((e) => log.warn('reorderSessions failed', { sessionId, e: String(e) }))
+    if (cross) await refreshProjects()
+    await refreshSessions()
+  }
+
   const renameSession = async (id: string, title: string) => {
     await client.agent.renameSession(id, title).catch(() => {})
     refreshSessions()
   }
 
-  // 首条消息自动命名会话：仅当标题仍是默认「新会话」时，用消息前 20 字作标题
-  const onFirstUserMessage = (sid: string, text: string) => {
-    const cur = sessions.find((s) => s.id === sid)
+  // 首条消息自动命名会话：仅当标题仍是默认「新会话」时，根据需求让模型生成简短明确的标题
+  const onFirstUserMessage = async (sid: string, text: string) => {
+    const cur = sessionsRef.current.find((s) => s.id === sid)
     // 列表里还没有（如刚分叉出的会话，回调闭包里的列表是旧的）也不改：只给标题仍是「新会话」的命名
     if (!cur || cur.title !== '新会话') return   // i18n-ignore 默认标题判断
-    const title = text.replace(/\s+/g, ' ').slice(0, 20)
-    renameSession(sid, title)
+    try {
+      await client.agent.autoTitle(sid, text)
+      await refreshSessions()
+    } catch (e) {
+      log.warn('autoTitle failed', { sessionId: sid, e: String(e) })
+    }
   }
 
   // 新手引导：onboardingDoneVersion 为空（新装 / 从老版本升级）就自动弹一次；完成或跳过都会写标记
@@ -290,6 +379,7 @@ function AppShell() {
     ;(async () => {
       try {
         const list = await refreshSessions()
+        void refreshProjects()   // 项目列表只用于左栏分组 / 切换器，不阻塞启动恢复
         const layout = await client.layout.get().catch(() => ({ terminals: [] as never[] }))
         const cw = (layout as { chatWidth?: number }).chatWidth
         if (cw && cw >= MIN_PANE) setInitialChatWidth(cw)
@@ -331,6 +421,21 @@ function AppShell() {
         if (!e.repeat) client.lock.lock().catch(() => {})
         return
       }
+      if (isAction(e, 'app.screenshot')) {
+        e.preventDefault(); e.stopPropagation()
+        if (!e.repeat) void client.screenshot.start().catch(() => {})
+        return
+      }
+      if (isAction(e, 'app.screenshotWindow')) {
+        e.preventDefault(); e.stopPropagation()
+        if (!e.repeat) void client.screenshot.start({ mode: 'window' }).catch(() => {})
+        return
+      }
+      if (isAction(e, 'app.screenshotFullscreen')) {
+        e.preventDefault(); e.stopPropagation()
+        if (!e.repeat) void client.screenshot.start({ mode: 'fullscreen' }).catch(() => {})
+        return
+      }
       if (isHelpKey(e)) {
         e.preventDefault()
         if (!e.repeat) { if (document.querySelector(`[aria-label="${tr('使用帮助')}"]`)) setHelp(false); else if (!anyOverlay()) setHelp(true) }
@@ -370,7 +475,19 @@ function AppShell() {
   // 定时巡检：新建了巡检会话 → 刷新会话列表；点了巡检通知 → 打开那个会话
   // 新一轮开始：「最近活动」变了（发送时主进程 touch），刷新列表让会话时间跟上
   // 会话运行状态（历史列表的状态点）：所有事件都过一遍状态机，跨会话也能反映
-  useEffect(() => client.on((ev) => { noteSessionEvent(ev as { type?: string; sessionId?: string }) }), [])
+  // 后台生成的会话标题更新（分叉 / 拆分）→ 刷新列表让标题跟上
+  useEffect(() => client.on((ev) => {
+    noteSessionEvent(ev as { type?: string; sessionId?: string })
+    if (ev.type === 'agent:sessionTitle') void refreshSessions()
+  }), [])
+  // 系统截图确认后：主进程已把 PNG 写到本地，交给当前会话输入框走现有图片附件流程
+  useEffect(() => client.on((ev) => {
+    if (ev.type === 'screenshot:captured') attachPathsToChat([ev.path])
+    else if (ev.type === 'screenshot:text') {
+      if (ev.mode === 'attach') pushChatContext({ chips: [{ ctx: 'ocr', name: tr('截图文字'), text: ev.text }] })
+      else quoteToChat(ev.text)
+    }
+  }), [])
   // 设置在渲染层之外被改过（AI 的 set_app_setting、导入配置等）：重拉设置并热更新终端外观，
   // 否则字号 / 配色要重启才生效
   useEffect(() => client.on((ev) => {
@@ -435,12 +552,12 @@ function AppShell() {
         <div className="flex h-full shrink-0 overflow-hidden" style={{ width: chatWidth }}>
         <ActivityBar side="left">
           {/* 左侧活动栏分三组：① 文件与项目 ② 历史与记录 ③ 数据与工具；资源管理器 / 授权依赖当前会话，无会话时隐藏 */}
-          {/* ① 文件与项目：跟着当前会话的工作目录走 */}
+          {/* ① 文件与项目：项目分组（会话归组 + 共享记忆）；资源管理器跟着当前会话的工作目录走 */}
+          <ActBtn title={tr('项目：把会话归到一起共享记忆')} active={drawer === 'projects'} onClick={() => setDrawer((d) => (d === 'projects' ? null : 'projects'))}><FolderKanban className="h-4 w-4" /></ActBtn>
           {activeId && <ActBtn title={tr('资源管理器（会话工作目录）')} active={drawer === 'explorer'} onClick={() => setDrawer((d) => (d === 'explorer' ? null : 'explorer'))}><FolderTree className="h-4 w-4" /></ActBtn>}
           <ActBtn title={tr('Git：这个对话的工作目录（改动 / 分支 / 历史 / 储藏 / 同步）')} active={drawer === 'git'} onClick={() => void openGit()}><GitBranch className="h-4 w-4" /></ActBtn>
-          {/* ② 历史与记录：过程留痕（会话历史 / 权限与执行记录 / 长期记忆） */}
+          {/* ② 记录与记忆：过程留痕（权限与执行记录 / 长期记忆） */}
           <ActSep />
-          <ActBtn title={tr('历史会话')} active={drawer === 'history'} onClick={() => setDrawer((d) => (d === 'history' ? null : 'history'))}><History className="h-4 w-4" /></ActBtn>
           {activeId && <ActBtn title={tr('会话授权 / 执行记录')} active={drawer === 'auth'} onClick={() => setDrawer((d) => (d === 'auth' ? null : 'auth'))}><ShieldCheck className="h-4 w-4" /></ActBtn>}
           <ActBtn title={tr('记忆库（主机 / 分组 / 全局记忆卡）')} onClick={() => openMemory()}><BookMarked className="h-4 w-4" /></ActBtn>
           {/* ③ 数据与工具：跟「这个项目 / 这台机器」有关，但不依赖终端区停在哪 */}
@@ -460,12 +577,11 @@ function AppShell() {
             forkPreview={activeForkPreview}
             seedDigestFrom={activeDigestFrom}
             workDir={activeWorkDir}
-            onOpenGit={() => void openGit()}
             onPickWorkDir={pickWorkDir}
             onRename={(t) => renameSession(activeId, t)}
             onNew={() => { void newSession() }}
             onContinueSession={(title) => (activeId ? continueSession(activeId, title) : newSession(title).then((id) => (id ? { id, digest: '' } : undefined)))}
-            onOpenHistory={() => setDrawer((d) => (d === 'history' ? null : 'history'))}
+            onOpenHistory={() => setDrawer('projects')}
             onOpenSettings={() => setShowSettings(true)}
             onManageTemplates={() => openSettingsAt('templates')}
             onManageRunbooks={() => openSettingsAt('runbooks')}
@@ -480,20 +596,31 @@ function AppShell() {
         </div>
         {/* 侧边面板：内联占一列、贴左活动栏（order 让它排在对话前），不覆盖对话；收起时保留挂载。宽度统一 450（SessionDrawer 默认值） */}
         <SessionDrawer inline className="order-1" open={drawer !== null} onClose={() => setDrawer(null)}>
-            {(drawer === 'history' || drawerSeen.history) && (
-              <div className={drawer === 'history' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-                <HistoryDrawer
+            {(drawer === 'projects' || drawerSeen.projects) && (
+              <div className={drawer === 'projects' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+                <ProjectList
+                  projects={projects}
                   sessions={sessions}
                   activeId={activeId}
-                  onSelect={selectSession}
-                  onRename={renameSession}
-                  onDelete={(id, title) => setDelTarget({ id, title })}
-                  onClose={() => setDrawer(null)}
+                  activeProjectId={activeProjectId}
                   initialQuery={historyQuery}
+                  onSelect={(id) => void selectSession(id)}
+                  onSelectProject={(id) => { setActiveProjectId(id); setProjectOpen(projects.find((p) => p.id === id) ?? null) }}
+                  onNewSession={(pid) => { setActiveProjectId(pid); void newSession(undefined, pid) }}
+                  onNewUngrouped={() => { setActiveProjectId(''); void newSession(undefined, null) }}
+                  onNewProject={() => setProjectDialog({})}
+                  onEdit={(p) => setProjectDialog({ project: p })}
+                  onUpdate={(p, patch) => void updateProject(p, patch)}
+                  onDelete={(p) => setDelProject(p)}
+                  onMoveSession={(sid, pid) => void moveSession(sid, pid)}
+                  onDropSession={(sid, pid, ids) => void dropSession(sid, pid, ids)}
+                  onRename={(id, title) => void renameSession(id, title)}
+                  onDeleteSession={(id, title) => setDelTarget({ id, title })}
+                  onClose={() => setDrawer(null)}
                 />
               </div>
             )}
-            {/* 收起时保留挂载：同一会话再打开，搜索 / 滚动 / 选中都还在；切会话时 key 变化 → 按新目录重置 */}
+            {/* 收起时保留挂载：同一会话再打开，搜索 / 滚动 / 选中都还在；按目录重建（切会话但目录没变时不刷新） */}
             {(drawer === 'auth' || drawerSeen.auth) && (
               <div className={drawer === 'auth' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
                 <AuthDrawer key={activeId} onClose={() => setDrawer(null)} />
@@ -501,7 +628,9 @@ function AppShell() {
             )}
             {(drawer === 'git' || drawerSeen.git) && (
               <div className={drawer === 'git' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-                <GitDrawer key={activeId} term={leftGit.term} initialDir={leftGit.dir} onClose={() => setDrawer(null)} />
+                {/* initialDir 优先用当前会话的工作目录（同步值，切会话立刻生效）；leftGit.dir 是异步算的，只作兜底。
+                    key 用目录而不是会话 id：切到另一个同目录的会话不重挂载，也就不会重新扫 Git。 */}
+                <GitDrawer key={activeWorkDir || leftGit.dir || 'git'} term={leftGit.term} initialDir={activeWorkDir || leftGit.dir} onClose={() => setDrawer(null)} />
               </div>
             )}
             {(drawer === 'database' || drawerSeen.database) && (
@@ -511,7 +640,8 @@ function AppShell() {
             )}
             {(drawer === 'explorer' || drawerSeen.explorer) && (
               <div className={drawer === 'explorer' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-                <ExplorerDrawer key={`session:${activeId}`} scope="local" rootPath={explorerRoot} memKey={`session:${activeId}`} onUpload={setUploadPaths}
+                {/* 同上：key 跟根目录走，切到同目录会话不重挂载、不重新列目录 */}
+                <ExplorerDrawer key={`explorer:${explorerRoot ?? ''}`} scope="local" rootPath={explorerRoot} memKey={`session:${activeId}`} onUpload={setUploadPaths}
                   onOpenFile={(scope, path, edit) => { window.dispatchEvent(new CustomEvent('lingshell:open-file', { detail: { scope, path, edit } })) }}
                   onClose={() => setDrawer(null)} />
               </div>
@@ -560,6 +690,22 @@ function AppShell() {
           onConfirm={confirmDelete}
           onCancel={() => setDelTarget(null)}
         />
+        <ConfirmDialog
+          open={!!delProject}
+          title={tr('删除项目')}
+          message={tr('确定删除项目「{name}」？其下会话会变为「未归类」，会话本身和对话历史不会删除。', { name: delProject?.name ?? '' })}
+          onConfirm={() => void confirmDeleteProject()}
+          onCancel={() => setDelProject(null)}
+        />
+        {projectDialog && (
+          <ProjectDialog project={projectDialog.project} onClose={() => setProjectDialog(null)}
+            onSaved={() => { void refreshProjects(); void refreshSessions() }} />
+        )}
+        {projectOpen && (
+          <ProjectOverview project={projectOpen} sessions={sessions} onClose={() => setProjectOpen(null)}
+            onSelectSession={(id) => { setProjectOpen(null); void selectSession(id) }}
+            onNewSession={(pid) => { setProjectOpen(null); setActiveProjectId(pid); void newSession(undefined, pid) }} />
+        )}
         {uploadPaths && <UploadDialog localPaths={uploadPaths} onClose={() => setUploadPaths(null)} />}
         <TransferToast />
         <HostKeyDialogs />
@@ -583,7 +729,7 @@ function AppShell() {
             onOpenHelp={(t?: HelpTarget) => { setShowSettings(false); closeDashboard(); setHelp(t ?? true) }}
             onOpenHosts={fromPalette((tab: HostPanelTab, save?: boolean) => setHostPanel({ tab, save }))}
             onDrawer={fromPalette(setDrawer)} onNewSession={fromPalette(() => { void newSession() })}
-            onSearchHistory={fromPalette((q: string) => { setHistoryQuery(q); setDrawer('history') })} />
+            onSearchHistory={fromPalette((q: string) => { setHistoryQuery(q); setDrawer('projects') })} />
         )}
       </div>
     </div>

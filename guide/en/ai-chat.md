@@ -16,7 +16,9 @@ The left pane is the AI chat, the right pane is your terminals and hosts. The AI
 - **Context management**: long sessions are compacted automatically; hover the context ring in the bottom bar for used / window / auto-compaction threshold; you can also reset or fork a session.
 - **Thinking depth**: every model offers off / low / medium / high, default per profile and overridable per session; "Off" sends no thinking parameter.
 - **Usage details**: the four bottom-bar metrics (tok/s, cache rate, total tokens, context) each explain themselves on hover — this request, cache hit / miss, request count and cost, context usage.
-- **Attachments**: drag in screenshots, paste images or attach log files.
+- **Projects**: a project groups sessions as a management unit with a root folder and extra folders; each session keeps its own working folder while project memory and automatic progress are shared. The Projects panel supports history search, drag reorder, pin / archive.
+- **Attachments**: drag in screenshots, paste images or attach log files; image preview supports copy / download / annotate and Markdown renders local images; built-in system screenshot (region / active window / fullscreen / all displays stitched, delayed capture, annotation, OCR, export, pin on top, default Alt+Shift+A).
+- **Title bar**: click the branch tag to switch local branches, or click the session name to switch recent sessions in the same project.
 - **Skills / MCP / memory**: turn team conventions into Skills, wire external tools via MCP, save host facts as memory cards — the AI pulls them in when relevant.
 - **Context references**: `#` points the AI at a specific terminal, host, past session or file; `@` switches roles.
 - **`!` prefix**: a line starting with `!` runs directly in the current terminal, bypassing the AI.

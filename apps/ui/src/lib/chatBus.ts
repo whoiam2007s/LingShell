@@ -24,6 +24,30 @@ export function onChatContext(h: (p: ChatContextPush) => void): () => void {
   return () => window.removeEventListener(CTX_EVT, f)
 }
 
+// 会话列表的操作菜单 → 让 ChatPanel 对某个会话执行导出 / 打开流程图。
+// 目标不是当前会话时先排队：点菜单会先切会话，等 ChatPanel 拿到该会话的历史（切过去 / 回放完成）再消费。
+export type SessionAction = 'export-chat' | 'export-report' | 'export-html' | 'flow'
+export interface ChatSessionAction { sessionId: string; action: SessionAction }
+const SESSION_ACTION_EVT = 'lingshell:chat-session-action'
+let pendingAction: (ChatSessionAction & { at: number }) | null = null
+export function requestSessionAction(a: ChatSessionAction): void {
+  pendingAction = { ...a, at: Date.now() }
+  window.dispatchEvent(new CustomEvent<ChatSessionAction>(SESSION_ACTION_EVT, { detail: a }))
+}
+export function takePendingSessionAction(sessionId: string): ChatSessionAction | null {
+  if (pendingAction && Date.now() - pendingAction.at > 15_000) pendingAction = null
+  if (!pendingAction || pendingAction.sessionId !== sessionId) return null
+  const { sessionId: sid, action } = pendingAction
+  pendingAction = null
+  return { sessionId: sid, action }
+}
+export function clearPendingSessionAction(): void { pendingAction = null }
+export function onSessionAction(h: (a: ChatSessionAction) => void): () => void {
+  const f = (e: Event) => h((e as CustomEvent<ChatSessionAction>).detail)
+  window.addEventListener(SESSION_ACTION_EVT, f)
+  return () => window.removeEventListener(SESSION_ACTION_EVT, f)
+}
+
 // 对话里点击文件路径 → 让上层（ChatPanel）弹出文件预览（本地文件）
 const PATH_EVT = 'lingshell:open-path-preview'
 export function openPathPreview(path: string): void { window.dispatchEvent(new CustomEvent<string>(PATH_EVT, { detail: path })) }

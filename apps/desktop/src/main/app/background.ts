@@ -33,6 +33,7 @@ export interface BackgroundDeps {
   iconPath: string                               // 应用图标 .ico
   ballPage: { url: string } | { file: string }
   ballPreload: string
+  screenshot?: (opts: { mode: 'region' | 'window' | 'fullscreen' | 'all'; delaySec?: number }) => void
   log(level: 'info' | 'warn', message: string, data?: unknown): void
 }
 
@@ -136,6 +137,7 @@ export function registerBackground(d: BackgroundDeps) {
       case 'hideBall': configure({ ball: false }); return
       case 'lock': d.lock(); schedule(); return
       case 'opacity': configure({ ballOpacity: a.value }); return
+      case 'screenshot': d.screenshot?.({ mode: a.mode, ...(a.delaySec ? { delaySec: a.delaySec } : {}) }); return
       case 'quit': app.quit(); return
     }
   }

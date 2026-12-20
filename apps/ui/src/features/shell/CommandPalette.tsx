@@ -89,7 +89,7 @@ export function CommandPalette({ sessions, activeSessionId, onSelectSession, onO
   onOpenSettings: (tab: SettingsTab, focus?: { label: string; kind: 'row' | 'section'; section?: string }) => void
   onOpenHelp: (target?: HelpTarget) => void
   onOpenHosts: (tab: HostPanelTab, save?: boolean) => void
-  onDrawer: (d: 'history' | 'auth' | 'explorer') => void
+  onDrawer: (d: 'projects' | 'auth' | 'explorer') => void
   onNewSession: () => void
   onClose: () => void
 }) {
@@ -126,7 +126,7 @@ export function CommandPalette({ sessions, activeSessionId, onSelectSession, onO
     { id: 'act:newLocal', kind: 'action', title: tk('新建本地终端'), subtitle: withKey('tab.new'), keywords: 'terminal local', icon: MonitorDot, common: true, run: () => paletteSend({ type: 'newLocal' }) },
     { id: 'act:newSsh', kind: 'action', title: tk('新建 SSH 连接…'), keywords: 'ssh connect', icon: Plus, common: true, run: () => paletteSend({ type: 'newSsh' }) },
     { id: 'act:newSession', kind: 'action', title: tk('新建会话'), keywords: 'session chat', icon: Sparkles, common: true, run: onNewSession },
-    { id: 'act:history', kind: 'action', title: tk('打开历史会话列表'), keywords: 'history session', icon: History, run: () => onDrawer('history') },
+    { id: 'act:projects', kind: 'action', title: tk('打开项目列表'), keywords: 'history session projects 项目 会话', icon: History, run: () => onDrawer('projects') },   // i18n-ignore 搜索关键词
     { id: 'act:explorer', kind: 'action', title: tk('打开资源管理器'), subtitle: term ? tr('当前终端：{name}', { name: term.title }) : tk('本地文件'), keywords: 'explorer files', icon: FolderTree, common: true,
       run: () => term ? paletteSend({ type: 'termDrawer', drawer: 'explorer' }) : onDrawer('explorer') },
     { id: 'act:audit', kind: 'action', title: tk('打开执行记录'), subtitle: tk('会话授权 / AI 执行过的命令'), keywords: 'audit auth', icon: ShieldCheck, common: true, run: () => onDrawer('auth') },
@@ -218,7 +218,7 @@ export function CommandPalette({ sessions, activeSessionId, onSelectSession, onO
   // 跨会话全文检索：带上面板里打的词打开历史会话抽屉（对话内容 / 执行过的命令 / AI 结论）
   const { kind: filter, text } = parsePaletteQuery(query)
   // 兜底项：有搜索词时不参与打分，固定放在最后一组（否则它带着搜索词总排在真正匹配的结果前面）
-  const historyItem: Entry | undefined = onSearchHistory && { id: 'act:searchHistory', kind: 'action', title: tr('搜索历史会话内容'),
+  const historyItem: Entry | undefined = onSearchHistory && { id: 'act:searchHistory', kind: 'action', title: tk('搜索会话内容'),
     subtitle: text.trim() ? tr('在所有会话的对话、命令、AI 结论里全文检索「{q}」', { q: text.trim() }) : tr('在所有会话的对话、执行过的命令、AI 结论里全文检索'), keywords: `search history 搜索 历史 会话 内容 全文 上次${zh ? '' : ' 搜索历史会话内容'}`, icon: History, run: () => onSearchHistory(text.trim()) }   // i18n-ignore 搜索关键词
   if (historyItem && !text.trim()) items.push(historyItem)
 

@@ -12,12 +12,20 @@ export interface AttachIpcDeps {
   send(sessionId: string, prompt: string, attachments: TurnAttachment[]): Promise<void>
   readImage(id: string): Promise<string | null>
   openPath(p: string): Promise<string>   // electron shell.openPath：成功返回 ''，失败返回原因
+  copyImage(dataUrl: string): Promise<void>
+  saveImage(dataUrl: string, name: string): Promise<string | undefined>
   clipboardFiles?(): string[] | Promise<string[]>   // 系统剪贴板里复制的文件路径（粘贴兜底，Electron 45 起是异步）
 }
 
 const MEDIA = new Set<string>(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
 const MAX_PATHS = 50
 const MAX_CONTEXTS = 20
+/** 图片预览复制/下载：校验 data URL（限 50MB）后返回原串 */
+export function imageDataUrl(v: unknown): string {
+  if (typeof v !== 'string' || !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/.test(v)) throw new Error(tr('非法的图片数据'))
+  if (v.length > 70_000_000) throw new Error(tr('图片超过 10MB'))
+  return v
+}
 
 /** 校验并规整渲染层传来的附件表（非法的直接报错，不悄悄丢） */
 export function parseAttachments(v: unknown): TurnAttachment[] {
@@ -82,6 +90,13 @@ export function registerAttachments(d: AttachIpcDeps): void {
     if (!isAbsolute(path)) return tr('非法的路径')
     try { await stat(path) } catch { return tr('已不存在：{path}', { path }) }
     return (await d.openPath(path)) || null
+  })
+  // 图片预览：复制 / 下载。只接受 data:image 的 base64 数据，限 50MB
+  d.handle('attach:copyImage', async (_e, dataUrl) => {
+    d.copyImage(imageDataUrl(dataUrl))
+  })
+  d.handle('attach:saveImage', async (_e, dataUrl, name) => {
+    return d.saveImage(imageDataUrl(dataUrl), typeof name === 'string' ? name.slice(0, 200) : '')
   })
 }
 

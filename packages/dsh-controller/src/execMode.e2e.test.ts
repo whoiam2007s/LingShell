@@ -33,6 +33,13 @@ function fakeOpenAi(reqs: any[]): Server {
       res.writeHead(200, { 'content-type': 'text/event-stream' })
       const chunk = (delta: any, finish: string | null = null) =>
         res.write(`data: ${JSON.stringify({ id: 'c1', object: 'chat.completion.chunk', created: 1, model: body.model, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
+      // 标题生成是一次性调用：直接回短标题
+      if (JSON.stringify(body).includes('会话标题生成器')) {
+        chunk({ role: 'assistant', content: '接续标题' })
+        chunk({}, 'stop')
+        res.end('data: [DONE]\n\n')
+        return
+      }
       const msgs: any[] = body.messages ?? []
       let at = -1
       msgs.forEach((x, i) => { if (x.role === 'user' && /\[\[(write|exec):/.test(JSON.stringify(x.content))) at = i })
@@ -223,9 +230,16 @@ describe.skipIf(!hasZstd)('四档执行模式真机验收（真实控制器 + �
     const s = await newSession()
     await runTurn(s.id, '你好第一句')
     await runTurn(s.id, '你好第二句')
+    // 新会话要带上源会话的项目 / 目录 / Agent / 思考深度
+    store.set(s.id, { ...store.get(s.id)!, projectId: 'prj_keep', agentId: 'agent_keep', thinking: 'high' })
     const r = await ctrl.continueSession(s.id, { title: '接续测试' })
     expect(r.session.id).not.toBe(s.id)
-    expect(store.get(r.session.id)?.title).toBe('接续测试（接续）')   // 标题统一「原标题（接续）」
+    // 标题按最新摘要后台生成（不阻塞接续返回）：等它落盘再断言
+    for (let i = 0; i < 200 && store.get(r.session.id)?.title !== '接续标题'; i++) await new Promise((r) => setTimeout(r, 25))
+    expect(store.get(r.session.id)?.title).toBe('接续标题')
+    expect(store.get(r.session.id)).toMatchObject({
+      projectId: 'prj_keep', workDir: WORK, agentId: 'agent_keep', thinking: 'high',
+    })
     expect(r.digest).toBe('')                              // 摘要记在 meta 上，第一次发言时由主进程挂
     // 最近几轮改成 meta 上的只读展示（不再拷真事件：长会话里拷种子会被 dsh 拒收）
     const pv = store.get(r.session.id)?.forkPreview ?? []

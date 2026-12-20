@@ -6,6 +6,9 @@ export interface GitApi {
   git: {
     // 对话头部 tag 用：读某个本地目录当前的 Git 分支（不是仓库 / 读失败 → undefined）。主进程带 5 秒缓存
     branchOf(dir: string): Promise<string | undefined>
+    // 对话头部下拉：列出本地分支与当前分支；switchBranch 直接切换（失败抛错）
+    branches(dir: string): Promise<{ current?: string; branches: string[] }>
+    switchBranch(dir: string, branch: string): Promise<void>
     // Git 面板「周边 Git 项目」：向下 2 层 + 逐级向上到盘符根，只认 `.git` 存在（不跑 git 命令）；最多 1000 个目录
     scanRepos(dir: string): Promise<{ repos: GitRepoHit[]; truncated: boolean }>
     // 同上的远程版：走该 SSH 终端的通道跑 find（只向下 2 层，不向上到根；最多 100 条；超时 8 秒）

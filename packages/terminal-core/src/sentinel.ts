@@ -109,7 +109,7 @@ export class SentinelParser {
   result(): SentinelResult | null { return this.done }
 
   // 超时时取已捕获的部分输出（startMarker 之后，结束标记未到）
-  partial(): string { return this.started ? stripLeadingNewline(this.parts.join('')) : '' }
+  partial(): string { return !this.started ? '' : this.done ? this.done.output : stripLeadingNewline(this.parts.join('')) }
 
   // 结束标记所在 chunk 里标记行之后的文本（通常是 shell 提示符），需转发给 UI。
   // 优先在原始 chunk 里定位以保留颜色；标记跨 chunk 时退回剥过 ANSI 的剩余文本。
@@ -198,7 +198,7 @@ export class OscSentinelParser implements CaptureParser {
     }
   }
   result(): SentinelResult | null { return this.done }
-  partial(): string { return this.started ? stripAnsi(this.parts.join('')).replace(/\r\n?/g, '\n') : '' }
+  partial(): string { return !this.started ? '' : this.done ? this.done.output : stripAnsi(this.parts.join('')).replace(/\r\n?/g, '\n') }
   // 原样显示模式下 tail 不会再转发（输出已经原样到了 UI），这里只给接口兜底
   tail(rawChunk: string): string {
     const m = this.endRe.exec(stripAnsi(rawChunk))

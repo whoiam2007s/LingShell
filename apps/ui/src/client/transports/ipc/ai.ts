@@ -4,7 +4,7 @@ import type { AppClient, AiApi, ApprovalAnswer, AuditEntry, AuthLevel, McpServer
 export function createAiIpc(): AiApi {
   return {
     agent: {
-      createSession: (opts?: { title?: string }) => window.electronAPI.invoke('agent:createSession', opts) as Promise<SessionInfo>,
+      createSession: (opts?: { title?: string; workDir?: string; projectId?: string }) => window.electronAPI.invoke('agent:createSession', opts) as Promise<SessionInfo>,
       listSessions: () => window.electronAPI.invoke('agent:listSessions') as Promise<SessionInfo[]>,
       sendTurn: (sessionId: string, prompt: string) => window.electronAPI.invoke('agent:sendTurn', sessionId, prompt) as Promise<void>,
       steer: (sessionId: string, prompt: string, atts?: unknown[]) => window.electronAPI.invoke('agent:steer', sessionId, prompt, atts) as Promise<string>,
@@ -16,6 +16,8 @@ export function createAiIpc(): AiApi {
       reconnectSession: (id: string) => window.electronAPI.invoke('agent:reconnectSession', id) as Promise<SessionInfo>,
       deleteSession: (id: string) => window.electronAPI.invoke('agent:deleteSession', id) as Promise<void>,
       renameSession: (id: string, title: string) => window.electronAPI.invoke('agent:renameSession', id, title) as Promise<void>,
+      autoTitle: (id: string, text: string) => window.electronAPI.invoke('agent:autoTitle', id, text) as Promise<string | undefined>,
+      reorderSessions: (projectId: string | null, orderedIds: string[]) => window.electronAPI.invoke('agent:reorderSessions', projectId, orderedIds) as Promise<void>,
       search: (query: string) => window.electronAPI.invoke('agent:search', query) as Promise<{ sessionId: string; snippet: string }[]>,
       setWorkDir: (id: string, workDir: string) => window.electronAPI.invoke('agent:setWorkDir', id, workDir) as Promise<void>,
       resetContext: (id: string, seed?: string) => window.electronAPI.invoke('agent:resetContext', id, seed) as Promise<void>,
@@ -103,6 +105,8 @@ export function createAiIpc(): AiApi {
       send: (sid, prompt, atts) => window.electronAPI.invoke('attach:send', sid, prompt, atts) as Promise<void>,
       image: (id) => window.electronAPI.invoke('attach:image', id) as Promise<string | null>,
       open: (p) => window.electronAPI.invoke('attach:open', p) as Promise<string | null>,
+      copyImage: (dataUrl) => window.electronAPI.invoke('attach:copyImage', dataUrl) as Promise<void>,
+      saveImage: (dataUrl, name) => window.electronAPI.invoke('attach:saveImage', dataUrl, name) as Promise<string | undefined>,
     },
     turnChanges: {
       list: (sid) => window.electronAPI.invoke('turnChanges:list', sid) as ReturnType<AppClient['turnChanges']['list']>,

@@ -9,6 +9,7 @@ import { registerIntegrationsIpc } from './integrations/index.js'
 import { registerMobileIpc } from './mobile/index.js'
 import { registerAppIpc } from './app/index.js'
 import { registerTerminalIpc } from './terminal/index.js'
+import { registerProjectIpc } from './projects/index.js'
 
 // 组合根：先建共享服务（应用锁门禁在其中最先装上），再按顺序挂各领域；窗口关闭 / 退出时的收尾在最后，顺序同改造前
 // registerIpc 必须保持同步执行：中间不 await，各领域 register 也不同步发起网络连接。否则主机指纹策略
@@ -30,6 +31,7 @@ export function registerIpc(win: BrowserWindow) {
   win.on('closed', () => mobile.stop())
   const { idleTimer, lockNow } = registerAppIpc(ctx, { watchdogs })
   const { hostStats } = registerTerminalIpc(ctx, { externalEdit, ports })
+  registerProjectIpc(ctx, { controller })
 
   win.on('closed', () => { certs.stop(); dbReg.stop(); clearInterval(idleTimer); hostStats.stop(); dashboard.stop(); powerMonitor.off('lock-screen', lockNow); powerMonitor.off('suspend', lockNow); inspection.stop(); void controller.stopAll(); void mcp.close(); api.stop(); forwards.stopAll() })
   // 退出前等录像流 / 会话日志写完再退（否则缓冲里最后一段会丢）；第二次进来已无打开的，直接放行
