@@ -217,7 +217,7 @@ interface Live {
 export const MAX_LIVE_SESSIONS = 5
 
 // 单会话模型步数硬上限：超过后禁止在旧会话继续发送/重新生成，必须拆分新对话
-export const SESSION_STEP_LIMIT = 1000
+export const SESSION_STEP_LIMIT = 3000
 const stepLimitError = () => new Error(tr('本会话已超过 {limit} 步上限，请拆分新对话后继续', { limit: SESSION_STEP_LIMIT }))
 
 export class DshController {

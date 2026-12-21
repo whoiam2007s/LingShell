@@ -26,16 +26,9 @@ describe('SidePanel 内联模式', () => {
     expect(container.querySelector('[data-body="1"]')).not.toBeNull()
   })
 
-  it('Esc 关闭（唯一的键盘关闭途径）', () => {
+  it('按 Esc 不关闭侧边面板（左右抽屉已取消 Esc 快捷键）', () => {
     const onClose = vi.fn()
     render(<SidePanel open onClose={onClose} side="right" inline><div /></SidePanel>)
-    fireEvent.keyDown(window, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(1)
-  })
-
-  it('收起状态下按 Esc 不触发关闭', () => {
-    const onClose = vi.fn()
-    render(<SidePanel open={false} onClose={onClose} side="right" inline><div /></SidePanel>)
     fireEvent.keyDown(window, { key: 'Escape' })
     expect(onClose).not.toHaveBeenCalled()
   })

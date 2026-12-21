@@ -344,7 +344,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
     return lines
   }, [text, big, decoOff, showWs, showInv, suspects, trails, matches, curIdx])
 
-  // 捕获阶段拦 Ctrl+S / Ctrl+F / Ctrl+H / Ctrl+G / F3 / Esc：抢在抽屉的 Esc 关闭（window 冒泡监听）和终端之前
+  // 捕获阶段拦 Ctrl+S / Ctrl+F / Ctrl+H / Ctrl+G / F3 / Esc：抢在终端和上层 window 监听之前
   const keys = useRef({ requestSave, requestClose, diff, ask, openFind, find, gotoLine, goMatch, syntaxWarn })
   keys.current = { requestSave, requestClose, diff, ask, openFind, find, gotoLine, goMatch, syntaxWarn }
   // 面板收起（切回终端）时不能抢 Ctrl+S / Ctrl+F / Esc——编辑器仍挂载着保留未保存内容

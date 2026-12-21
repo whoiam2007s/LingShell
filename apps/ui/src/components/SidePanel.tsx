@@ -88,12 +88,7 @@ export function SidePanel({ open, onClose, side, widthClass, widthKey, inline, c
     return () => ro.disconnect()
   }, [inline])
 
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  // 注意：侧边面板故意不监听 Esc 关闭（左右抽屉取消 Esc 快捷键；Esc 留给终端和各弹窗/菜单自己用）
 
   // 窗口变小后，记住的宽度可能超上限，重新夹一次
   useEffect(() => {

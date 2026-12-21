@@ -341,7 +341,7 @@ export function ExplorerDrawer({ scope: scope0, rootPath, hostKey, prod, termCwd
     if ((ev.ctrlKey || ev.metaKey) && ev.code === 'KeyA') { ev.preventDefault(); setSel(new Set(order)); return }
     if ((ev.ctrlKey || ev.metaKey) && (ev.code === 'KeyC' || ev.code === 'KeyX') && sel.size) { ev.preventDefault(); toClip(ev.code === 'KeyC' ? 'copy' : 'move', [...sel]); return }
     if ((ev.ctrlKey || ev.metaKey) && ev.code === 'KeyV' && clip) { ev.preventDefault(); askPaste(newTarget()); return }
-    // Esc 在这里有用途时不再往外传（抽屉自己也监听 Esc 关闭）
+    // Esc 在这里有用途时不再往外传（免得触发上层弹窗 / 菜单）
     if (k === 'Escape' && cutSet.size) { ev.stopPropagation(); setClip(null); setNote(''); return }
     if (k === 'Delete' && sel.size) { askDelete([...sel]); return }
     const sone = sel.size === 1 ? byPath.get([...sel][0]) : undefined
