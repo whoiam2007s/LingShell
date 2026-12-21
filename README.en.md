@@ -38,7 +38,7 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 - Git panel: diff, stage / commit, branch / merge / rebase / stash / blame, AI commit messages.
 - Error location (`file:line` / VS Code Remote), config explanation, API debugger (SSE / streaming / file download), local/remote Docker and K8s.
 - Split panes, broadcast input, pinned/colored/renamed tabs, tmux session persistence, command success/failure marks, history, completion, quick commands, composer, keyword highlighting and alerts.
-- **Projects**: group sessions working on the same thing; a project records a root folder and extra folders (display only), each session keeps its own working folder, and what is shared is project memory and automatic progress. The Projects panel supports history search, drag reorder, pin / archive.
+- **Projects**: group sessions working on the same thing; a project records a root folder and extra folders (display only), each session keeps its own working folder, and what is shared is project memory and automatic progress. The Projects panel filters by project name / session title and supports drag reorder, pin / archive.
 - **Chat & screenshots**: click the branch tag in the title bar to switch local branches, click the session name to switch recent sessions in the same project; built-in system screenshot (region / active window / fullscreen / all displays stitched, delayed capture, annotation, OCR, export, pin on top, default Alt+Shift+A); image preview supports copy / download / annotate and Markdown renders local images.
 - Attachments/images, Skills, MCP, memory base, cross-host questions, host dashboard.
 

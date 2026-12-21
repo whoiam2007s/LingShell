@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Database, Pencil, Play, Plus, Trash2, XCircle } from 'lucide-react'
 import {
-  DB_KIND_LABEL, DB_LONG_SEC, DB_VIEWS, dbKillSql, tr,
+  DB_KIND_LABEL, DB_LONG_SEC, DB_VIEWS, dbKillSql, defaultDbOf, tr,
   type DbConn, type DbDatabase, type DbTable, type DbView, type DbViewResult, type HostSummary, type SlowDigest,
 } from '@lingshell/shared'
 import { client } from '../../client/index.js'
@@ -84,7 +84,7 @@ export function DatabaseDrawer({ hostKey, onClose }: { hostKey: string; onClose:
   const ver = version.replace(/^PostgreSQL\s+/, '').split(/\s+on\s+|,|\s\(/)[0]   // PG 的 version() 很长，只留版本号
   const note = (t: string) => { setFlash(t); setTimeout(() => setFlash((x) => (x === t ? '' : x)), 2500) }
   // 当前用的库：手动切过的 > 连接里配的（Redis 没配就是 0 号库）
-  const curDb = db || conn?.database || (conn?.kind === 'redis' ? '0' : conn?.kind === 'mongo' ? 'test' : '')
+  const curDb = db || (conn ? defaultDbOf(conn.kind, conn.database) : '')
 
   // 切连接 / 改了连接：回到该类型的第一个页签，查版本、库列表，恢复上次切到的库
   const connKey = conn ? JSON.stringify(conn) : ''

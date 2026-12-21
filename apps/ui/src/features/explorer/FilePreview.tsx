@@ -56,7 +56,7 @@ function MarkdownImage({ src, alt, title, scope, basePath }: { src?: string; alt
 // 资源管理器里的文件预览（双击 / 右键「预览」）：图片用 ImageViewer（缩放 / 拖拽）、Markdown 渲染、CSV / TSV 表格、PDF 用内置查看器（iframe），
 // 超过 20MB 或读不了的提示下载 / 用系统程序打开。弹窗只能按 × / Esc 关
 /** 预览正文（不带弹窗外壳）：统一弹窗的查看模式直接用它 */
-export function PreviewBody({ scope, path, text }: { scope: FsScope; path: string; text?: string }) {
+export function PreviewBody({ scope, path, text, reload = 0 }: { scope: FsScope; path: string; text?: string; reload?: number }) {
   const [data, setData] = useState<PreviewData>()
   const [err, setErr] = useState('')
   // 应用内看不了（太大 / 解码失败 / 类型不支持）时：直接交给系统默认程序，不再卡在报错页
@@ -67,6 +67,7 @@ export function PreviewBody({ scope, path, text }: { scope: FsScope; path: strin
     : /\.(md|markdown)$/i.test(path) ? 'markdown' : /\.tsv$/i.test(path) ? 'tsv' : /\.csv$/i.test(path) ? 'csv' : undefined
   useEffect(() => {
     if (textKind) return
+    setErr('')
     client.preview.read(scope, path).then(setData).catch((e) => {
       const msg = errMsg(e)
       if (!triedExternal.current) {
@@ -76,7 +77,7 @@ export function PreviewBody({ scope, path, text }: { scope: FsScope; path: strin
       }
       setErr(msg)
     })
-  }, [scope, path, textKind])
+  }, [scope, path, textKind, reload])
   const mdRef = useRef<HTMLDivElement>(null)
   // react-markdown 不生成标题 id：补上，`[文字](#标题)` 才跳得到
   useEffect(() => {

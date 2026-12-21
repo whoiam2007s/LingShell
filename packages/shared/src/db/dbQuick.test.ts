@@ -3,7 +3,7 @@ import {
   DB_END, dbAuditCommand, dbCommand, dbErrorText, dbKillSql, explainInput, explainPrompt, explainText, parseBigkeys, parseDbTable, parseRedisInfo,
   parseRedisReply, redisSlowlogTable, sanitizeDbConn, sanitizeDbConns, slowlogTailCommand, splitDbOutput, tableToKv, type DbConn,
   DB_OUT_LIMIT, DB_TRUNC, queryInput, parseCsvTable, withDatabase, redisKeyspace, schemaTableSql, schemaTablesSql, pgDdl,
-  parseRedisClients, redisPreviewTable, redisKeyCmds, redisErrorOf, isRedisKey, tableToText, guessTableName,
+  parseRedisClients, redisPreviewTable, redisKeyCmds, redisErrorOf, isRedisKey, tableToText, guessTableName, defaultDbOf,
 } from './dbQuick.js'
 
 const my: DbConn = { id: 'c1', name: '订单库', hostKey: 'h1', kind: 'mysql', via: 'client', host: '127.0.0.1', port: 3306, user: 'root', database: 'shop', secret: 'mysql-root' }
@@ -171,6 +171,12 @@ describe('输出截断 / 即席查询 / 切库 / 结构', () => {
     expect(parseCsvTable('')).toEqual({ columns: [], rows: [] })
   })
   it('切库：校验库名；Redis 只收序号', () => {
+    // 默认库：SQLite 只有 main（不显示「未选库」），Redis 0 号库、Mongo test
+    expect(defaultDbOf('sqlite', undefined)).toBe('main')
+    expect(defaultDbOf('mysql', undefined)).toBe('')
+    expect(defaultDbOf('mysql', 'shop')).toBe('shop')
+    expect(defaultDbOf('redis', undefined)).toBe('0')
+    expect(defaultDbOf('mongo', undefined)).toBe('test')
     expect(withDatabase(my, 'crm').database).toBe('crm')
     expect(withDatabase(my, '')).toBe(my)
     expect(() => withDatabase(my, "a';drop")).toThrow(/库名/)

@@ -384,4 +384,6 @@ export const files: Record<string, string> = {
   '关闭后本次编辑的内容会丢失。': 'Your edits will be lost when you close.',
   '继续编辑': 'Keep editing',
   '放弃并关闭': 'Discard and close',
+  '刷新（重新读取磁盘上的最新内容）': 'Refresh (reload latest content from disk)',
+  '刷新会丢弃本次未保存的改动。': 'Refreshing will discard your unsaved edits.',
 }

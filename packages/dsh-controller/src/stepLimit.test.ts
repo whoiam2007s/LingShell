@@ -6,10 +6,10 @@ import type { AgentEvent } from '@lingshell/shared'
 const hasZstd = typeof (zlib as Record<string, unknown>).zstdCompressSync === 'function'
 const load = () => import('./DshController.js')
 
-describe.skipIf(!hasZstd)('会话步数硬上限（1000 步）', () => {
-  it('超过 1000 步才通知一次，并暴露当前步数/上限/摘要', async () => {
+describe.skipIf(!hasZstd)('会话步数硬上限（3000 步）', () => {
+  it('超过 3000 步才通知一次，并暴露当前步数/上限/摘要', async () => {
     const { DshController, SESSION_STEP_LIMIT } = await load()
-    expect(SESSION_STEP_LIMIT).toBe(1000)
+    expect(SESSION_STEP_LIMIT).toBe(3000)
     const ctrl = new DshController({} as never)
     const events: AgentEvent[] = []
     ctrl.onEvent((e) => events.push(e))
@@ -32,7 +32,7 @@ describe.skipIf(!hasZstd)('会话步数硬上限（1000 步）', () => {
     expect(events.filter((e) => e.type === 'agent:stepLimit')).toHaveLength(1)
   })
 
-  it('超过 1000 步后拒绝继续发送，1000 步仍允许', async () => {
+  it('超过 3000 步后拒绝继续发送，3000 步仍允许', async () => {
     const { DshController, SESSION_STEP_LIMIT } = await load()
     const ctrl = new DshController({} as never)
     const sent: unknown[] = []
@@ -56,7 +56,7 @@ describe.skipIf(!hasZstd)('会话步数硬上限（1000 步）', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('超过 1000 步后禁止原地重新生成（必须拆分新会话）', async () => {
+  it('超过 3000 步后禁止原地重新生成（必须拆分新会话）', async () => {
     const { DshController, SESSION_STEP_LIMIT } = await load()
     const meta = { id: 's2', title: '旧会话', threadId: 's2', createdAt: '', lastActiveAt: '', dshId: 'd2' }
     const ctrl = new DshController({

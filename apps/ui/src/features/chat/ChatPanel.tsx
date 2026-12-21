@@ -694,7 +694,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
     if (cmd !== null) { void runBang(cmd); return }   // `!命令`：不发给 AI，在当前终端执行
     if (!input.trim() && !skill && !projectSkill && !att.items.length) return
     if (att.outgoing() === null) return   // 有图片但当前模型不支持：已提示，保留输入
-    // 超过 1000 步：旧会话不能再继续，必须拆分新对话
+    // 超过步数上限（SESSION_STEP_LIMIT）：旧会话不能再继续，必须拆分新对话
     if (stepLimit) { askForcedSplit(); return }
     // 发送前才问：主进程是在压缩完成时记下的建议，那时会话正在跑、弹了也开不了
     const ask = takeResetSuggestion()
@@ -1169,7 +1169,7 @@ function ContextBanner({ state, onDismiss }: { state: ContextState; onDismiss: (
 // 建议开新会话：会话已跑了很多步且压缩过——检查点越叠越多，细节会逐步丢失。
 // 新会话由主进程带着「最近一次压缩的摘要 + 最近保留的原文」建出来（同「从这里分叉」的种子机制），
 // 旧对话原样留在历史记录里，用户这条消息直接在新会话里发出。
-function ContextResetDialog({ steps, compactions, busy, forced, limit = 1000, onReset, onCancel }: {
+function ContextResetDialog({ steps, compactions, busy, forced, limit = 3000, onReset, onCancel }: {
   steps: number
   compactions: number
   busy: boolean

@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { X, Save, Sparkles, Search, Pilcrow, ScanEye, WrapText, Eraser, ChevronUp, ChevronDown, CaseSensitive, WholeWord, Replace, ReplaceAll, AlertTriangle, Pencil, ExternalLink, FileDiff } from 'lucide-react'
+import { X, Save, Sparkles, Search, Pilcrow, ScanEye, WrapText, Eraser, ChevronUp, ChevronDown, CaseSensitive, WholeWord, Replace, ReplaceAll, AlertTriangle, Pencil, ExternalLink, FileDiff, RefreshCw } from 'lucide-react'
 import { configKind, syntaxLangOf, highlightText, HIGHLIGHT_MAX, SUDO_NEED_PW, tk, tr, type ExplainItem, type FsScope, type TokKind } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { DiffView } from '../../components/DiffView.js'
@@ -69,7 +69,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
   const [err, setErr] = useState<string>()
   const [note, setNote] = useState('')
   const [diff, setDiff] = useState<string>()       // 非 undefined = 显示保存确认
-  const [ask, setAsk] = useState<'close' | 'view' | null>(null)   // 有未保存改动时的确认：关窗 or 切回查看
+  const [ask, setAsk] = useState<'close' | 'view' | 'refresh' | null>(null)   // 有未保存改动时的确认：关窗 / 切回查看 / 刷新
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState(false)
   const [syntaxWarn, setSyntaxWarn] = useState<SyntaxProblem>()
@@ -121,6 +121,23 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
         setLoadErr(msg)
       })
   }, [sudo, retry, binaryView])
+
+  // ── 刷新：重新读磁盘上的最新内容（查看 / 编辑模式都生效；图片 / PDF 由预览器按 nonce 重读字节） ──
+  const [nonce, setNonce] = useState(0)
+  const reload = () => {
+    setErr(undefined); setNote(''); setSaved(false); setSyntaxWarn(undefined); setDiff(undefined); setExtOpened(false); setLoadErr(undefined)
+    externalTried.current = false
+    setNonce((n) => n + 1)
+    if (binaryView) return
+    client.fs.readText(scope, path)
+      .then((t) => { setBase(t); setText(normalizeEolText(t)) })
+      .catch((e: unknown) => setErr(fmtErr(e)))
+  }
+  const requestRefresh = () => {
+    if (busy) return
+    if (dirty) { setAsk('refresh'); return }   // 编辑中有未保存改动：先确认
+    reload()
+  }
 
   // ── 保存 ──
   const requestSave = (force = false) => {
@@ -344,7 +361,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
     return lines
   }, [text, big, decoOff, showWs, showInv, suspects, trails, matches, curIdx])
 
-  // 捕获阶段拦 Ctrl+S / Ctrl+F / Ctrl+H / Ctrl+G / F3 / Esc：抢在抽屉的 Esc 关闭（window 冒泡监听）和终端之前
+  // 捕获阶段拦 Ctrl+S / Ctrl+F / Ctrl+H / Ctrl+G / F3 / Esc：抢在终端和上层 window 监听之前
   const keys = useRef({ requestSave, requestClose, diff, ask, openFind, find, gotoLine, goMatch, syntaxWarn })
   keys.current = { requestSave, requestClose, diff, ask, openFind, find, gotoLine, goMatch, syntaxWarn }
   // 面板收起（切回终端）时不能抢 Ctrl+S / Ctrl+F / Esc——编辑器仍挂载着保留未保存内容
@@ -412,7 +429,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
             : <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-[var(--color-text-primary)]" title={path}>{dirty ? '● ' : ''}{path}</span>}
           {!panel && sudo && <span title={tr('以 root 身份读写（sudo）')} className="shrink-0 rounded bg-[var(--color-danger)] px-1.5 text-[10px] font-semibold leading-[18px] text-[var(--color-on-danger)]">sudo</span>}
           {!panel && saved && !dirty && <span className="shrink-0 text-[11px] text-[var(--color-success)]">{tr('已保存（人工编辑不备份，不能一键还原）')}</span>}
-          {/* 顺序：保存 → 编辑/查看 → diff → 查看辅助（查找 / 空白 / 不可见 / 换行 / 清理）→ 解释 → 系统打开 → 关闭 */}
+          {/* 顺序：保存 → 编辑/查看 → diff → 查看辅助（查找 / 空白 / 不可见 / 换行 / 清理）→ 解释 → 刷新 → 系统打开 → 关闭 */}
           {!readOnly && (panel
             ? <button data-ed-save onClick={() => requestSave()} disabled={!dirty || busy} title={tr('保存（Ctrl+S）')} className={`${tool(dirty)} disabled:opacity-30`}><Save className="h-3.5 w-3.5" /></button>
             : <button data-ed-save onClick={() => requestSave()} disabled={!dirty || busy} title={tr('保存（Ctrl+S）')}
@@ -432,6 +449,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
             <button data-explain-toggle onClick={() => { setExplain((v) => !v); setHl(undefined) }} title={tr('AI 逐段解释这个配置文件并提示风险（按内容缓存）')}
               className={`${btn} ml-1 flex items-center gap-1 border ${explain ? 'border-[var(--color-accent)] bg-[var(--color-accent-bg)] text-[var(--color-accent)]' : 'border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}><Sparkles className="h-3.5 w-3.5" />{!panel && tr('解释')}</button>
           )}
+          <button data-ed-refresh onClick={requestRefresh} disabled={busy} title={tr('刷新（重新读取磁盘上的最新内容）')} className={`${tool(false)} disabled:opacity-30`}><RefreshCw className="h-3.5 w-3.5" /></button>
           <button data-ed-external onClick={openExternal} title={tr('用系统默认软件打开')} className={tool(false)}><ExternalLink className="h-3.5 w-3.5" /></button>
           <button onClick={requestClose} title={tr('关闭（Esc）')} className={`flex h-6 w-6 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] ${panel ? 'mt-1 border-t border-[var(--color-border-subtle)] pt-1' : ''}`}><X className="h-3.5 w-3.5" /></button>
     </div>
@@ -507,7 +525,7 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
         {readOnly && PREVIEWABLE.test(path) && !loadErr ? (
           // 查看模式优先走预览器：md / csv 把已经读好的正文传下去（切编辑还要用），不再重复读一次；
           // 图片 / PDF 没读文本，由预览器自己读字节
-          <PreviewBody scope={scope} path={path} text={binaryView ? undefined : text} />
+          <PreviewBody scope={scope} path={path} text={binaryView ? undefined : text} reload={nonce} />
         ) : extOpened ? (
           <div data-editor-external className="p-5 text-[12.5px] text-[var(--color-text-muted)]">{tr('这个文件不能在应用内预览，已用系统默认程序打开')}</div>
         ) : loadErr ? (
@@ -566,12 +584,12 @@ export function FileEditor({ scope, path, onClose, onSudo, onNeedPw, retry = 0, 
           <div className="absolute inset-0 z-10 flex items-center justify-center bg-black/50">
             <div className="w-[380px] rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] p-5 shadow-2xl">
               <div className="mb-2 text-[14px] font-semibold text-[var(--color-text-primary)]">{tr('有未保存的改动')}</div>
-              <p className="mb-4 text-[12.5px] text-[var(--color-text-secondary)]">{ask === 'close' ? tr('关闭后本次编辑的内容会丢失。') : tr('切回查看前，本次编辑的内容需要处理。')}</p>
+              <p className="mb-4 text-[12.5px] text-[var(--color-text-secondary)]">{ask === 'close' ? tr('关闭后本次编辑的内容会丢失。') : ask === 'view' ? tr('切回查看前，本次编辑的内容需要处理。') : tr('刷新会丢弃本次未保存的改动。')}</p>
               <div className="flex justify-end gap-2">
                 <button onClick={() => setAsk(null)} autoFocus className={`${btn} border border-[var(--color-border-default)] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]`}>{tr('取消')}</button>
-                <button onClick={() => { const a = ask; setAsk(null); discard(); if (a === 'close') onClose(); else goView() }}
+                <button onClick={() => { const a = ask; setAsk(null); discard(); if (a === 'close') onClose(); else if (a === 'view') goView(); else reload() }}
                   className={`${btn} border border-[var(--color-danger)] text-[var(--color-danger)] hover:bg-[color:color-mix(in_srgb,var(--color-danger)_12%,transparent)]`}>{tr('不保存')}</button>
-                <button onClick={() => { const a = ask; confirmSave(() => { setAsk(null); if (a === 'close') onClose(); else goView() }) }}
+                <button onClick={() => { const a = ask; confirmSave(() => { setAsk(null); if (a === 'close') onClose(); else if (a === 'view') goView(); else reload() }) }}
                   className={`${btn} border border-transparent bg-[var(--color-accent)] font-medium text-[var(--color-bg-base)] hover:opacity-90`}>{tr('保存并继续')}</button>
               </div>
             </div>
