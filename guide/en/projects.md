@@ -12,7 +12,7 @@ A project is a management unit that groups sessions working on the same thing �
 - **New session** inside a project uses that project's root folder by default; sessions created outside projects are ungrouped. A session can still change its own working folder independently of the project folders.
 - Use **⋯ → Move to project…** on a session row, or drag it to another project / **Ungrouped**: only the membership changes, never the working folder. Sessions can be reordered within a group by dragging.
 - The project overview shows the root / related folders (unavailable ones are marked), session count, memory card count, recent progress and the project rules file.
-- The search box at the top searches sessions by title, chat content and commands that were run; from a hit you can click **Ask AI: how did we fix this last time?** to send the top matching snippets to the current chat.
+- The search box at the top filters projects and sessions by project name or session title (chat content and commands are not searched).
 
 ## Project memory
 
