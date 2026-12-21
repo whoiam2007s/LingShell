@@ -451,6 +451,10 @@ export function parseRedisClients(text: string): DbTable {
 /** 表名、库名、schema 名：不含引号 / 反引号 / 反斜杠 / 控制字符（拼进 SQL 时再加引号） */
 // eslint-disable-next-line no-control-regex -- 就是要拒绝控制字符
 export const isDbIdent = (v: unknown): v is string => typeof v === 'string' && /^[^\x00-\x1f\x7f`'"\\]{1,64}$/.test(v)
+/** 当前库的默认值：连接里配了就用它；Redis 默认 0 号库、MongoDB 默认 test、SQLite 只有 main */
+export function defaultDbOf(kind: DbKind, database?: string): string {
+  return database || (kind === 'redis' ? '0' : kind === 'mongo' ? 'test' : kind === 'sqlite' ? 'main' : '')
+}
 /** 「库」覆盖：MySQL / PG 库名、Redis 库序号；空 = 用连接里配的 */
 export function withDatabase(c: DbConn, db: unknown): DbConn {
   if (db === undefined || db === null || db === '') return c

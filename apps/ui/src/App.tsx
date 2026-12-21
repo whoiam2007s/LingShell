@@ -51,7 +51,7 @@ import { getActiveTerminal } from './lib/activeTerminal.js'
 import { RUNBOOK_VIEW_EVENT } from './features/runbooks/index.js'
 import { COMPLIANCE_BATCH_EVENT } from './features/hostcheck/index.js'
 import { TrayBridge } from './features/shell/index.js'
-import { OnboardingGuide, ONBOARDING_VERSION } from './features/onboarding/index.js'
+import { OnboardingGuide, ONBOARDING_VERSION, guideDrawerClose, guideDrawerStep, type GuideDrawer } from './features/onboarding/index.js'
 import { ProjectList, ProjectDialog, ProjectOverview } from './features/projects/index.js'
 import { FolderKanban } from 'lucide-react'
 
@@ -94,26 +94,21 @@ function AppShell() {
   useEffect(() => {
     if (drawer && !drawerSeen[drawer]) setDrawerSeen((m) => ({ ...m, [drawer]: true }))
   }, [drawer, drawerSeen])
-  // 引导步骤「项目」会先展开项目面板：记住进该项目步骤前的抽屉，离开 / 关闭引导时还原
-  const guideDrawerRef = useRef<'auth' | 'explorer' | 'git' | 'database' | 'projects' | null | undefined>(undefined)
+  // 引导步骤「项目」会先展开项目面板：记住进该项目步骤前的抽屉，离开 / 关闭引导时还原（迁移见 guideDrawer.ts）
+  const guideDrawerRef = useRef<GuideDrawer | undefined>(undefined)
+  const drawerRef = useRef<GuideDrawer>(drawer)
+  drawerRef.current = drawer
   const onOnboardingStep = useCallback((step: { id: string }) => {
-    if (step.id === 'projects') {
-      setDrawer((d) => {
-        if (d !== 'projects') guideDrawerRef.current = d
-        return 'projects'
-      })
-    } else if (guideDrawerRef.current !== undefined) {
-      const prev = guideDrawerRef.current
-      guideDrawerRef.current = undefined
-      setDrawer(prev)
-    }
+    const r = guideDrawerStep(drawerRef.current, guideDrawerRef.current, step.id)
+    guideDrawerRef.current = r.saved
+    drawerRef.current = r.drawer
+    setDrawer(r.drawer)
   }, [])
   const closeOnboarding = useCallback(() => {
-    if (guideDrawerRef.current !== undefined) {
-      const prev = guideDrawerRef.current
-      guideDrawerRef.current = undefined
-      setDrawer(prev)
-    }
+    const r = guideDrawerClose(drawerRef.current, guideDrawerRef.current)
+    guideDrawerRef.current = r.saved
+    drawerRef.current = r.drawer
+    setDrawer(r.drawer)
     setOnboarding(false)
   }, [])
   // 左边活动栏的 Git 抽屉：进去时带哪个终端 + 起始目录（本地终端默认用对话工作目录）

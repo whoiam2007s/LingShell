@@ -22,7 +22,6 @@ const INLINE_MIN_CONTENT = 360
 export const inlineMaxWidth = (pw: number) =>
   Math.max(MIN_W, Math.min(Math.floor(pw * INLINE_MAX_RATIO), Math.max(MIN_W, Math.floor(pw - INLINE_MIN_CONTENT))))
 const storeKey = (k: string) => `sidePanel.width.${k}`
-const maxW = () => Math.max(MIN_W, Math.floor(window.innerWidth * MAX_RATIO))
 
 export function SidePanel({ open, onClose, side, widthClass, widthKey, inline, className, children }: {
   open: boolean
@@ -43,19 +42,22 @@ export function SidePanel({ open, onClose, side, widthClass, widthKey, inline, c
   const boxRef = useRef<HTMLDivElement | null>(null)
   // 父容器宽度：内联时用它算宽度上限，拖中间分割线（改的是父容器宽度）或缩放窗口都会变
   const [parentW, setParentW] = useState(0)
+  // 窗口宽度：resize 时触发重算显示宽度
+  const [winW, setWinW] = useState(() => window.innerWidth)
   // 宽度上限：浮层按窗口一半；内联按父容器 60%，并且给旁边内容留 INLINE_MIN_CONTENT，避免把对话 / 终端挤没
   const maxFor = useCallback((pw?: number) => {
     if (inline) {
       const w = pw ?? boxRef.current?.parentElement?.getBoundingClientRect().width ?? 0
       if (w > 0) return inlineMaxWidth(w)
     }
-    return maxW()
-  }, [inline])
+    return Math.max(MIN_W, Math.floor(winW * MAX_RATIO))
+  }, [inline, winW])
   const clampFor = useCallback((v: number, pw?: number) => Math.max(MIN_W, Math.min(maxFor(pw), v)), [maxFor])
-  const [w, setW] = useState<number | undefined>(() => {
+  // 记住的宽度是用户拖出来的值：读取时只校验下界，不夹紧 / 不写小它——窗口或父容器变窄时只在显示时夹
+  const [savedW, setSavedW] = useState<number | undefined>(() => {
     const raw = localStorage.getItem(storeKey(memKey))
     const v = raw ? Number(raw) : NaN
-    return Number.isFinite(v) && v >= MIN_W ? Math.max(MIN_W, Math.min(maxW(), v)) : undefined
+    return Number.isFinite(v) && v >= MIN_W ? v : undefined
   })
   // 顶部避让：应用标题栏（h-9 + 边框）不能被浮层盖住
   const [top, setTop] = useState(36)
@@ -90,24 +92,22 @@ export function SidePanel({ open, onClose, side, widthClass, widthKey, inline, c
 
   // 注意：侧边面板故意不监听 Esc 关闭（左右抽屉取消 Esc 快捷键；Esc 留给终端和各弹窗/菜单自己用）
 
-  // 窗口变小后，记住的宽度可能超上限，重新夹一次
+  // 窗口大小变了：重算显示宽度（只影响显示，不改记住的宽度）
   useEffect(() => {
-    const onResize = () => setW((v) => (v ? clampFor(v) : v))
+    const onResize = () => setWinW(window.innerWidth)
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [clampFor])
+  }, [])
 
   // 内联：跟随父容器宽度（拖中间那条分割线改的是父容器宽度，不会触发 window.resize）。
-  // 父容器变窄时把记住的宽度重新夹紧，避免把旁边的对话 / 终端挤没。
+  // 父容器窄了只在显示时夹紧（savedW 不动），父容器变宽后自动回到记住的宽度。
   useEffect(() => {
     if (!inline) return
     const el = boxRef.current?.parentElement
     if (!el) return
     const sync = () => {
       const pw = el.getBoundingClientRect().width
-      if (pw <= 0) return
-      setParentW(pw)
-      setW((v) => (v === undefined ? v : Math.max(MIN_W, Math.min(inlineMaxWidth(pw), v))))
+      if (pw > 0) setParentW(Math.round(pw))
     }
     sync()
     const ro = new ResizeObserver(sync)
@@ -124,7 +124,7 @@ export function SidePanel({ open, onClose, side, widthClass, widthKey, inline, c
     const pw = boxRef.current?.parentElement?.getBoundingClientRect().width ?? 0
     const startX = e.clientX
     const dir = side === 'left' ? 1 : -1
-    const move = (ev: MouseEvent) => setW(clampFor(cur + dir * (ev.clientX - startX), pw || undefined))
+    const move = (ev: MouseEvent) => setSavedW(clampFor(cur + dir * (ev.clientX - startX), pw || undefined))
     const up = () => {
       window.removeEventListener('mousemove', move)
       window.removeEventListener('mouseup', up)
@@ -143,9 +143,12 @@ export function SidePanel({ open, onClose, side, widthClass, widthKey, inline, c
   }, [base, clampFor, memKey, side])
 
   const reset = useCallback(() => {
-    setW(undefined)
+    setSavedW(undefined)
     localStorage.removeItem(storeKey(memKey))
   }, [memKey])
+
+  // 显示宽度：把记住的宽度按当前上限夹紧（只影响显示，不写回 localStorage）
+  const w = savedW === undefined ? undefined : clampFor(savedW, inline && parentW > 0 ? parentW : undefined)
 
   const fallback = widthClass ?? 'w-[450px]'
   const isLeft = side === 'left'
