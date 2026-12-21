@@ -1,12 +1,8 @@
 // @vitest-environment jsdom
-// 项目面板：「已归档」「未归类」两个分组默认收起，点击展开 / 收起并写入 localStorage 记住。
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+// 项目面板：「已归档」「未归类」两个分组默认收起，点击展开 / 收起并写入 localStorage 记住；搜索只按项目名称 / 对话名称过滤。
+import { describe, it, expect, beforeEach } from 'vitest'
 import { render, screen, fireEvent, cleanup } from '@testing-library/react'
 import type { ProjectView, SessionMeta } from '@lingshell/shared'
-
-vi.mock('../../client/index.js', () => ({
-  client: { chatPlus: { search: vi.fn().mockResolvedValue([]) } },
-}))
 
 import { ProjectList } from './ProjectList.js'
 import { tr } from '@lingshell/shared'
@@ -30,7 +26,7 @@ const setup = () => render(
     projects={projects} sessions={sessions} activeId="" activeProjectId=""
     onSelect={noop} onSelectProject={noop} onNewSession={noop} onNewUngrouped={noop} onNewProject={noop}
     onEdit={noop} onUpdate={noop} onDelete={noop} onMoveSession={noop} onDropSession={noop}
-    onRename={noop} onDeleteSession={noop} onClose={noop}
+    onRename={noop} onDeleteSession={noop}
   />,
 )
 
@@ -71,5 +67,39 @@ describe('项目面板：已归档 / 未归类分组折叠', () => {
     setup()
     expect(screen.getByText('未归类会话')).toBeTruthy()
     expect(screen.queryByText('旧项目归档')).toBeNull()
+  })
+})
+
+describe('项目面板：搜索只按项目名称 / 对话名称', () => {
+  beforeEach(() => {
+    cleanup()
+    localStorage.clear()
+  })
+  const search = (v: string) => fireEvent.change(screen.getByPlaceholderText(tr('搜索项目名称、对话名称')), { target: { value: v } })
+  const text = () => document.body.textContent ?? ''
+
+  it('搜项目名：显示匹配的项目并展开其会话', () => {
+    setup()
+    search('演示')
+    expect(text()).toContain('演示项目')
+    expect(text()).toContain('项目里的会话')
+    expect(text()).not.toContain('未归类会话')
+  })
+
+  it('搜对话名：只列出名称匹配的会话（不显示项目）', () => {
+    setup()
+    search('未归类')
+    expect(text()).toContain('未归类会话')
+    expect(text()).not.toContain('演示项目')
+    expect(text()).not.toContain('项目里的会话')
+  })
+
+  it('也搜得到已归档项目；搜不到时给空态', () => {
+    setup()
+    search('归档')
+    expect(text()).toContain('旧项目归档')
+    expect(text()).toContain('归档项目会话')
+    search('zzz')
+    expect(text()).toContain(tr('没有匹配的项目或对话'))
   })
 })

@@ -119,7 +119,7 @@ function AppShell() {
   const [projectDialog, setProjectDialog] = useState<{ project?: ProjectView } | null>(null)
   const [delProject, setDelProject] = useState<ProjectView | null>(null)
   const [projectOpen, setProjectOpen] = useState<ProjectView | null>(null)
-  const [historyQuery, setHistoryQuery] = useState<string>()   // 命令面板「搜索会话内容」带进项目抽屉的词
+  const [historyQuery, setHistoryQuery] = useState<string>()   // 命令面板「搜索项目和对话」带进项目抽屉的词
   useEffect(() => { if (drawer !== 'projects') setHistoryQuery(undefined) }, [drawer])
   // 左右面板各自独立（都内联占一列，同时开着互不影响）：只有在面板里点关闭、或再点一次活动栏同一个图标才收起
   const [uploadPaths, setUploadPaths] = useState<string[] | null>(null)   // 会话侧资源管理器（本地 FS）要上传的项，同终端本地侧逻辑
@@ -633,7 +633,6 @@ function AppShell() {
                   onDropSession={(sid, pid, ids) => void dropSession(sid, pid, ids)}
                   onRename={(id, title) => void renameSession(id, title)}
                   onDeleteSession={(id, title) => setDelTarget({ id, title })}
-                  onClose={() => setDrawer(null)}
                 />
               </div>
             )}

@@ -219,11 +219,11 @@ export function CommandPalette({ sessions, activeSessionId, onSelectSession, onO
   // 动作的标题 / 副标题多是 tk() 标的中文原文：这里换成译文显示，非中文界面把原文并进关键词（中英文都搜得到）
   const items = entries.map((e) => (e.kind === 'action' ? localize(e) : e))
 
-  // 跨会话全文检索：带上面板里打的词打开历史会话抽屉（对话内容 / 执行过的命令 / AI 结论）
+  // 按名称搜索项目和对话：带上面板里打的词打开项目面板（只筛项目名称 / 对话名称）
   const { kind: filter, text } = parsePaletteQuery(query)
   // 兜底项：有搜索词时不参与打分，固定放在最后一组（否则它带着搜索词总排在真正匹配的结果前面）
-  const historyItem: Entry | undefined = onSearchHistory && { id: 'act:searchHistory', kind: 'action', title: tk('搜索会话内容'),
-    subtitle: text.trim() ? tr('在所有会话的对话、命令、AI 结论里全文检索「{q}」', { q: text.trim() }) : tr('在所有会话的对话、执行过的命令、AI 结论里全文检索'), keywords: `search history 搜索 历史 会话 内容 全文 上次${zh ? '' : ' 搜索历史会话内容'}`, icon: History, run: () => onSearchHistory(text.trim()) }   // i18n-ignore 搜索关键词
+  const historyItem: Entry | undefined = onSearchHistory && { id: 'act:searchHistory', kind: 'action', title: tk('搜索项目和对话'),
+    subtitle: text.trim() ? tr('按项目名称、对话名称在项目面板里筛选「{q}」', { q: text.trim() }) : tr('按项目名称、对话名称筛选项目和会话'), keywords: `search project session 搜索 项目 会话 对话 名称 历史${zh ? '' : ' 搜索项目和对话'}`, icon: History, run: () => onSearchHistory(text.trim()) }   // i18n-ignore 搜索关键词
   if (historyItem && !text.trim()) items.push(historyItem)
 
   // 帮助：运行时从帮助内容建的索引里搜（不进 paletteSections 打分），作为最后一组「帮助」追加；空查询不出，? 前缀空查询列全部章节
@@ -236,7 +236,7 @@ export function CommandPalette({ sessions, activeSessionId, onSelectSession, onO
       }))
   // 分组名保持中文原文（下面按 '最近使用' 比较），显示处 tr()
   const sections = [...paletteSections(query, items, recent), ...(helpItems.length ? [{ label: tk('帮助'), items: helpItems }] : []),
-    ...(historyItem && text.trim() && (!filter || filter === 'action') ? [{ label: tk('全文检索'), items: [historyItem] }] : [])]
+    ...(historyItem && text.trim() && (!filter || filter === 'action') ? [{ label: tk('搜索项目和对话'), items: [historyItem] }] : [])]
   const flat = sections.flatMap((s) => s.items)
   const cur = Math.min(sel, Math.max(flat.length - 1, 0))
 

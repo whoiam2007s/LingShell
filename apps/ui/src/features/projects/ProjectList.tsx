@@ -1,21 +1,18 @@
 // 左栏「项目」列表：项目分组（可折叠）→ 其下会话；末尾「未归类」放没有项目 / 项目已删的会话。
 // 项目只是管理单元：会话各自的工作目录独立，这里只负责归组与入口。
-// 会话管理（搜索标题 / 对话内容 / 命令、改名、删除、状态点、时间、问 AI）都在这里，不再有单独的历史会话抽屉。
+// 会话管理（按项目名称 / 对话名称搜索、改名、删除、状态点、时间）都在这里，不再有单独的历史会话抽屉。
 // 拖拽：拖会话到另一条会话上调整顺序；拖到项目 / 未归类标题上改归属（只改归属，不动工作目录）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Folder, FolderInput, FolderOpen, Loader2, MoreHorizontal, Pencil, Pin, Plus, Search, Sparkles, TerminalSquare, Trash2, User, Workflow, X } from 'lucide-react'
-import { fmtDateTime, searchContextText, searchTokens, sessionTime, tk, tr, type ChatSearchHit, type ProjectPatch, type ProjectView, type SessionMeta } from '@lingshell/shared'
-import { client } from '../../client/index.js'
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Folder, FolderInput, FolderOpen, MoreHorizontal, Pencil, Pin, Plus, Search, Trash2, Workflow, X } from 'lucide-react'
+import { searchTokens, sessionTime, tr, type ProjectPatch, type ProjectView, type SessionMeta } from '@lingshell/shared'
 import { useNow } from '../../lib/useNow.js'
 import { Highlight } from '../help/index.js'
-import { pushChatContext, requestChatJump, requestSessionAction } from '../../lib/chatBus.js'
+import { requestSessionAction } from '../../lib/chatBus.js'
 import { useRunStates } from '../../lib/sessionStates.js'
 import { RunStateDot } from '../sessions/index.js'
 
 const ROW = 'group flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-[12px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]'
-const KIND = { user: { icon: User, label: tk('提问') }, ai: { icon: Bot, label: 'AI' }, cmd: { icon: TerminalSquare, label: tk('命令') } } as const
-const errText = (e: unknown) => String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')
 const DROP_RING = 'ring-1 ring-[var(--color-accent)] bg-[color:color-mix(in_srgb,var(--color-accent)_8%,transparent)]'
 /** 折叠状态落盘：项目 id → 是否收起；「已归档」「未归类」用特殊键，且默认收起 */
 const COLLAPSED_KEY = 'projects.collapsed'
@@ -32,12 +29,12 @@ const loadCollapsed = (): Record<string, boolean> => {
   return { [ARCHIVED_GROUP]: true, [UNGROUPED_GROUP]: true, ...saved }
 }
 
-export function ProjectList({ projects, sessions, activeId, activeProjectId, initialQuery, onSelect, onSelectProject, onNewSession, onNewUngrouped, onNewProject, onEdit, onUpdate, onDelete, onMoveSession, onDropSession, onRename, onDeleteSession, onClose }: {
+export function ProjectList({ projects, sessions, activeId, activeProjectId, initialQuery, onSelect, onSelectProject, onNewSession, onNewUngrouped, onNewProject, onEdit, onUpdate, onDelete, onMoveSession, onDropSession, onRename, onDeleteSession }: {
   projects: ProjectView[]
   sessions: SessionMeta[]
   activeId: string
   activeProjectId: string
-  initialQuery?: string   // 命令面板「搜索会话内容」带进来的词
+  initialQuery?: string   // 命令面板「搜索项目和对话」带进来的词
   onSelect: (id: string) => void
   onSelectProject: (id: string) => void
   onNewSession: (projectId: string) => void
@@ -50,7 +47,6 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
   onDropSession: (sessionId: string, targetProjectId: string | null, orderedIds: string[]) => void
   onRename: (id: string, title: string) => void
   onDeleteSession: (id: string, title: string) => void
-  onClose: () => void
 }) {
   const now = useNow(60_000)   // 相对时间每分钟刷新
   const runState = useRunStates()
@@ -72,27 +68,10 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
   const prevRects = useRef(new Map<string, DOMRect>())
   const endDrag = () => { dragRef.current = ''; setDragId(''); setDropTarget(null); setLineTop(null) }
 
-  // 搜索：标题本地即时过滤 + 跨会话全文检索（用户提问 / AI 回复 / 执行过的命令），停手 300ms 再搜、只认最后一次结果
+  // 搜索：只按项目名称 / 对话（会话）名称做本地过滤（不搜对话内容、执行过的命令）
   const [query, setQuery] = useState(initialQuery ?? '')
-  const [hits, setHits] = useState<ChatSearchHit[]>([])
-  const [searching, setSearching] = useState(false)
-  const [searchErr, setSearchErr] = useState('')
-  const seq = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   useEffect(() => { if (initialQuery !== undefined) { setQuery(initialQuery); inputRef.current?.focus() } }, [initialQuery])
-  useEffect(() => {
-    const q = query.trim()
-    const my = ++seq.current
-    if (!q) { setHits([]); setSearching(false); setSearchErr(''); return }
-    setSearching(true)
-    const t = setTimeout(() => {
-      client.chatPlus.search(q)
-        .then((r) => { if (my === seq.current) { setHits(r); setSearchErr('') } })
-        .catch((e) => { if (my === seq.current) setSearchErr(errText(e)) })
-        .finally(() => { if (my === seq.current) setSearching(false) })
-    }, 300)
-    return () => clearTimeout(t)
-  }, [query])
   // 浮层菜单：点外面 / Esc 关闭
   useEffect(() => {
     if (!menu) return
@@ -150,31 +129,21 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
 
   const q = query.trim().toLowerCase()
   const tokens = searchTokens(q)
-  const bySession = new Map<string, ChatSearchHit[]>()
-  for (const h of hits) bySession.set(h.sessionId, [...(bySession.get(h.sessionId) ?? []), h])
-  // 有内容命中的按命中先后（得分高的在前），其后是只有标题匹配的
-  const ranked = [...bySession.keys()].map((id) => sessions.find((s) => s.id === id)).filter((s): s is SessionMeta => !!s)
-  const shown = q ? [...ranked, ...sessions.filter((s) => !bySession.has(s.id) && (s.title.toLowerCase().includes(q) || tr(s.title).toLowerCase().includes(q)))] : []
-  const titleOf = (id: string) => { const t = sessions.find((s) => s.id === id)?.title; return t ? tr(t) : tr('会话') }
 
   const known = new Set(projects.map((p) => p.id))
   // 项目已删 / projectId 指向不存在的项目 → 落到「未归类」，不报错
   const ungrouped = sessions.filter((s) => !s.projectId || !known.has(s.projectId))
   const live = projects.filter((p) => !p.archived)
   const archived = projects.filter((p) => p.archived)
+  // 搜索结果：只看项目名称 / 对话名称
+  const hitSessions = q ? sessions.filter((s) => s.title.toLowerCase().includes(q) || tr(s.title).toLowerCase().includes(q)) : []
+  const hitProjects = q ? [...live, ...archived].filter((p) => p.name.toLowerCase().includes(q) || tr(p.name).toLowerCase().includes(q)) : []
   const toggle = (id: string) => setCollapsed((m) => ({ ...m, [id]: !m[id] }))
   const archivedOpen = !collapsed[ARCHIVED_GROUP]
   const ungroupedOpen = !collapsed[UNGROUPED_GROUP]
   const groupOf = (s: SessionMeta): string | null => (s.projectId && known.has(s.projectId) ? s.projectId : null)
   const groupSessions = (pid: string | null) => (pid ? sessions.filter((s) => s.projectId === pid) : ungrouped)
 
-  const openHit = (h: ChatSearchHit) => { requestChatJump({ sessionId: h.sessionId, itemId: h.itemId, q: query.trim() }); onSelect(h.sessionId) }
-  const askAi = () => {
-    const top = hits.slice(0, 3).map((h) => ({ ...h, title: titleOf(h.sessionId), when: h.at ? fmtDateTime(h.at) : undefined }))
-    if (!top.length) return
-    pushChatContext({ chips: [{ ctx: 'session', name: tr('检索：{q}', { q: query.trim() }), text: searchContextText(query.trim(), top) }], text: tr('上次怎么解决「{q}」的？参考这些历史片段，说说当时的原因和处理步骤，现在能不能照做。', { q: query.trim() }), send: true })
-    onClose()
-  }
   const openMenu = (e: React.MouseEvent, p: ProjectView) => {
     e.stopPropagation()
     if (menu?.p.id === p.id) { setMenu(null); return }
@@ -238,7 +207,6 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
 
   const sessionRow = (s: SessionMeta) => {
     const isActive = s.id === activeId
-    const sh = bySession.get(s.id) ?? []
     const t = sessionTime(s, now)
     return (
       <div key={s.id}
@@ -292,26 +260,12 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
             </button>
           )}
         </div>
-        {/* 搜索命中片段：点击打开会话并滚到那条消息 */}
-        {sh.map((h, i) => {
-          const K = KIND[h.kind]
-          return (
-            <div key={i} data-search-hit={h.itemId ?? ''} onClick={() => openHit(h)} title={tr('{kind}：{text}\n点击打开会话并定位', { kind: tr(K.label), text: h.snippet })}
-              role="button" tabIndex={0}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHit(h) } }}
-              className="ml-6 mr-1 flex cursor-pointer items-start gap-1.5 rounded px-1.5 py-1 text-[11px] text-[var(--color-text-muted)] outline-none hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-secondary)] focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]">
-              <K.icon className="mt-[1px] h-3 w-3 shrink-0" />
-              <span className={`min-w-0 flex-1 line-clamp-2 break-all ${h.kind === 'cmd' ? 'font-mono' : ''}`}><Highlight text={h.snippet} tokens={tokens} /></span>
-              {h.at && <span className="shrink-0 tabular-nums text-[10px]">{fmtDateTime(h.at).slice(5, 16)}</span>}
-            </div>
-          )
-        })}
       </div>
     )
   }
 
   const projectRow = (p: ProjectView) => {
-    const open = !collapsed[p.id]
+    const open = q ? true : !collapsed[p.id]
     const list = sessions.filter((s) => s.projectId === p.id)
     const menuOpen = menu?.p.id === p.id
     const dropHere = dropTarget?.type === 'project' && dropTarget.id === p.id
@@ -331,7 +285,7 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
           </button>
           <button onClick={() => onSelectProject(p.id)} title={p.rootDir} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-            <span className="min-w-0 flex-1 truncate">{p.name}</span>
+            <span className="min-w-0 flex-1 truncate">{q ? <Highlight text={p.name} tokens={tokens} /> : p.name}</span>
             <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{p.sessionCount || list.length}</span>
             {p.pinned && <Pin className="h-3 w-3 shrink-0 text-[var(--color-text-muted)]" />}
           </button>
@@ -370,27 +324,21 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
       </div>
       <div className="shrink-0 border-b border-[var(--color-border-subtle)] p-2">
         <div className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-base)] px-2 py-1 focus-within:border-[color:color-mix(in_srgb,var(--color-accent)_60%,transparent)]">
-          {searching ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--color-text-muted)]" /> : <Search className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />}
-          <input ref={inputRef} data-history-search value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr('搜索标题、对话内容、执行过的命令')}
+          <Search className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
+          <input ref={inputRef} data-history-search value={query} onChange={(e) => setQuery(e.target.value)} placeholder={tr('搜索项目名称、对话名称')}
             onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery('') } }}
             className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)]" />
           {query && <button onClick={() => setQuery('')} title={tr('清空')}><X className="h-3 w-3 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" /></button>}
         </div>
-        {searchErr && <div className="mt-1 px-0.5 text-[11px] text-[var(--color-danger)]">{tr('内容搜索失败：{err}（标题过滤仍有效）', { err: searchErr })}</div>}
-        {q && hits.length > 0 && (
-          <button data-history-ask onClick={askAi} title={tr('把下面前 3 条命中片段作为上下文发到当前对话，让 AI 总结上次是怎么解决的')}
-            className="mt-1.5 flex w-full items-center gap-1.5 rounded-md border border-[color:color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-accent)_8%,transparent)] px-2 py-1 text-left text-[11.5px] text-[var(--color-accent)] hover:bg-[color:color-mix(in_srgb,var(--color-accent)_15%,transparent)]">
-            <Sparkles className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{tr('问 AI：上次怎么解决「{q}」的', { q: query.trim() })}</span>
-          </button>
-        )}
       </div>
       <div ref={listRef} className="relative min-h-0 flex-1 overflow-y-auto p-1.5">
         {q ? (
           <>
-            {shown.length === 0 && (
-              <div className="px-2 py-3 text-center text-[11px] text-[var(--color-text-muted)]">{searching ? tr('搜索中…') : tr('没有匹配的会话')}</div>
+            {!hitProjects.length && !hitSessions.length && (
+              <div className="px-2 py-3 text-center text-[11px] text-[var(--color-text-muted)]">{tr('没有匹配的项目或对话')}</div>
             )}
-            {shown.map(sessionRow)}
+            {hitProjects.map(projectRow)}
+            {hitSessions.filter((s) => !hitProjects.some((p) => p.id === s.projectId)).map(sessionRow)}
           </>
         ) : (
           <>
