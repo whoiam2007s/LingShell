@@ -24,6 +24,8 @@ export interface AiApi {
     reconnectSession(sessionId: string): Promise<SessionInfo>
     deleteSession(sessionId: string): Promise<void>
     renameSession(sessionId: string, title: string): Promise<void>
+    // 归档 / 取消归档会话（只打标记：不动对话数据、项目进展和项目记忆）
+    setSessionArchived(sessionId: string, archived: boolean): Promise<void>
     // 新会话首条消息：根据需求让模型生成简短标题；仅标题仍为默认「新会话」时落盘
     autoTitle(sessionId: string, text: string): Promise<string | undefined>
     // 会话拖拽排序：orderedIds 是这一组（项目 / 未归类）从上到下的完整顺序；按序写入 sortOrder

@@ -1,6 +1,6 @@
 // 端到端：真实 DshController + 真实 dsh 运行时，模型换成本地假 OpenAI 兼容服务（node:http，两个端口模拟两家提供商）。
 // 证明：请求打到配置的 baseURL、带对的 model 与 Authorization；工具调用真的执行；
-// 每套模型配置各走各的路由与 key；会话级切换模型下一回合生效（回合进行中切换不打断本回合）；一次性调用用默认配置。
+// 每套模型配置各走各的路由与 key；会话级切换模型下一个请求即生效（回合进行中切换不打断已发出的请求）；一次性调用用默认配置。
 // jsonl 持久化要 zlib zstd（Node ≥22.15 / Electron 的 Node），没有就跳过。手动跑（Electron 的 Node）：
 //   ELECTRON_RUN_AS_NODE=1 apps/desktop/node_modules/electron/dist/electron.exe node_modules/vitest/vitest.mjs run packages/dsh-controller/src/providers.e2e.test.ts
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
@@ -154,7 +154,7 @@ describe.skipIf(!hasZstd)('多模型配置端到端（两个假服务）', () =>
     expect(reqs[1].body.messages.some((m: any) => m.role === 'tool' && m.tool_call_id === 'call_1')).toBe(true)
   }, 60_000)
 
-  it('会话级切换：下一回合改走新配置（DeepSeek，另一端口、另一 key），历史不丢；用量记新模型；其它会话不受影响', async () => {
+  it('会话级切换：下一条消息改走新配置（DeepSeek，另一端口、另一 key），历史不丢；用量记新模型；其它会话不受影响', async () => {
     const s = ctrl.listSessions()[0].id
     const other = await ctrl.createSession()
     expect(await ctrl.setSessionModel(s, 'ds')).toEqual({ pending: false })
@@ -183,7 +183,7 @@ describe.skipIf(!hasZstd)('多模型配置端到端（两个假服务）', () =>
     expect(reqs.every((r) => r.port === 'A' && r.auth === 'Bearer sk-qwen-2' && r.body.model === 'qwen-plus')).toBe(true)
   }, 60_000)
 
-  it('回合进行中切换：本回合不打断、仍用原模型，返回 pending；下一回合才生效', async () => {
+  it('回合进行中切换：已发出的请求不打断，本回合的下一步请求起立即生效（不用等下一次提问）', async () => {
     const s = await ctrl.createSession()   // 默认 compat（A）
     let release!: () => void
     gate.wait = new Promise<void>((r) => { release = r })
@@ -198,11 +198,13 @@ describe.skipIf(!hasZstd)('多模型配置端到端（两个假服务）', () =>
     release(); gate.wait = undefined
     await turn
     expect(reqs).toHaveLength(2)
-    expect(reqs.every((r) => r.port === 'A' && r.body.model === 'fake-model')).toBe(true)   // 本回合两次请求都在原模型
+    // 第一次请求在切换前已发出（原模型 compat / A）；工具返回后本回合的下一步请求已经切到 ds / B
+    expect(reqs[0]).toMatchObject({ port: 'A', body: { model: 'fake-model' } })
+    expect(reqs[1]).toMatchObject({ port: 'B', url: '/v1/messages', body: { model: 'deepseek-v4-pro' } })
+    expect(ctrl.sessionModel(s.id)).toEqual({ profileId: 'ds', pending: false })
     reqs.length = 0
     await runTurn(s.id, 'next')
     expect(reqs.every((r) => r.port === 'B' && r.body.model === 'deepseek-v4-pro')).toBe(true)
-    expect(ctrl.sessionModel(s.id)).toEqual({ profileId: 'ds', pending: false })
   }, 60_000)
 
   it('DeepSeek 配置切接口协议：回合进行中不变，下一回合改发 /chat/completions（Bearer），历史保留；切回再发 /v1/messages', async () => {

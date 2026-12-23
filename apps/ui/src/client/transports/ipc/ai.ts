@@ -16,6 +16,7 @@ export function createAiIpc(): AiApi {
       reconnectSession: (id: string) => window.electronAPI.invoke('agent:reconnectSession', id) as Promise<SessionInfo>,
       deleteSession: (id: string) => window.electronAPI.invoke('agent:deleteSession', id) as Promise<void>,
       renameSession: (id: string, title: string) => window.electronAPI.invoke('agent:renameSession', id, title) as Promise<void>,
+      setSessionArchived: (id: string, archived: boolean) => window.electronAPI.invoke('agent:setSessionArchived', id, archived) as Promise<void>,
       autoTitle: (id: string, text: string) => window.electronAPI.invoke('agent:autoTitle', id, text) as Promise<string | undefined>,
       reorderSessions: (projectId: string | null, orderedIds: string[]) => window.electronAPI.invoke('agent:reorderSessions', projectId, orderedIds) as Promise<void>,
       search: (query: string) => window.electronAPI.invoke('agent:search', query) as Promise<{ sessionId: string; snippet: string }[]>,

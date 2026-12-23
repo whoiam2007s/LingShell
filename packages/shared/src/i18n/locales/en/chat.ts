@@ -627,6 +627,7 @@ export const chat: Record<string, string> = {
   '会话还没启动，先发一条消息再试': 'Session is not running yet — send a message first',
   '当前模型配置不支持手动压缩': 'The current model configuration does not support manual compaction',
   '本回合结束后改用「{name}」': 'Switches to "{name}" after this turn',
+  '下一步请求起改用「{name}」': 'Switches to "{name}" from the next request on',
   '已切换到「{name}」': 'Switched to "{name}"',
   '预演模式（只说不做）：{state}\n开启后本会话的 AI 只做只读排查、把要改的列成方案，不执行任何写操作；回复末尾可勾选步骤再执行': 'Preview mode (talk, don\'t act): {state}\nWhen on, the AI in this session only does read-only checks and lists the changes as a plan without writing anything. You can tick steps at the end of the reply to run them',
   '已开': 'On',

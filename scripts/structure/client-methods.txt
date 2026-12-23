@@ -14,6 +14,7 @@ agent.reorderSessions → agent:reorderSessions
 agent.resetContext → agent:resetContext
 agent.search → agent:search
 agent.sendTurn → agent:sendTurn
+agent.setSessionArchived → agent:setSessionArchived
 agent.setWorkDir → agent:setWorkDir
 agent.steer → agent:steer
 agent.suggestCommand → agent:suggestCommand

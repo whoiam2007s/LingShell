@@ -298,7 +298,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
       { h: 'Switching models', p: 'Switching affects only the current session (saved with the session, kept after restart; sessions never affect each other). After switching, this session\'s thinking depth resets to the new model\'s default:', steps: [
         'Click the model button in the bottom bar: models are grouped by service (collapsible), each item shows "service name · model id" - pick one (the current one is checked).',
       ], tips: [
-        'Switch while idle and the next message uses the new model; switching while the AI is working doesn\'t interrupt the turn and takes effect after it ends ("(next turn)" appears next to the model name).',
+        'Switch while idle and the next message uses the new model; switching while the AI is working doesn\'t interrupt a request already sent and applies from the next request onwards.',
         'Chat history is kept and the new model picks up from there. Usage stats record the model each request actually used.',
         'Profiles without a key are grayed out in the list; add a key in "Model settings" first.',
       ] },

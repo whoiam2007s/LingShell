@@ -117,7 +117,7 @@ export function ModelPicker({ profiles, current, defaultId, thinking, onPick, on
   )
 }
 
-/** 底部工具栏的模型短标签：点开即上面这个面板（pending = 回合进行中切的，下一回合生效） */
+/** 底部工具栏的模型短标签：点开即上面这个面板（pending = 回合进行中切的，下一步请求起生效） */
 export function ModelChip({ profile, pending, profiles, defaultId, thinking, note, onPick, onPickThinking, onManage, onViewUsage }: {
   profile?: ModelProfile; pending: boolean; profiles: ModelProfile[]; defaultId?: string
   thinking?: ThinkingLevel; note?: { ok: boolean; text: string }

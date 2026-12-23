@@ -55,7 +55,7 @@ export function registerProject(d: ProjectIpcDeps) {
     const sessions = d.sessions.list()
     return d.store.list().map((p) => ({
       ...p,
-      sessionCount: sessions.filter((s) => s.projectId === p.id).length,
+      sessionCount: sessions.filter((s) => s.projectId === p.id && !s.archived).length,
       memoryCount: d.memoryCount?.(p.id) ?? 0,
     }))
   }

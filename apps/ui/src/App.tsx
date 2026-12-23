@@ -114,7 +114,7 @@ function AppShell() {
   // 左边活动栏的 Git 抽屉：进去时带哪个终端 + 起始目录（本地终端默认用对话工作目录）
   const [leftGit, setLeftGit] = useState<{ term?: TerminalInfo; dir?: string }>({})
   const [dbHostKey, setDbHostKey] = useState('local')   // 数据库抽屉按 hostKey 分连接：随当前终端走，没有就本地
-  const [delTarget, setDelTarget] = useState<{ id: string; title: string } | null>(null)
+  const [delTargets, setDelTargets] = useState<{ id: string; title: string }[] | null>(null)
   // 项目弹窗：{} = 新建；{ project } = 编辑。删除项目走 ConfirmDialog（会话变未归类，不删会话）
   const [projectDialog, setProjectDialog] = useState<{ project?: ProjectView } | null>(null)
   const [delProject, setDelProject] = useState<ProjectView | null>(null)
@@ -297,14 +297,24 @@ function AppShell() {
     } catch (e) { logSessionFailure(log, e); if (seq === selectSeq.current) setPhase(errToPhase(e)) }
   }
 
-  // 删除会话（二次确认后调用）。确认由 ConfirmDialog 触发，delTarget 携带待删会话。
+  // 删除会话（二次确认后调用）。确认由 ConfirmDialog 触发，delTargets 携带待删会话（单删 / 批量删共用）。
   const confirmDelete = async () => {
-    if (!delTarget) return
-    const id = delTarget.id
-    setDelTarget(null)
-    // 确认框开着时外部事件（通知 / 巡检）可能切了会话：当前会话在列表里本来就不给删，这里再确认一次
-    if (id === activeId) return
-    await client.agent.deleteSession(id).catch(() => {})
+    const list = delTargets
+    setDelTargets(null)
+    if (!list?.length) return
+    for (const t of list) {
+      // 确认框开着时外部事件（通知 / 巡检）可能切了会话：当前会话在列表里本来就不给删，这里再确认一次
+      if (t.id === activeId) continue
+      await client.agent.deleteSession(t.id).catch(() => {})
+    }
+    await refreshSessions()
+  }
+
+  // 归档 / 取消归档会话：只改标记，不动对话数据、项目进展与项目记忆
+  const archiveSessions = async (ids: string[], archived: boolean) => {
+    if (!ids.length) return
+    await Promise.all(ids.map((id) => client.agent.setSessionArchived(id, archived).catch(() => {})))
+    await refreshProjects()
     await refreshSessions()
   }
 
@@ -632,7 +642,8 @@ function AppShell() {
                   onMoveSession={(sid, pid) => void moveSession(sid, pid)}
                   onDropSession={(sid, pid, ids) => void dropSession(sid, pid, ids)}
                   onRename={(id, title) => void renameSession(id, title)}
-                  onDeleteSession={(id, title) => setDelTarget({ id, title })}
+                  onArchiveSessions={(ids, archived) => void archiveSessions(ids, archived)}
+                  onDeleteSessions={(items) => { const kept = items.filter((t) => t.id !== activeId); if (kept.length) setDelTargets(kept) }}
                 />
               </div>
             )}
@@ -700,11 +711,13 @@ function AppShell() {
             else paletteSend(a.cmd)
           }} />}
         <ConfirmDialog
-          open={!!delTarget}
+          open={!!delTargets?.length}
           title={tr('删除会话')}
-          message={tr('确定删除会话 {title}？此操作不可恢复，该会话的对话历史将永久删除。', { title: tr(delTarget?.title ?? '') })}
+          message={delTargets?.length === 1
+            ? tr('确定删除会话 {title}？此操作不可恢复，该会话的对话历史将永久删除；项目进展与项目记忆不受影响。', { title: tr(delTargets[0]?.title ?? '') })
+            : tr('确定删除这 {n} 个会话？此操作不可恢复，这些会话的对话历史将永久删除；项目进展与项目记忆不受影响。', { n: delTargets?.length ?? 0 })}
           onConfirm={confirmDelete}
-          onCancel={() => setDelTarget(null)}
+          onCancel={() => setDelTargets(null)}
         />
         <ConfirmDialog
           open={!!delProject}

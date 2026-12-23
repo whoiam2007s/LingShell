@@ -188,10 +188,11 @@ interface Live {
   compactRatio: number   // 自动压缩阈值占窗口的比例（默认 0.6，按模型配置）
   provider: string        // 本会话当前生效的 provider / 模型（用量统计按它记）
   model: string
-  profileId?: string      // 会话选的模型配置（缺省 = 默认配置）；回合进行中改了要等下一回合才生效
+  profileId?: string      // 会话选的模型配置（缺省 = 默认配置）；回合进行中改了从下一个请求起生效
   applied?: string        // 当前生效的配置 id（= resolveSettings 实际用的那套）
   thinking?: ThinkingLevel   // 会话级思考深度覆盖（缺省 = 跟随模型配置）
   route: { provider: string; model: string }   // 当前生效的 dsh 路由，agent/request 每步按它改写
+  needsApply?: boolean    // 回合中切了模型 / 思考深度，还没套到 live.route（下一个请求前现套）
   handle: { agent: any; dispose(): Promise<void> }
   relay: (ev: DshEvent) => void
   ctxTokens: number
@@ -217,7 +218,7 @@ interface Live {
 export const MAX_LIVE_SESSIONS = 5
 
 // 单会话模型步数硬上限：超过后禁止在旧会话继续发送/重新生成，必须拆分新对话
-export const SESSION_STEP_LIMIT = 3000
+export const SESSION_STEP_LIMIT = 5000
 const stepLimitError = () => new Error(tr('本会话已超过 {limit} 步上限，请拆分新对话后继续', { limit: SESSION_STEP_LIMIT }))
 
 export class DshController {
@@ -1549,9 +1550,13 @@ export class DshController {
     await this.evictIdle(id)
 
     // 会话级切换模型：每步请求的路由 / 模型按 live.route 改写（AgentOptions 只管首个请求，之后 dsh 沿用持久化的请求头）。
-    // live.route 只在回合之间更新（applyProfile），所以回合进行中切换要到下一回合才生效。
+    // 回合进行中切换时 live.needsApply 置位，在下一个请求发出前现套（不打断已发出的请求，也不用等下一次提问）。
     // 推理强度是按路由解析的，换了路由就丢掉沿用的值，让新适配器按自己的默认来
     handle.agent.ctx.on('agent/request' as any, (async (_p: unknown, next: () => Promise<any>) => {
+      if (live.needsApply) {
+        try { await this.applyProfile(live) }
+        catch (e) { this.cfg.log?.('warn', 'apply pending profile failed', { sessionId: id, err: String(e).slice(0, 200) }) }
+      }
       const r = await next()
       if (r?.provider === live.route.provider && r?.model === live.route.model) return r
       const { reasoningEffort: _e, ...rest } = r ?? {}
@@ -1890,10 +1895,12 @@ export class DshController {
     live.provider = s.provider
     live.model = s.model
     live.applied = s.profileId
+    live.needsApply = false
   }
 
   /**
-   * 会话级切换模型（持久化在会话元数据）。空闲时立即生效；回合进行中只记下，下一回合开始时生效（pending=true）。
+   * 会话级切换模型（持久化在会话元数据）。空闲时立即生效；回合进行中先记下（pending=true），
+   * 下一个模型请求发出前在 agent/request 中间件里现套 —— 不用等到下一次提问。
    * profileId 为空 = 跟随默认配置。
    */
   async setSessionModel(sessionId: string, profileId?: string): Promise<{ pending: boolean }> {
@@ -1906,14 +1913,14 @@ export class DshController {
     const live = this.sessions.get(sessionId)
     if (!live) return { pending: false }
     live.profileId = profileId || undefined
-    if (live.turning) return { pending: true }
+    if (live.turning) { live.needsApply = true; return { pending: true } }
     await this.applyProfile(live)
     return { pending: false }
   }
 
   /**
-   * 会话级思考深度：只影响本会话（不动模型配置）。空闲时立即生效，
-   * 回合进行中只记下、下一回合生效（pending=true）。level 空 = 跟随模型配置。
+   * 会话级思考深度：只影响本会话（不动模型配置）。空闲时立即生效；
+   * 回合进行中先记下（pending=true），下一个模型请求前现套。level 空 = 跟随模型配置。
    */
   async setSessionThinking(sessionId: string, level?: ThinkingLevel): Promise<{ pending: boolean }> {
     const meta = this.cfg.sessionStore?.list().find((x) => x.id === sessionId)
@@ -1924,7 +1931,7 @@ export class DshController {
     const live = this.sessions.get(sessionId)
     if (!live) return { pending: false }        // 不在内存：已落库，恢复会话时按库里的值生效
     live.thinking = level
-    if (live.turning) return { pending: true }
+    if (live.turning) { live.needsApply = true; return { pending: true } }
     await this.applyProfile(live)
     return { pending: false }
   }
@@ -1970,7 +1977,7 @@ export class DshController {
     const live = this.sessions.get(sessionId)
     const profileId = live ? live.profileId : this.cfg.sessionStore?.list().find((x) => x.id === sessionId)?.modelProfileId
     const want = this.cfg.resolveSettings(profileId).profileId
-    return { profileId, pending: !!live && live.applied !== want }
+    return { profileId, pending: !!live && (live.needsApply === true || live.applied !== want) }
   }
 
   // 超过上限时释放最久没用的空闲会话（keep = 刚用到的那个，不释放）。
@@ -2358,6 +2365,18 @@ export class DshController {
     if (live) live.info.title = title
     const m = this.cfg.sessionStore?.list().find((x) => x.id === sessionId)
     if (m) this.cfg.sessionStore?.upsert({ ...m, title })
+  }
+
+  /**
+   * 归档 / 取消归档会话：只改会话记录上的标记（项目面板收进 / 移出「已归档会话」分组）。
+   * 不删对话日志、不动项目进展与项目记忆；取消归档即可原样回到列表。
+   */
+  setSessionArchived(sessionId: string, archived: boolean): void {
+    const m = this.cfg.sessionStore?.list().find((x) => x.id === sessionId)
+    if (!m) throw new Error('session_not_found')
+    const next: SessionMeta = { ...m }
+    if (archived) next.archived = true; else delete next.archived
+    this.cfg.sessionStore?.upsert(next)
   }
 
   /**

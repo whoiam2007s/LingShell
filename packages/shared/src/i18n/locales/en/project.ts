@@ -27,6 +27,8 @@ export const project: Record<string, string> = {
   '还没有会话': 'No sessions yet',
   '新建项目': 'New project',
   '已归档': 'Archived',
+  '已归档会话': 'Archived sessions',
+  '批量管理会话': 'Manage sessions in bulk',
   '未归类': 'Ungrouped',
   '把常用的文件夹建成项目，项目里的会话会共享记忆': 'Turn a folder into a project; its sessions share memory',
   // 项目弹窗
