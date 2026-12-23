@@ -13,6 +13,8 @@ export const shell: Record<string, string> = {
   '拖动调整宽度': 'Drag to resize',
   '删除会话': 'Delete session',
   '确定删除会话 {title}？此操作不可恢复，该会话的对话历史将永久删除。': 'Delete session {title}? This cannot be undone; its chat history will be permanently deleted.',
+  '确定删除会话 {title}？此操作不可恢复，该会话的对话历史将永久删除；项目进展与项目记忆不受影响。': 'Delete session {title}? This cannot be undone; its chat history will be permanently deleted. Project progress and project memory are not affected.',
+  '确定删除这 {n} 个会话？此操作不可恢复，这些会话的对话历史将永久删除；项目进展与项目记忆不受影响。': 'Delete these {n} sessions? This cannot be undone; their chat histories will be permanently deleted. Project progress and project memory are not affected.',
   // ball/Ball.tsx
   '已锁定': 'Locked',
   '{n} 个待授权': '{n} pending approval',

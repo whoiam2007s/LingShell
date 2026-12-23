@@ -528,6 +528,7 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
   })
   ipcMain.handle('agent:deleteSession', async (_e, id: string) => { await controller.deleteSession(id); auth.revokeSession(id); clearCardsOnTurnEnd(id) })
   ipcMain.handle('agent:renameSession', (_e, id: string, title: string) => controller.renameSession(id, title))
+  ipcMain.handle('agent:setSessionArchived', (_e, id: string, archived: boolean) => controller.setSessionArchived(id, !!archived))
   ipcMain.handle('agent:autoTitle', (_e, id: string, text: string) => controller.autoTitle(String(id ?? ''), String(text ?? '')))
   // 会话拖拽排序：orderedIds 是这一组（项目 / 未归类）从上到下的完整顺序，写回 sortOrder（0 起）
   ipcMain.handle('agent:reorderSessions', (_e, _projectId: string | null, orderedIds: string[]) => {

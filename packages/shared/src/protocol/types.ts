@@ -919,6 +919,8 @@ export interface SessionMeta {
   projectId?: string
   /** 同组会话的手动排序序号（越小越靠前）；缺省 = 不在手动排序里，按最近活跃时间排在前面 */
   sortOrder?: number
+  /** 已归档：项目面板收进「已归档会话」分组，不删除任何数据（对话、项目进展、项目记忆都不动） */
+  archived?: boolean
 }
 
 // ── 项目（Project）：把会话归到一起共享记忆。项目只是管理单元，不是工作目录 ──

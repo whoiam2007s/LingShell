@@ -8,7 +8,9 @@ A project is a management unit that groups sessions working on the same thing �
 
 - Click **Projects** in the left activity bar to open the projects panel; **New** at the top creates a project with a name, root folder and related folders.
 - Projects can be expanded / collapsed, pinned, archived, edited and deleted. Deleting a project only moves its sessions back to **Ungrouped**; sessions and history are kept.
-- The **Archived** and **Ungrouped** groups are collapsed by default; click a group title to expand / collapse it, and the state is remembered (each project's own expanded / collapsed state is remembered too).
+- The **Archived**, **Ungrouped** and **Archived sessions** groups are collapsed by default; click a group title to expand / collapse it, and the state is remembered (each project's own expanded / collapsed state is remembered too).
+- **Archive a session**: session row **⋯ → Archive / Unarchive**. Archiving only moves the session into the **Archived sessions** group (still expandable and searchable); it deletes no chat history and does not affect project progress or project memory. Unarchiving restores it to the normal list.
+- **Bulk management**: the bulk-manage button at the top of the panel enters selection mode; pick multiple sessions to archive / unarchive / delete them together. The active session is never included in bulk delete. Deleting sessions (single or bulk) permanently deletes their chat histories, but project progress and project memory are not affected.
 - **New session** inside a project uses that project's root folder by default; sessions created outside projects are ungrouped. A session can still change its own working folder independently of the project folders.
 - Use **⋯ → Move to project…** on a session row, or drag it to another project / **Ungrouped**: only the membership changes, never the working folder. Sessions can be reordered within a group by dragging.
 - The project overview shows the root / related folders (unavailable ones are marked), session count, memory card count, recent progress and the project rules file.

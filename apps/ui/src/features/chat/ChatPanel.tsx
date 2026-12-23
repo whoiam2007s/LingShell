@@ -1169,7 +1169,7 @@ function ContextBanner({ state, onDismiss }: { state: ContextState; onDismiss: (
 // 建议开新会话：会话已跑了很多步且压缩过——检查点越叠越多，细节会逐步丢失。
 // 新会话由主进程带着「最近一次压缩的摘要 + 最近保留的原文」建出来（同「从这里分叉」的种子机制），
 // 旧对话原样留在历史记录里，用户这条消息直接在新会话里发出。
-function ContextResetDialog({ steps, compactions, busy, forced, limit = 3000, onReset, onCancel }: {
+function ContextResetDialog({ steps, compactions, busy, forced, limit = 5000, onReset, onCancel }: {
   steps: number
   compactions: number
   busy: boolean
@@ -1447,7 +1447,7 @@ function UsageChip({ sessionId, usage, stats, busy, onCompact }: { sessionId: st
 }
 
 type SessionModel = ModelMenuProps & { pending: boolean; note?: { ok: boolean; text: string } }
-// 当前会话所用模型配置 + 切换。回合进行中切换的标 pending（下一回合生效），回合结束（busy 变化）后重取
+// 当前会话所用模型配置 + 切换。回合进行中切换的标 pending（下一步请求起生效），回合结束（busy 变化）后重取
 function useSessionModel(sessionId: string, busy: boolean, onManage?: () => void, onThinkingReset?: () => void): SessionModel {
   const mp = useModelProfiles()
   const [st, setSt] = useState<{ profileId?: string; pending: boolean }>({ pending: false })
@@ -1468,7 +1468,7 @@ function useSessionModel(sessionId: string, busy: boolean, onManage?: () => void
     const name = picked ? displayNameOf(picked) : id
     client.modelProfiles.setSessionModel(sessionId, id)
       .then((r) => {
-        setSt({ profileId: id, pending: r.pending }); setNote({ ok: true, text: r.pending ? tr('本回合结束后改用「{name}」', { name }) : tr('已切换到「{name}」', { name }) })
+        setSt({ profileId: id, pending: r.pending }); setNote({ ok: true, text: r.pending ? tr('下一步请求起改用「{name}」', { name }) : tr('已切换到「{name}」', { name }) })
         // 换模型：思考等级回到「跟随新模型配置的默认」，不沿用上一个模型的选择
         void client.modelProfiles.setSessionThinking(sessionId, undefined).catch(() => {})
         onThinkingReset?.()

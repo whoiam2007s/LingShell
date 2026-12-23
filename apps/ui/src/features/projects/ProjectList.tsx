@@ -4,7 +4,7 @@
 // 拖拽：拖会话到另一条会话上调整顺序；拖到项目 / 未归类标题上改归属（只改归属，不动工作目录）。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Folder, FolderInput, FolderOpen, MoreHorizontal, Pencil, Pin, Plus, Search, Trash2, Workflow, X } from 'lucide-react'
+import { Archive, Check, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, Folder, FolderInput, FolderOpen, ListChecks, MoreHorizontal, Pencil, Pin, Plus, Search, Trash2, Workflow, X } from 'lucide-react'
 import { searchTokens, sessionTime, tr, type ProjectPatch, type ProjectView, type SessionMeta } from '@lingshell/shared'
 import { useNow } from '../../lib/useNow.js'
 import { Highlight } from '../help/index.js'
@@ -14,10 +14,11 @@ import { RunStateDot } from '../sessions/index.js'
 
 const ROW = 'group flex h-8 w-full cursor-pointer items-center gap-1.5 rounded-md px-2 text-left text-[12px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)]'
 const DROP_RING = 'ring-1 ring-[var(--color-accent)] bg-[color:color-mix(in_srgb,var(--color-accent)_8%,transparent)]'
-/** 折叠状态落盘：项目 id → 是否收起；「已归档」「未归类」用特殊键，且默认收起 */
+/** 折叠状态落盘：项目 id → 是否收起；「已归档」「未归类」「已归档会话」用特殊键，且默认收起 */
 const COLLAPSED_KEY = 'projects.collapsed'
 const ARCHIVED_GROUP = '@archived'
 const UNGROUPED_GROUP = '@ungrouped'
+const ARCHIVED_SESSIONS_GROUP = '@archived-sessions'
 const loadCollapsed = (): Record<string, boolean> => {
   let saved: Record<string, boolean> = {}
   try {
@@ -25,11 +26,11 @@ const loadCollapsed = (): Record<string, boolean> => {
     const j = raw ? (JSON.parse(raw) as unknown) : null
     if (j && typeof j === 'object' && !Array.isArray(j)) saved = j as Record<string, boolean>
   } catch { /* 坏值当作没有 */ }
-  // 两个分组默认收起；用户点开 / 收起过之后以保存的为准
-  return { [ARCHIVED_GROUP]: true, [UNGROUPED_GROUP]: true, ...saved }
+  // 三个分组默认收起；用户点开 / 收起过之后以保存的为准
+  return { [ARCHIVED_GROUP]: true, [UNGROUPED_GROUP]: true, [ARCHIVED_SESSIONS_GROUP]: true, ...saved }
 }
 
-export function ProjectList({ projects, sessions, activeId, activeProjectId, initialQuery, onSelect, onSelectProject, onNewSession, onNewUngrouped, onNewProject, onEdit, onUpdate, onDelete, onMoveSession, onDropSession, onRename, onDeleteSession }: {
+export function ProjectList({ projects, sessions, activeId, activeProjectId, initialQuery, onSelect, onSelectProject, onNewSession, onNewUngrouped, onNewProject, onEdit, onUpdate, onDelete, onMoveSession, onDropSession, onRename, onArchiveSessions, onDeleteSessions }: {
   projects: ProjectView[]
   sessions: SessionMeta[]
   activeId: string
@@ -46,7 +47,10 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
   onMoveSession: (sessionId: string, projectId: string | null) => void
   onDropSession: (sessionId: string, targetProjectId: string | null, orderedIds: string[]) => void
   onRename: (id: string, title: string) => void
-  onDeleteSession: (id: string, title: string) => void
+  // 归档 / 取消归档（支持批量）：只打标记，不动对话数据、项目进展与项目记忆
+  onArchiveSessions: (ids: string[], archived: boolean) => void
+  // 删除（单删 / 批量共用）：调用方弹二次确认
+  onDeleteSessions: (items: { id: string; title: string }[]) => void
 }) {
   const now = useNow(60_000)   // 相对时间每分钟刷新
   const runState = useRunStates()
@@ -59,6 +63,24 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
   const [editing, setEditing] = useState('')
   const [draft, setDraft] = useState('')
   const commit = (s: SessionMeta) => { onRename(s.id, draft.trim() || s.title); setEditing('') }
+  // 批量管理：进入选择模式后点行勾选，底部操作条统一归档 / 取消归档 / 删除
+  const [selecting, setSelecting] = useState(false)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const toggleSelect = (id: string) => setSelected((prev) => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id); else next.add(id)
+    return next
+  })
+  const exitSelecting = () => { setSelecting(false); setSelected(new Set()) }
+  // 会话被外部删掉 / 刷新后，把已不在列表里的勾选清掉
+  useEffect(() => {
+    setSelected((prev) => {
+      if (!prev.size) return prev
+      const alive = new Set(sessions.map((s) => s.id))
+      const next = new Set([...prev].filter((id) => alive.has(id)))
+      return next.size === prev.size ? prev : next
+    })
+  }, [sessions])
   // 拖拽：dragRef 供 dragover/drop 同步读取，dragId 只用于渲染态（半透明 / 显示可拖入的「未归类」）
   const dragRef = useRef('')
   const [dragId, setDragId] = useState('')
@@ -131,18 +153,22 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
   const tokens = searchTokens(q)
 
   const known = new Set(projects.map((p) => p.id))
+  // 已归档会话单独收进「已归档会话」分组，不混在项目和未归类里
+  const activeSessions = sessions.filter((s) => !s.archived)
+  const archivedSessions = sessions.filter((s) => s.archived)
   // 项目已删 / projectId 指向不存在的项目 → 落到「未归类」，不报错
-  const ungrouped = sessions.filter((s) => !s.projectId || !known.has(s.projectId))
+  const ungrouped = activeSessions.filter((s) => !s.projectId || !known.has(s.projectId))
   const live = projects.filter((p) => !p.archived)
   const archived = projects.filter((p) => p.archived)
-  // 搜索结果：只看项目名称 / 对话名称
+  // 搜索结果：只看项目名称 / 对话名称（已归档会话和项目也搜得到）
   const hitSessions = q ? sessions.filter((s) => s.title.toLowerCase().includes(q) || tr(s.title).toLowerCase().includes(q)) : []
   const hitProjects = q ? [...live, ...archived].filter((p) => p.name.toLowerCase().includes(q) || tr(p.name).toLowerCase().includes(q)) : []
   const toggle = (id: string) => setCollapsed((m) => ({ ...m, [id]: !m[id] }))
   const archivedOpen = !collapsed[ARCHIVED_GROUP]
   const ungroupedOpen = !collapsed[UNGROUPED_GROUP]
+  const archivedSessionsOpen = !collapsed[ARCHIVED_SESSIONS_GROUP]
   const groupOf = (s: SessionMeta): string | null => (s.projectId && known.has(s.projectId) ? s.projectId : null)
-  const groupSessions = (pid: string | null) => (pid ? sessions.filter((s) => s.projectId === pid) : ungrouped)
+  const groupSessions = (pid: string | null) => (pid ? activeSessions.filter((s) => s.projectId === pid) : ungrouped)
 
   const openMenu = (e: React.MouseEvent, p: ProjectView) => {
     e.stopPropagation()
@@ -156,7 +182,7 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
     e.stopPropagation()
     if (sessMenu?.s.id === s.id) { setSessMenu(null); return }
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    const W = 200, H = 260
+    const W = 200, H = 290
     setSessMenu({ s, mode: 'main', left: Math.max(8, Math.min(r.right - W, window.innerWidth - W - 8)), top: Math.max(8, Math.min(r.bottom + 4, window.innerHeight - H - 8)) })
   }
   // 拖进来的会话是否属于别的组（同一组内拖动只做排序，不触发「拖到项目」）
@@ -208,17 +234,19 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
   const sessionRow = (s: SessionMeta) => {
     const isActive = s.id === activeId
     const t = sessionTime(s, now)
+    const checked = selected.has(s.id)
+    // 选择模式下不拖拽；已归档会话也不参与拖拽排序（先取消归档再拖）
+    const canDrag = !q && !selecting && !s.archived && editing !== s.id
     return (
       <div key={s.id}
         data-session-row={s.id}
-        draggable={!q && editing !== s.id}
-        onDragStart={q ? undefined : (e) => {
-          if (editing === s.id) { e.preventDefault(); return }
+        draggable={canDrag}
+        onDragStart={canDrag ? (e) => {
           dragRef.current = s.id; setDragId(s.id); setLineTop(null)
           e.dataTransfer.setData('text/plain', s.id); e.dataTransfer.effectAllowed = 'move'
-        }}
-        onDragEnd={endDrag}
-        onDragOver={q ? undefined : (e) => {
+        } : undefined}
+        onDragEnd={canDrag ? endDrag : undefined}
+        onDragOver={canDrag ? (e) => {
           const id = dragRef.current
           if (!id || id === s.id) return
           e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'
@@ -227,15 +255,21 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
           const pos = e.clientY < r.top + r.height / 2 ? 'before' : 'after'
           moveLineTo(el, pos === 'after')
           setDropTarget(null)
-        }}
-        onDrop={q ? undefined : (e) => dropOnSession(e, s)}
+        } : undefined}
+        onDrop={canDrag ? (e) => dropOnSession(e, s) : undefined}
         className={`relative mb-0.5 rounded-md ${dragId === s.id ? 'opacity-45' : ''}`}>
-        <div onClick={() => onSelect(s.id)} title={tr(s.title)} role="button" tabIndex={0}
+        <div onClick={() => (selecting ? toggleSelect(s.id) : onSelect(s.id))} title={tr(s.title)} role="button" tabIndex={0}
+          aria-pressed={selecting ? checked : undefined}
           onKeyDown={(e) => {
             if (e.target !== e.currentTarget) return   // 行内按钮 / 输入框自己的键
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.id) }
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (selecting) toggleSelect(s.id); else onSelect(s.id) }
           }}
           className={`group flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md py-1 pl-7 pr-2 text-[12px] outline-none focus-visible:ring-1 focus-visible:ring-[var(--color-accent)] ${isActive ? 'bg-[var(--color-bg-raised)] text-[var(--color-text-primary)]' : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
+          {selecting && (
+            <span data-session-check className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${checked ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border-default)]'}`}>
+              {checked && <Check className="h-2.5 w-2.5" />}
+            </span>
+          )}
           <RunStateDot state={runState(s.id)} corner={false} />
           {editing === s.id ? (
             <input autoFocus value={draft} onChange={(e) => setDraft(e.target.value)} onClick={(e) => e.stopPropagation()}
@@ -249,11 +283,11 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
           {editing !== s.id && t && (
             <span data-session-time className="shrink-0 tabular-nums text-[10.5px] text-[var(--color-text-muted)] group-hover:hidden" title={t.title}>{t.text}</span>
           )}
-          {/* 会话操作菜单：重命名 / 导出会话 / 会话流程图 / 移到项目 / 删除 */}
+          {/* 会话操作菜单：重命名 / 导出会话 / 会话流程图 / 移到项目 / 归档 / 删除 */}
           {editing === s.id ? (
             <button onClick={(e) => { e.stopPropagation(); commit(s) }} title={tr('确定')}
               className="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--color-bg-hover)]"><Check className="h-3 w-3 text-[var(--color-success)]" /></button>
-          ) : (
+          ) : !selecting && (
             <button onClick={(e) => openSessionMenu(e, s)} data-session-menu={s.id} aria-haspopup="menu" aria-expanded={sessMenu?.s.id === s.id} title={tr('会话操作')}
               className={`${sessMenu?.s.id === s.id ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'} h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-[var(--color-bg-hover)]`}>
               <MoreHorizontal className="h-3.5 w-3.5 text-[var(--color-text-muted)] hover:text-[var(--color-text-primary)]" />
@@ -266,7 +300,7 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
 
   const projectRow = (p: ProjectView) => {
     const open = q ? true : !collapsed[p.id]
-    const list = sessions.filter((s) => s.projectId === p.id)
+    const list = activeSessions.filter((s) => s.projectId === p.id)
     const menuOpen = menu?.p.id === p.id
     const dropHere = dropTarget?.type === 'project' && dropTarget.id === p.id
     return (
@@ -317,6 +351,10 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
     <div data-onboarding="projects-panel" className="flex h-full flex-col">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--color-border-subtle)] px-3">
         <span className="flex-1 text-[12.5px] font-semibold text-[var(--color-text-primary)]">{tr('项目')}</span>
+        <button onClick={() => { if (selecting) exitSelecting(); else setSelecting(true) }} title={tr('批量管理会话')} aria-pressed={selecting}
+          className={`flex h-6 w-6 items-center justify-center rounded-md hover:bg-[var(--color-bg-hover)] ${selecting ? 'bg-[var(--color-bg-raised)] text-[var(--color-accent)]' : 'text-[var(--color-text-muted)]'}`}>
+          <ListChecks className="h-3.5 w-3.5" />
+        </button>
         <button onClick={onNewProject} title={tr('新建项目')}
           className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11.5px] text-[var(--color-accent)] hover:bg-[var(--color-bg-hover)]">
           <Plus className="h-3.5 w-3.5" />{tr('新建')}
@@ -376,6 +414,18 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
               </button>
             </div>
             {ungroupedOpen && ungrouped.map(sessionRow)}
+            {/* 已归档会话：默认收起，不删数据；可从菜单 / 批量操作取消归档 */}
+            {archivedSessions.length > 0 && (
+              <>
+                <button onClick={() => toggle(ARCHIVED_SESSIONS_GROUP)} title={archivedSessionsOpen ? tr('收起') : tr('展开')} aria-expanded={archivedSessionsOpen}
+                  className="mt-2 mx-1 flex w-[calc(100%-8px)] items-center gap-1 rounded px-2 py-0.5 text-left text-[10.5px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]">
+                  {archivedSessionsOpen ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
+                  <span className="flex-1">{tr('已归档会话')}</span>
+                  <span className="tabular-nums">{archivedSessions.length}</span>
+                </button>
+                {archivedSessionsOpen && archivedSessions.map(sessionRow)}
+              </>
+            )}
             {!projects.length && !sessions.length && (
               <div className="px-2 py-6 text-center text-[11px] text-[var(--color-text-muted)]">
                 {tr('把常用的文件夹建成项目，项目里的会话会共享记忆')}
@@ -396,6 +446,23 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
           </div>
         )}
       </div>
+      {selecting && (() => {
+        const picked = sessions.filter((s) => selected.has(s.id))
+        const toArchive = picked.filter((s) => !s.archived).map((s) => s.id)
+        const toUnarchive = picked.filter((s) => s.archived).map((s) => s.id)
+        const toDelete = picked.filter((s) => s.id !== activeId).map((s) => ({ id: s.id, title: s.title }))
+        const btn = 'rounded-md px-2 py-1 text-[11.5px] hover:bg-[var(--color-bg-hover)] disabled:pointer-events-none disabled:opacity-40'
+        const done = (fn: () => void) => { fn(); exitSelecting() }
+        return (
+          <div data-batch-bar className="flex shrink-0 flex-wrap items-center gap-1 border-t border-[var(--color-border-subtle)] px-2 py-1.5 text-[11.5px]">
+            <span className="mr-auto text-[var(--color-text-muted)]">{tr('已选 {n} 项', { n: picked.length })}</span>
+            <button className={btn} disabled={!toArchive.length} onClick={() => done(() => onArchiveSessions(toArchive, true))}>{tr('归档')}</button>
+            <button className={btn} disabled={!toUnarchive.length} onClick={() => done(() => onArchiveSessions(toUnarchive, false))}>{tr('取消归档')}</button>
+            <button className={`${btn} text-[var(--color-danger)]`} disabled={!toDelete.length} onClick={() => done(() => onDeleteSessions(toDelete))}>{tr('删除')}</button>
+            <button className={btn} onClick={exitSelecting}>{tr('取消')}</button>
+          </div>
+        )
+      })()}
       {menu && createPortal(
         <div data-project-menu-pop role="menu" style={{ left: menu.left, top: menu.top }}
           className="fixed z-[400] w-[168px] rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-raised)] p-1 shadow-lg">
@@ -454,12 +521,9 @@ export function ProjectList({ projects, sessions, activeId, activeProjectId, ini
                 {menuItem(tr('完整报告（Markdown）'), Download, () => act('export-report'))}
                 {menuItem(tr('完整报告（HTML）'), FileText, () => act('export-html'))}
                 {menuItem(tr('会话流程图'), Workflow, () => act('flow'))}
-                {!isActive && (
-                  <>
-                    <div className="my-1 h-px bg-[var(--color-border-subtle)]" />
-                    {menuItem(tr('删除'), Trash2, () => { setSessMenu(null); onDeleteSession(s.id, s.title) }, { danger: true })}
-                  </>
-                )}
+                <div className="my-1 h-px bg-[var(--color-border-subtle)]" />
+                {menuItem(s.archived ? tr('取消归档') : tr('归档'), Archive, () => { setSessMenu(null); onArchiveSessions([s.id], !s.archived) })}
+                {!isActive && menuItem(tr('删除'), Trash2, () => { setSessMenu(null); onDeleteSessions([{ id: s.id, title: s.title }]) }, { danger: true })}
               </>
             )
           })()}

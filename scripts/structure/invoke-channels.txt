@@ -19,6 +19,7 @@ agent:sessionAgent
 agent:sessionThinking
 agent:setModel
 agent:setSessionAgent
+agent:setSessionArchived
 agent:setSessionThinking
 agent:setWorkDir
 agent:steer

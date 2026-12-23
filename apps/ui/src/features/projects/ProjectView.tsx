@@ -29,7 +29,7 @@ export function ProjectOverview({ project, sessions, onClose, onSelectSession, o
     client.project.progress(project.id, 20).then((list) => { if (alive) setProgress(list) }).catch(() => { if (alive) setProgress([]) })
     return () => { alive = false }
   }, [project.id])
-  const mine = sessions.filter((s) => s.projectId === project.id)
+  const mine = sessions.filter((s) => s.projectId === project.id && !s.archived)
   const titleOf = (a: ProjectProgress) => {
     const cur = sessions.find((s) => s.id === a.sessionId)?.title
     return cur || a.sessionTitle || tr('其他会话')
