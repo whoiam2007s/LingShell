@@ -294,6 +294,27 @@ importers:
       '@koromix/koffi-win32-x64':
         specifier: 3.1.1
         version: 3.1.1
+      sherpa-onnx-darwin-arm64:
+        specifier: 2.0.4
+        version: 2.0.4
+      sherpa-onnx-darwin-x64:
+        specifier: 2.0.4
+        version: 2.0.4
+      sherpa-onnx-linux-arm64:
+        specifier: 2.0.4
+        version: 2.0.4
+      sherpa-onnx-linux-x64:
+        specifier: 2.0.4
+        version: 2.0.4
+      sherpa-onnx-win-arm64:
+        specifier: 2.0.4
+        version: 2.0.4
+      sherpa-onnx-win-ia32:
+        specifier: 2.0.4
+        version: 2.0.4
+      sherpa-onnx-win-x64:
+        specifier: 2.0.4
+        version: 2.0.4
     devDependencies:
       '@types/node':
         specifier: 22.20.5
