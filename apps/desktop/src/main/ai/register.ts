@@ -14,6 +14,7 @@ import { type FileAccess, localAccess, sftpAccess, writeEnsureDir, writeWithBack
 import { unattendedDecide, neededForExec, isReadOnlyCommand, hostRunner, runOnHosts, type registerHostCheck } from '../ops/index.js'
 import { recordingPath, createSideExec, runSh } from '../terminal/index.js'
 import { createTurnNotifier } from './turnNotify.js'
+import { confirmTimeoutAnswer } from './approvalTimeout.js'
 import { initUsage, recordUsage } from './usage.js'
 import { registerModelProfiles } from './modelProfilesIpc.js'
 import { registerSkills } from './skillsIpc.js'
@@ -61,20 +62,23 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
   const pending = new Map<string, (ans: ApprovalAnswer) => void>()
   // dsh 的授权请求本身不限时（只随 turn 取消而结束）；原来的 50s 是给 CodeWhale 60s 上限留余量，已无此约束
   const APPROVAL_TIMEOUT_MS = 5 * 60_000
+  const confirmTimeoutAction = (): 'deny' | 'allow' => (sys().confirmTimeoutAction === 'allow' ? 'allow' : 'deny')
 
   const requestApproval = (req0: ApprovalRequest): Promise<ApprovalAnswer> => {
     // 兜底：巡检会话的决策只有 allow/deny，不该走到授权卡；万一走到也立即拒绝，绝不挂起
     if (unattended.has(req0.sessionId)) return Promise.resolve({ decision: 'deny', note: '无人值守巡检：不允许需要人工授权的操作' })   // i18n-ignore 拒绝说明给模型看
     const req = safety.decorate(req0)   // 需要提权的命令：卡上可选「N 分钟内允许提权」（见 safetyIpc.ts）
     const approvalId = randomUUID()
+    const timeoutAction = confirmTimeoutAction()
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pending.delete(approvalId); pendingCards.delete(approvalId)
-        send({ type: 'auth:resolved', approvalId, result: 'timeout' })
-        resolve({ decision: 'deny' })
+        const timeout = confirmTimeoutAnswer(timeoutAction)
+        send({ type: 'auth:resolved', approvalId, result: timeout.result })
+        resolve(timeout.answer)
       }, APPROVAL_TIMEOUT_MS)
       pending.set(approvalId, (ans) => { clearTimeout(timer); safety.onAnswer(req, ans); resolve(ans) })
-      const ev = { type: 'auth:request' as const, approvalId, deadlineMs: APPROVAL_TIMEOUT_MS, ...req }
+      const ev = { type: 'auth:request' as const, approvalId, deadlineMs: APPROVAL_TIMEOUT_MS, timeoutAction, ...req }
       pendingCards.set(approvalId, { sid: req.sessionId, ev })
       send(ev)
       if (sys().notifyDesktop !== false) notifyIfUnfocused(win, tr('「{title}」等待你授权', { title: sessionTitle(req.sessionId) }), req.command ?? (req.needed === 'read' ? tr('读取终端') : tr('写入终端')), () => send({ type: 'inspection:openSession', sessionId: req.sessionId }))
@@ -98,14 +102,16 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
     // 巡检会话无人审批，计划卡同样不能挂起（巡检本就只读，不需要计划）
     if (unattended.has(req.sessionId)) return Promise.resolve({ decision: 'deny', note: '无人值守巡检：只做只读检查，不执行计划' })   // i18n-ignore 拒绝说明给模型看
     const approvalId = randomUUID()
+    const timeoutAction = confirmTimeoutAction()
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         pending.delete(approvalId); pendingCards.delete(approvalId)
-        send({ type: 'auth:resolved', approvalId, result: 'timeout' })
-        resolve({ decision: 'deny' })
+        const timeout = confirmTimeoutAnswer(timeoutAction)
+        send({ type: 'auth:resolved', approvalId, result: timeout.result })
+        resolve(timeout.answer)
       }, APPROVAL_TIMEOUT_MS)
       pending.set(approvalId, (ans) => { clearTimeout(timer); resolve(ans) })
-      const ev = { type: 'plan:request' as const, approvalId, deadlineMs: APPROVAL_TIMEOUT_MS, ...req }
+      const ev = { type: 'plan:request' as const, approvalId, deadlineMs: APPROVAL_TIMEOUT_MS, timeoutAction, ...req }
       pendingCards.set(approvalId, { sid: req.sessionId, ev })
       send(ev)
       if (sys().notifyDesktop !== false) notifyIfUnfocused(win, tr('「{title}」等待你审批计划', { title: sessionTitle(req.sessionId) }), tr('{title}（{n} 步）', { title: req.title, n: req.steps.length }), () => send({ type: 'inspection:openSession', sessionId: req.sessionId }))

@@ -121,7 +121,7 @@ function AuthRequestCard({ auth: a }: { auth: NonNullable<ConvItem['auth']> }) {
     return () => window.removeEventListener('keydown', onKey, true)
   })
 
-  const HeadIcon = resolved === 'allow' ? ShieldCheck : danger ? ShieldAlert : Shield
+  const HeadIcon = resolved === 'allow' || resolved === 'timeout-allow' ? ShieldCheck : danger ? ShieldAlert : Shield
   // 交互后（已允许 / 已拒绝 / 超时 / 本轮结束）默认收起，只留标题行 + 结果；点标题行能再展开看详情。
   // 跟工具执行记录一样：处理过的卡片不该继续占着屏幕。用户手动展开过就不再自动收。
   const [open, setOpen] = useState(true)
@@ -269,7 +269,7 @@ function AuthRequestCard({ auth: a }: { auth: NonNullable<ConvItem['auth']> }) {
             <>
               <div className="mt-2 flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
                 <Clock className="h-3 w-3" />
-                <span>{tr('{time} 后自动拒绝', { time: `${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')}` })}</span>
+                <span>{a.timeoutAction === 'allow' ? tr('{time} 后自动允许', { time: `${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')}` }) : tr('{time} 后自动拒绝', { time: `${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')}` })}</span>
               </div>
               {denying && (
                 <input
@@ -338,11 +338,17 @@ function AuthRequestCard({ auth: a }: { auth: NonNullable<ConvItem['auth']> }) {
   )
 }
 
-function ResultBadge({ result }: { result: 'allow' | 'deny' | 'timeout' | 'cancelled' }) {
+function ResultBadge({ result }: { result: 'allow' | 'deny' | 'timeout' | 'timeout-allow' | 'cancelled' }) {
   if (result === 'allow')
     return (
       <span className="flex items-center gap-1 text-[12px] text-[var(--color-success)]">
         <ShieldCheck className="h-3.5 w-3.5" />{tr('已允许')}
+      </span>
+    )
+  if (result === 'timeout-allow')
+    return (
+      <span className="flex items-center gap-1 text-[12px] text-[var(--color-warn)]">
+        <Clock className="h-3.5 w-3.5" />{tr('已超时（自动允许）')}
       </span>
     )
   if (result === 'timeout')

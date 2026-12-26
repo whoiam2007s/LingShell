@@ -39,14 +39,16 @@ export interface ConvItem {
     review?: import('@lingshell/shared').AiReviewResult   // AI 复核结果（徽标）
     sudo?: boolean             // 需要提权：可选「本主机 N 分钟内允许提权」
     deadlineMs: number
-    result?: 'allow' | 'deny' | 'timeout' | 'cancelled'
+    timeoutAction?: 'deny' | 'allow'
+    result?: 'allow' | 'deny' | 'timeout' | 'timeout-allow' | 'cancelled'
   }
   plan?: {                     // 计划审批卡片数据（propose_plan）
     approvalId: string
     title: string
     steps: PlanStepView[]
     deadlineMs: number
-    result?: 'allow' | 'deny' | 'timeout' | 'cancelled'
+    timeoutAction?: 'deny' | 'allow'
+    result?: 'allow' | 'deny' | 'timeout' | 'timeout-allow' | 'cancelled'
   }
   memory?: Omit<import('@lingshell/shared').MemoryProposalEvent, 'type' | 'sessionId'>   // AI 提议的记忆卡（propose_host_memory）
   ask?: Omit<import('@lingshell/shared').AskRequestEvent, 'type' | 'sessionId'> & { result?: 'answered' | 'skipped' | 'timeout'; answer?: import('@lingshell/shared').AskAnswer }   // AI 提问卡（ask_user）
@@ -408,7 +410,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
             auth: {
               approvalId: e.approvalId, terminalId: e.terminalId, needed: e.needed,
               reason: e.reason, risk: e.risk, tool: e.tool, command: e.command, diff: e.diff,
-              explain: e.explain, targets: e.targets, mcp: e.mcp, deadlineMs: e.deadlineMs, rule: e.rule,
+              explain: e.explain, targets: e.targets, mcp: e.mcp, deadlineMs: e.deadlineMs, timeoutAction: e.timeoutAction, rule: e.rule,
               rollback: e.rollback, rollbackNote: e.rollbackNote, rollbackMissing: e.rollbackMissing,
               review: e.review, sudo: e.sudo,
             },
@@ -417,7 +419,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
         case 'plan:request':
           upsert(e.sessionId, {
             itemId: e.approvalId, kind: 'plan_request', status: 'in_progress', text: '',
-            plan: { approvalId: e.approvalId, title: e.title, steps: e.steps, deadlineMs: e.deadlineMs },
+            plan: { approvalId: e.approvalId, title: e.title, steps: e.steps, deadlineMs: e.deadlineMs, timeoutAction: e.timeoutAction },
           })
           break
         case 'memory:proposal':
@@ -449,7 +451,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
             if (idx === undefined) continue
             const next = [...items]
             const cur = next[idx]
-            const status = e.result === 'allow' ? 'completed' : 'failed'
+            const status = e.result === 'allow' || e.result === 'timeout-allow' ? 'completed' : 'failed'
             next[idx] = cur.plan
               ? { ...cur, status, plan: { ...cur.plan, result: e.result } }
               : { ...cur, status, auth: { ...cur.auth!, result: e.result } }

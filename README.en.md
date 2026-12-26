@@ -18,7 +18,7 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 - **Local-first**: configuration, hosts, sessions, audit data, and credentials stay on your machine. Bring your own model API key.
 - **Model-agnostic**: 18 providers (DeepSeek, Qwen, Kimi, GLM, Gemini, Ollama…), with model ids you can type in; three API protocols (Anthropic Messages / OpenAI-compatible / OpenAI Responses) are available for every provider, and a mismatch can be switched and retested in one click. Thinking depth (off / low / medium / high) is available for every model.
 - **Built for both coding and ops**: on the dev side — AI reads and writes code, runs tests, code-review roles, a Git panel (diff / stage / commit / branch / merge / rebase / stash / blame), error-to-editor jump; on the ops side — multi-host, file transfer, databases, Docker, Kubernetes, scheduled inspection, certificates, compliance, deployment review, logs, and troubleshooting.
-- **Controllable by design**: app lock, secret vault, four execution modes (confirm each / confirm once / trust / dry run), command rules, per-host authorization, AI review, time-limited sudo elevation, and local audit.
+- **Controllable by design**: app lock, secret vault, four execution modes (confirm each / confirm once / trust / dry run), command rules, per-host authorization, confirmation timeout default (deny or allow when permission / plan cards time out), AI review, time-limited sudo elevation, and local audit.
 
 > Early preview (0.3.4). APIs, configuration formats, and features may change. Try it in a test environment first.
 
@@ -56,7 +56,7 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 ### Platform and security
 
 - Bottom toolbar: `+` → workspace → Agent → model → usage; hover the four usage metrics (tok/s / cache rate / total / context) for details.
-- App lock, secret vault, command rules, dangerous-command confirmation, AI review, dry-run mode, time-limited sudo elevation, audit trail, terminal recording and session logs.
+- App lock, secret vault, command rules, dangerous-command confirmation, confirmation timeout default (deny or allow on timeout), AI review, dry-run mode, time-limited sudo elevation, audit trail, terminal recording and session logs.
 - **Floating ball**: left click opens a mini quick-input bar for sending a message directly; hover shows session step / approvals / watchdog / transfers / host stats and update info; supports ball size, edge auto-hide delay, and right-click actions for new session / terminal / screenshot / host connection.
 - Mobile (LAN) read-only session view and approval handling.
 
@@ -78,7 +78,7 @@ Each area has its own page with usage details and caveats (Chinese and English):
 | [Containers & K8s](guide/en/containers.md) | Local & remote Docker, Compose, Kubernetes |
 | [Ops & troubleshooting](guide/en/ops.md) | Host checkup, config drift, logs, ports / processes / services, disk, connectivity, deploy review, batch execution |
 | [Automation & inspections](guide/en/automation.md) | Scheduled inspections, watchdog, certificate checks, baseline compliance, chat-bot alerts, quick commands, runbooks |
-| [Security & settings](guide/en/security.md) | App lock, secret vault, approval rules, dangerous commands, AI review, dry run, audit, data & updates, mobile access |
+| [Security & settings](guide/en/security.md) | App lock, secret vault, approval rules, dangerous commands, confirmation timeout default, AI review, dry run, audit, data & updates, mobile access |
 
 ## Install
 

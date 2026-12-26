@@ -7,7 +7,7 @@ import { tk, tr } from '../i18n/i18n.js'
 // 会话导出（仅对话 / 完整报告）：纯函数，UI 的 ConvItem 结构上兼容 ReportItem。
 // 完整报告 = 概要 + 对话与过程 + 执行记录 + 文件改动 + 授权记录，给排查复盘 / 附进工单用。
 
-type Verdict = 'allow' | 'deny' | 'timeout' | 'cancelled'   // cancelled = 本轮结束，卡片没来得及处理
+type Verdict = 'allow' | 'deny' | 'timeout' | 'timeout-allow' | 'cancelled'   // cancelled = 本轮结束，卡片没来得及处理
 export interface ReportItem {
   kind: ItemKind
   status: ItemStatus
@@ -86,7 +86,7 @@ function toolBlock(it: ReportItem): string {
 }
 
 const verdict = (r: Verdict | undefined, allow: string) =>
-  r === 'allow' ? `✅ ${allow}` : r === 'deny' ? tr('⛔ 已拒绝') : r === 'timeout' ? tr('⏱ 超时拒绝') : r === 'cancelled' ? tr('⏹ 未处理（本轮结束）') : tr('待决定')
+  r === 'allow' ? `✅ ${allow}` : r === 'deny' ? tr('⛔ 已拒绝') : r === 'timeout' ? tr('⏱ 超时拒绝') : r === 'timeout-allow' ? tr('⏱ 超时允许') : r === 'cancelled' ? tr('⏹ 未处理（本轮结束）') : tr('待决定')
 
 /** 子代理的执行轨迹：导出会话时嵌到对应 spawn_subagent 那条下面（按 task / title 对上） */
 export interface SubagentTrace {
@@ -176,7 +176,7 @@ const cell = (s: string, max = 200) => {
   return t.length > max ? `${t.slice(0, max)}…` : t
 }
 const AUTH_REASON: Record<string, string> = { first_access: tk('首次访问'), elevation: tk('提升为写入'), mode_confirm: tk('逐条确认'), dangerous_command: tk('危险命令') }
-const VERDICT: Record<Verdict, string> = { allow: tk('允许'), deny: tk('拒绝'), timeout: tk('超时'), cancelled: tk('未处理') }
+const VERDICT: Record<Verdict, string> = { allow: tk('允许'), deny: tk('拒绝'), timeout: tk('超时'), 'timeout-allow': tk('超时允许'), cancelled: tk('未处理') }
 
 interface FileChange { path: string; source: string; diff?: string; backup?: string }
 function fileChanges(items: ReportItem[], audit: AuditEntry[]): FileChange[] {
@@ -219,7 +219,7 @@ export function buildSessionReport(input: SessionReportInput): string {
     `- ${tr('涉及主机：{hosts}', { hosts: hostKeys.length ? hostKeys.map(hostName).join(tr('list|、')) : '—' })}`,
     `- ${tr('执行命令：{n} 条，失败 {failed} 条', { n: execs.length, failed: execs.filter(isFailed).length })}`,
     `- ${tr('文件改动：{n} 个文件', { n: new Set(files.map((f) => f.path)).size })}`,
-    `- ${tr('授权：允许 {allow} 次，拒绝 {deny} 次，超时 {timeout} 次', { allow: auths.filter((i) => result(i) === 'allow').length, deny: auths.filter((i) => result(i) === 'deny').length, timeout: auths.filter((i) => result(i) === 'timeout').length })}`,
+    `- ${tr('授权：允许 {allow} 次，拒绝 {deny} 次，超时 {timeout} 次', { allow: auths.filter((i) => result(i) === 'allow').length, deny: auths.filter((i) => result(i) === 'deny').length, timeout: auths.filter((i) => result(i) === 'timeout' || result(i) === 'timeout-allow').length })}`,
   ].join('\n')
 
   // 3. 执行记录

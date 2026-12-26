@@ -9,6 +9,7 @@ LingShell assumes that **the AI will make mistakes, networks are watched, and pr
 - **Per-host approval**: every command is approved per host by default; each host has a trust level (confirm each / read-only auto-approve / auto-approve).
 - **Production hosts**: write commands need confirmation every single time, with no "allow for this session".
 - **Dangerous commands**: `rm -rf /`, `mkfs`, `dd of=/dev/sd*`, firewall changes, reboots and similar always require a second confirmation.
+- **Confirmation timeout default**: permission requests and plan cards left unanswered for 5 minutes are denied by default; switch to allow by default under Settings → AI & Security → AI execution. Ask cards (which need a choice or input) are unaffected, and unattended inspections always deny.
 - **Command rules**: allow / ask / deny rules (prefix or regex) so team conventions become policy.
 - **AI review**: high-risk commands can be reviewed by a second model independently before execution.
 - **Dry-run mode**: the AI only describes what it would do; turn it off to actually run.

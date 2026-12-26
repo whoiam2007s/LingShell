@@ -67,6 +67,17 @@ describe('完整报告', () => {
     expect(sec).toContain('执行计划「修配置」（1 步）→ **超时**')
   })
 
+  it('超时允许单独显示并计入超时', () => {
+    const its: ReportItem[] = [
+      { kind: 'plan_request', status: 'completed', text: '', plan: { title: '自动计划', steps: [{ command: 'ls' }], result: 'timeout-allow' } },
+      { kind: 'auth_request', status: 'completed', text: '', auth: { terminalId: 't1', needed: 'read', command: 'df', result: 'timeout-allow' } },
+    ]
+    const r = buildSessionReport({ title: 't', items: its, audit: [], hosts: [], now: new Date('2026-10-10T03:00:00Z') })
+    expect(r).toContain('授权：允许 0 次，拒绝 0 次，超时 2 次')
+    expect(r).toContain('⏱ 超时允许')
+    expect(r).toContain('**超时允许**')
+  })
+
   it('空会话各节显示「无」', () => {
     const e = buildSessionReport({ title: 'x', items: [], audit: [], hosts: [] })
     expect(e).toContain('—（无执行记录）')

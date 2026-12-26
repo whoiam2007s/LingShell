@@ -326,6 +326,7 @@ export const sharedB: Record<string, string> = {
   '输出': 'Output',
   '⛔ 已拒绝': '⛔ Denied',
   '⏱ 超时拒绝': '⏱ Denied (timed out)',
+  '⏱ 超时允许': '⏱ Allowed (timed out)',
   '⏹ 未处理（本轮结束）': '⏹ Not handled (turn ended)',
   '待决定': 'Pending',
   '用户': 'User',
@@ -342,6 +343,7 @@ export const sharedB: Record<string, string> = {
 
 
   '超时': 'Timed out',
+  '超时允许': 'Allowed (timed out)',
   '未处理': 'Not handled',
   'AI 写入': 'AI write',
   '本地': 'Local',

@@ -296,6 +296,8 @@ export interface SystemSettings {
   terminalEnv: string
   // 危险命令（rm -rf / mkfs / curl|bash …）即便已有 write 授权也逐次确认。关掉=只认 write 授权。
   confirmDangerous: boolean
+  // 授权申请 / 计划审批卡 5 分钟未处理时的默认处理：deny = 自动拒绝（默认）/ allow = 自动允许
+  confirmTimeoutAction?: 'deny' | 'allow'
   // 发给 AI 前脱敏：工具结果（命令输出/文件内容/终端快照/MCP 结果）里的已知机密与密钥样式换成 [已脱敏]。默认开
   aiRedact: boolean
   // 全局自定义规则：注入每个会话的系统提示词（下一次模型请求即生效）
@@ -402,7 +404,7 @@ export type TerminalThemeId = 'auto' | 'dark' | 'light' | 'solarized-dark' | 'dr
 export type TerminalCursorStyle = 'block' | 'underline' | 'bar'
 export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   historyLimit: 200, execTimeoutSec: 50, uploadEncrypt: true,
-  contextLimitTokens: 600000, contextResetSteps: 100, contextWarnAt: 90, interactivePolicy: 'auto', subagentTimeoutSec: 600, subagentMaxConcurrent: 3, terminalEnv: '', confirmDangerous: true, aiRedact: true,
+  contextLimitTokens: 600000, contextResetSteps: 100, contextWarnAt: 90, interactivePolicy: 'auto', subagentTimeoutSec: 600, subagentMaxConcurrent: 3, terminalEnv: '', confirmDangerous: true, confirmTimeoutAction: 'deny', aiRedact: true,
   customRules: '', localNotes: '',
   terminalFontSize: 13, terminalTheme: 'auto',
   terminalRecording: false, recordingRetentionDays: 30,
