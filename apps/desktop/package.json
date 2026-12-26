@@ -91,7 +91,7 @@
     "node-pty": "1.1.0",
     "sherpa-onnx-node": "2.0.4",
     "ssh2": "1.17.0",
-    "unpdf": "^1.9.1"
+    "unpdf": "^3.1.0"
   },
   "optionalDependencies": {
     "@koromix/koffi-darwin-arm64": "3.1.1",
