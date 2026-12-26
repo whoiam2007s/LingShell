@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Search, Server, History, BookOpen, Zap, ClipboardList, Settings, MonitorDot, Plus, Sparkles, FolderTree, ShieldCheck, Lock, Columns2, Rows2, Columns3, Grid2x2, Square, TerminalSquare, CircleHelp, type LucideIcon, Container } from 'lucide-react'
+import { Search, Server, History, BookOpen, Zap, ClipboardList, Settings, MonitorDot, Plus, Sparkles, FolderTree, ShieldCheck, Lock, Columns2, Rows2, Columns3, Grid2x2, Square, TerminalSquare, CircleHelp, PanelRight, type LucideIcon, Container } from 'lucide-react'
 import { paletteSections, parsePaletteQuery, pushRecent, resolveQuickCommand, osLabel, PALETTE_KIND_LABEL, tr, tk, getLocale, type PaletteItem, type PaletteKind, type SessionMeta, type HostSummary, type Runbook, type PromptTemplate, type QuickCommandsData, type SplitMode } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { paletteSend, paletteCtx, onPaletteClose } from '../../lib/paletteBus.js'
@@ -81,7 +81,7 @@ export function isPaletteKey(e: KeyboardEvent) {
 /** 副标题里的快捷键提示：读当前生效按键，未设置时不显示 */
 const withKey = (id: string, rest?: string) => [keyLabel(id), rest].filter(Boolean).join(' · ') || undefined
 
-export function CommandPalette({ sessions, activeSessionId, onSelectSession, onOpenSettings, onOpenHelp, onOpenHosts, onDrawer, onNewSession, onClose, onSearchHistory }: {
+export function CommandPalette({ sessions, activeSessionId, onSelectSession, onOpenSettings, onOpenHelp, onOpenHosts, onDrawer, onNewSession, onClose, onSearchHistory, onToggleTerminal }: {
   onSearchHistory?: (q: string) => void
   sessions: SessionMeta[]
   activeSessionId: string
@@ -92,6 +92,7 @@ export function CommandPalette({ sessions, activeSessionId, onSelectSession, onO
   onDrawer: (d: 'projects' | 'auth' | 'explorer') => void
   onNewSession: () => void
   onClose: () => void
+  onToggleTerminal: () => void
 }) {
   const now = useNow(60_000)   // 会话结果的相对时间
   const [q, setQ] = useState('')
@@ -206,6 +207,7 @@ export function CommandPalette({ sessions, activeSessionId, onSelectSession, onO
   }
   // 主机面板 / 工作区
   entries.push({ id: 'act:hostPanel', kind: 'action', title: tk('打开主机面板'), subtitle: withKey('hostPanel', tr('收藏 / 最近 / 分组 / 延迟')), keywords: 'hosts sidebar 主机 会话管理器 收藏', icon: Server, common: true, run: () => onOpenHosts('hosts') })   // i18n-ignore 搜索关键词
+  entries.push({ id: 'act:terminalPanel', kind: 'action', title: tk('显示 / 隐藏终端面板'), subtitle: withKey('terminalPanel', tr('只隐藏界面，终端继续运行')), keywords: 'terminal panel toggle hide show 终端 面板 隐藏 显示 关闭', icon: PanelRight, common: true, run: onToggleTerminal })   // i18n-ignore 搜索关键词
   entries.push({ id: 'act:dashboard', kind: 'action', title: tk('打开仪表盘'), subtitle: tk('所有主机的 CPU / 内存 / 磁盘 / 负载、失败服务、告警一览'), keywords: 'dashboard 仪表盘 多主机墙 监控 总览 大屏 主机状态', icon: LayoutDashboard, common: true, run: () => openDashboard() })   // i18n-ignore 搜索关键词
   entries.push({ id: 'act:saveWorkspace', kind: 'action', title: tk('保存当前布局为工作区…'), subtitle: tk('当前终端 + 分屏'), keywords: 'workspace save layout 工作区 保存', icon: LayoutGrid, run: () => onOpenHosts('workspaces', true) })   // i18n-ignore 搜索关键词
   entries.push({ id: 'act:workspaces', kind: 'action', title: tk('管理工作区'), keywords: 'workspace 工作区 重命名 删除', icon: LayoutGrid, run: () => onOpenHosts('workspaces') })   // i18n-ignore 搜索关键词

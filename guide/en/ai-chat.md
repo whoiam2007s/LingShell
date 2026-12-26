@@ -8,6 +8,8 @@ The left pane is the AI chat, the right pane is your terminals and hosts. The AI
 
 - **Pick a role first**: the Agent button in the bottom bar, or `@` in the composer, switches between Development (default) and Ops. The role shapes the system prompt and working habits — see [Agents & subagents](agents.md).
 - **Work through conversation**: the AI can run commands, read logs, edit files, query databases and drive containers; results flow back into the conversation.
+- **Voice input**: after initializing the local recognition model in Settings → Voice input, a mic button appears before the send button in the composer. Click it to dictate with local streaming transcription, live text and animation; recording stops after a configurable pause (3 seconds by default), at the 120-second limit, or manually. On stop, AI can polish the transcript (falling back to the raw text on failure or timeout) and insert it at the cursor while keeping existing drafts—without sending automatically. Audio and transcripts are processed in local memory only: never uploaded, written to disk, or logged.
+- **Voice commands**: end an utterance with a standalone command: send, send message, send it now, or just send strips the command and sends immediately; newline inserts a line break; cancel or never mind discards the transcript; restart discards it and starts recording again. Works in both the main composer and the floating ball quick input. Saying only "send" sends the existing draft, and terminal commands starting with `!` are never executed automatically.
 - **Approval cards**: before executing, the AI shows the command, its impact and the risk. You approve, reject, or narrow it down to a read-only command.
 - **Execution plans with progress**: multi-step work can be laid out as a plan you approve; you may also delete individual steps. A progress bar above the composer shows which step is running and which are done.
 - **Subagents**: parallel work runs in the background while the main chat continues; inspect them in the title bar, stop one or all.
@@ -33,14 +35,16 @@ The left pane is the AI chat, the right pane is your terminals and hosts. The AI
 1. **Configure a model**: Settings → Model → enter your own API key (BYO Key), pick provider and model. Without a key no model request is ever sent.
 2. **Pick a role**: click the Agent button in the bottom bar and choose Development (default) or Ops; you can also switch with `@` later.
 3. **Start a conversation**: type in the left pane; switch to the target terminal or host first so the AI knows where to work.
-4. **Read the approval card** before clicking allow. Write commands on production hosts require per-command confirmation.
-5. **Watch the run log**: check each command's result; on failure just ask the AI to dig in.
-6. **Wrap up**: revert the files changed this turn if needed, or export the session as a report.
+4. **Voice input**: initialize the local model in Settings → Voice input, then click the mic button to the right of the composer and start talking. Recording stops after a pause and inserts the text into the composer; end with a send command to send it directly.
+5. **Read the approval card** before clicking allow. Write commands on production hosts require per-command confirmation.
+6. **Watch the run log**: check each command's result; on failure just ask the AI to dig in.
+7. **Wrap up**: revert the files changed this turn if needed, or export the session as a report.
 
 ## Safety boundaries
 
 - The AI **never executes silently**: per-host approval by default, per-command confirmation on production, forced confirmation for dangerous commands. A role changes the way the AI works but never loosens these rules.
 - Secrets never reach the model: they are redacted before sending.
+- Voice audio and transcripts stay in local memory: never uploaded, written to disk, or logged. With "Polish after stop" enabled, only the transcribed text is sent to the configured model.
 - Dry-run mode lets you see what the AI intends to do before anything actually runs.
 - See [Security & settings](security.md).
 

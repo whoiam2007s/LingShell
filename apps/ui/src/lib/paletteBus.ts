@@ -8,6 +8,7 @@ export type PaletteCmd =
   | { type: 'split'; mode: SplitMode }
   | { type: 'termDrawer'; drawer: 'explorer' | 'history' | 'docker' | 'hostcheck' | 'systemd' | 'cron' | 'firewall' | 'topology' | 'git' | 'processes' | 'ports' | 'database' | 'k8s' | 'disk' }
   | { type: 'quick'; setId: string; cmdId: string }
+  | { type: 'quickInputText'; text: string }   // 悬浮球快速输入条：把文本发到当前终端
   | { type: 'template'; id: string }
   | { type: 'runbook'; id: string }
   | { type: 'quickAdd'; command: string }   // 终端命令点菜单「存为快速命令」：打开快速命令编辑框并预填

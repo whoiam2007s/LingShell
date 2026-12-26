@@ -66,6 +66,7 @@ export const KEY_ACTIONS: KeyAction[] = [
   A('focus.terminal', tk('聚焦终端'), 'panels', 'Ctrl+`', 'global', tk('光标跳回右侧当前终端。同 VS Code（Ctrl+`）。')),
   A('explorer', tk('资源管理器'), 'panels', 'Ctrl+Shift+E', 'global', tk('开 / 关当前终端的资源管理器（右侧活动栏同名按钮同效）。同 VS Code（Ctrl+Shift+E）。')),
   A('hostPanel', tk('主机面板'), 'panels', 'Ctrl+Shift+H', 'global', tk('开 / 关主机面板：收藏、最近连接、分组、延迟、工作区（标题栏「主机」按钮同效）。')),
+  A('terminalPanel', tk('终端面板'), 'panels', 'Ctrl+Alt+T', 'global', tk('开 / 关右侧终端面板：只隐藏界面，终端会话、运行中的命令和 AI 执行继续在后台运行（标题栏「终端」按钮同效）。')),
   // 应用
   A('app.screenshot', tk('系统截图'), 'app', 'Alt+Shift+A', 'global', tk('截取屏幕或应用窗口区域并标注，确认后作为图片附件加入当前对话输入框。')),
   A('app.screenshotWindow', tk('截图：活动窗口'), 'app', 'Alt+Shift+W', 'global', tk('直接截取当前活动窗口并进入标注覆盖层。')),

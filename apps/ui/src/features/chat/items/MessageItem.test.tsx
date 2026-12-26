@@ -37,6 +37,27 @@ describe('消息条样式', () => {
     expect(container.querySelector('[data-system-notice]')).toBeNull()
     expect(container.textContent).toContain('帮我看看磁盘')
   })
+
+  it('选中的多个 Skill 在用户消息里显示为 chip，隐藏指令头和项目内正文', () => {
+    const sent = [
+      '/disk-check /log-check',
+      '用户指定使用的 Skill：disk-check、log-check、project-rules',
+      '请优先读取并严格遵循上述 Skill 的完整指令，再处理下面的内容。',
+      '一起排查磁盘和日志',
+      '',
+      '以下是项目内 Skill「project-rules」的完整指令：',
+      '',
+      'SECRET-PROJECT-BODY',
+    ].join('\n')
+    const { container } = render(<MessageItem item={item({ text: sent })} streaming={false} />)
+    expect(container.querySelector('[data-user-skills]')).toBeTruthy()
+    expect(container.querySelector('[data-user-skill="disk-check"]')?.textContent).toContain('disk-check')
+    expect(container.querySelector('[data-user-skill="log-check"]')?.textContent).toContain('log-check')
+    expect(container.querySelector('[data-user-skill="project-rules"]')).toBeTruthy()
+    expect(container.textContent).toContain('一起排查磁盘和日志')
+    expect(container.textContent).not.toContain('请优先读取并严格遵循')
+    expect(container.textContent).not.toContain('SECRET-PROJECT-BODY')
+  })
 })
 
 describe('对话 Markdown 本地图片', () => {

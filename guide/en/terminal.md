@@ -8,6 +8,7 @@ A terminal built for AI assistance but with the feel you already know: xterm.js 
 
 - **Local terminals**: Git Bash, PowerShell, cmd and WSL on Windows; the system shell on macOS / Linux.
 - **SSH terminals**: full interactive sessions with jump hosts, proxies, keys and OTP (see [Hosts & connections](hosts.md)).
+- **Collapsible panel**: the "Terminal" toggle in the title bar, the hide button at the top right of the terminal area, the command-palette action "Show / hide terminal panel", or the default `Ctrl+Alt+T` shortcut hides / restores the whole right-hand terminal area so the AI chat can use the full window. Hiding only changes visibility: terminal sessions, SSH, AI execution, recordings and transfers keep running, and reopening restores the previous width, tabs, split layout, drawers and file tabs. The shown / hidden state persists across restarts. While hidden, terminal shortcuts do not affect invisible terminals; global "Focus terminal" and "New local terminal" expand the panel automatically.
 - **Tabs**: create, rename, pin, colour-code and switch quickly.
 - **Split panes**: side by side or stacked — watch logs in one, type in the other.
 - **Broadcast input**: type once, run on many terminals (batch config changes, compare outputs).
@@ -31,10 +32,11 @@ A terminal built for AI assistance but with the feel you already know: xterm.js 
 ## How to use it
 
 1. Open a terminal: pick a local shell or a saved host.
-2. Use split panes for parallel work; use broadcast input when the same command must run everywhere.
-3. Save recurring commands as quick commands; draft complex ones in the compose bar.
-4. On failure, click the red mark to locate it, then hand the command and output to the AI.
-5. Use instant replay or buffer export when investigating what happened earlier.
+2. Collapse / restore the panel: click the "Terminal" toggle in the title bar, the hide button in the terminal area, or press `Ctrl+Alt+T`; while hidden, use the "Focus terminal" shortcut or the command palette to expand the panel and focus the current terminal.
+3. Use split panes for parallel work; use broadcast input when the same command must run everywhere.
+4. Save recurring commands as quick commands; draft complex ones in the compose bar.
+5. On failure, click the red mark to locate it, then hand the command and output to the AI.
+6. Use instant replay or buffer export when investigating what happened earlier.
 
 ## Tips
 

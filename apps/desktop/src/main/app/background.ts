@@ -6,10 +6,10 @@
 import { app, BrowserWindow, Menu, Notification, Tray, nativeImage, screen, ipcMain, type MenuItemConstructorOptions, type NativeImage, type IpcMainEvent } from 'electron'
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { clampBallOpacity, tr, type AppEvent, type BackgroundPatch, type BackgroundStatus, type BallView } from '@lingshell/shared'
+import { BALL_SIZE_PX, clampBallOpacity, normalizeBallHideDelay, normalizeBallSize, tr, type AppEvent, type BackgroundPatch, type BackgroundStatus, type BallView } from '@lingshell/shared'
 import { BgStatus, type BgStatusDeps } from './bgStatus.js'
 import { ballMenu, ballView, isOwnLoginItem, normalizeBgConfig, paintBadge, trayMenu, trayTooltip, trimLocked, type BgAction, type BgConfig, type BgSnapshot, type MenuNode } from './trayModel.js'
-import { BALL_SIZE, expandBounds, fixBall, hiddenPos, snapBall, areaOf, type BallPos, type Rect } from './ballGeometry.js'
+import { expandBounds, fixBall, hiddenPos, snapBall, areaOf, type BallPos, type Rect } from './ballGeometry.js'
 
 // ── 关窗 = 隐藏还是退出（index.ts / ipc.ts 的传输确认都要问这里）──
 let quitting = false
@@ -100,9 +100,11 @@ export function registerBackground(d: BackgroundDeps) {
   const bgStatus = (): BackgroundStatus => ({
     ...loginState(), loginSupported, startHiddenSupported, dev: !app.isPackaged,
     closeToTray: cfg.closeToTray, ball: cfg.ball, ballOpacity: cfg.ballOpacity, ballAutoHide: cfg.ballAutoHide,
+    ballSize: cfg.ballSize, ballHideDelay: cfg.ballHideDelay,
   })
   const configure = (p: BackgroundPatch): BackgroundStatus => {
     const patch = (p && typeof p === 'object' ? p : {}) as BackgroundPatch
+    const oldSize = sizePx()
     if (typeof patch.openAtLogin === 'boolean' || typeof patch.startHidden === 'boolean') {
       const cur = loginState()
       const open = typeof patch.openAtLogin === 'boolean' ? patch.openAtLogin : cur.openAtLogin
@@ -111,8 +113,17 @@ export function registerBackground(d: BackgroundDeps) {
     if (typeof patch.closeToTray === 'boolean') cfg.closeToTray = patch.closeToTray
     if (typeof patch.ballAutoHide === 'boolean') cfg.ballAutoHide = patch.ballAutoHide
     if (patch.ballOpacity !== undefined) cfg.ballOpacity = clampBallOpacity(patch.ballOpacity)
+    if (patch.ballSize !== undefined) cfg.ballSize = normalizeBallSize(patch.ballSize)
+    if (patch.ballHideDelay !== undefined) cfg.ballHideDelay = normalizeBallHideDelay(patch.ballHideDelay)
     if (typeof patch.ball === 'boolean') cfg.ball = patch.ball
     save()
+    if (ball && sizePx() !== oldSize) {
+      // 尺寸变了：先把当前展开 / 快速输入收起，重新校正位置再按新尺寸摆好
+      if (quickOpen) closeQuick()
+      collapse(); hidden = false
+      pos = fixBall(pos, areas(), sizePx())
+      placeBall(); pushBall(true)
+    }
     applyBall()
     schedule()
     const s = bgStatus()
@@ -135,8 +146,12 @@ export function registerBackground(d: BackgroundDeps) {
       case 'watchdogPause': d.watchdog.setPaused(a.paused); schedule(); return
       case 'toggleBall': configure({ ball: !cfg.ball }); return
       case 'hideBall': configure({ ball: false }); return
+      case 'quickOpen': setTimeout(openQuick, 80); return   // 等右键菜单收起再开，避免菜单关闭时把窗口焦点抢走
       case 'lock': d.lock(); schedule(); return
       case 'opacity': configure({ ballOpacity: a.value }); return
+      case 'ballSize': configure({ ballSize: a.value }); return
+      case 'ballHideDelay': configure({ ballHideDelay: a.value }); return
+      case 'ballAutoHide': configure({ ballAutoHide: a.value }); return
       case 'screenshot': d.screenshot?.({ mode: a.mode, ...(a.delaySec ? { delaySec: a.delaySec } : {}) }); return
       case 'quit': app.quit(); return
     }
@@ -171,9 +186,12 @@ export function registerBackground(d: BackgroundDeps) {
 
   // ── 悬浮球 ──
   let ball: BrowserWindow | null = null
-  let pos: BallPos = fixBall(cfg.ballPos, [])
+  const sizePx = () => BALL_SIZE_PX[cfg.ballSize]
+  let pos: BallPos = fixBall(cfg.ballPos, [], sizePx())
   let hovering = false
   let hidden = false                // 当前是否半隐藏在边上
+  let quickOpen = false             // 迷你快速输入条是否打开（打开时窗口可聚焦）
+  let quickAt = 0                   // 刚把焦点给快速输入条的校验时间（窗口切焦点瞬间的 blur 不算关闭）
   let layout: Pick<BallView, 'expanded' | 'side' | 'valign'> = { expanded: false, side: 'right', valign: 'top' }
   // 展开要分两拍，中间等渲染层回话：窗口放大是即时的，而渲染层拿到新的 side/valign 要晚一帧 ——
   // 少了这个握手，那一帧球会按旧方向画在左上角（就是肉眼看到的「闪一下再弹回去」）。
@@ -189,25 +207,49 @@ export function registerBackground(d: BackgroundDeps) {
   }
   const place = (b: Rect) => { if (ball && !ball.isDestroyed()) ball.setBounds({ x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width), height: Math.round(b.height) }) }
   const placeBall = () => {
-    const p = hidden ? hiddenPos(pos) : pos
-    place({ x: p.x, y: p.y, width: BALL_SIZE, height: BALL_SIZE })
+    const p = hidden ? hiddenPos(pos, sizePx()) : pos
+    place({ x: p.x, y: p.y, width: sizePx(), height: sizePx() })
   }
-  const maybeHide = (delay = 900) => {
+  const maybeHide = (delay = cfg.ballHideDelay) => {
     clearTimeout(hideTimer)
     if (!cfg.ballAutoHide || !pos.edge) { if (hidden) { hidden = false; placeBall() } return }
-    hideTimer = setTimeout(() => { if (!hovering && !dragFrom && !layout.expanded && !menuOpen) { hidden = true; placeBall() } }, delay)
+    hideTimer = setTimeout(() => { if (!hovering && !dragFrom && !layout.expanded && !menuOpen && !quickOpen) { hidden = true; placeBall() } }, delay)
   }
   const collapse = () => {
     pendingExpand = null
     clearTimeout(expandTimer)
     // 顺序同展开反过来：先让渲染层收起卡片，再把窗口缩回球大小，
-    // 否则窗口先变小、卡片还铺在 52px 里，会看到一帧挤扁的卡片
+    // 否则窗口先变小、卡片还铺在球的大小里，会看到一帧挤扁的卡片
     if (layout.expanded) { layout = { ...layout, expanded: false }; pushBall(true); placeBall() }
   }
+  const openQuick = () => {
+    if (!ball || ball.isDestroyed()) return
+    if (snap.locked) { showMain(); return }
+    if (quickOpen) return
+    quickOpen = true
+    quickAt = Date.now()
+    hidden = false; clearTimeout(hideTimer)
+    ball.setOpacity(1)
+    pendingExpand = null; clearTimeout(expandTimer)
+    layout = { ...layout, expanded: false }
+    placeBall()
+    pushBall(true)
+  }
+  const closeQuick = () => {
+    if (!quickOpen) return
+    quickOpen = false
+    if (ball && !ball.isDestroyed()) ball.setFocusable(false)
+    collapse()
+    if (ball && !ball.isDestroyed()) ball.setOpacity(hovering ? 1 : cfg.ballOpacity / 100)
+    pushBall(true)
+    if (!hovering) maybeHide()
+  }
+  const toggleQuick = () => { if (quickOpen) closeQuick(); else openQuick() }
   const createBall = () => {
-    pos = fixBall(cfg.ballPos, areas())
+    const s = sizePx()
+    pos = fixBall(cfg.ballPos, areas(), s)
     ball = new BrowserWindow({
-      x: pos.x, y: pos.y, width: BALL_SIZE, height: BALL_SIZE,
+      x: pos.x, y: pos.y, width: s, height: s,
       frame: false, transparent: true, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
       alwaysOnTop: true, skipTaskbar: true, focusable: false, hasShadow: false, show: false, backgroundColor: '#00000000',
       title: tr('灵壳 悬浮球'),
@@ -218,32 +260,34 @@ export function registerBackground(d: BackgroundDeps) {
     ball.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     ball.webContents.on('will-navigate', (e) => e.preventDefault())
     if ('url' in d.ballPage) void ball.loadURL(d.ballPage.url); else void ball.loadFile(d.ballPage.file)
+    ball.on('blur', () => { if (quickOpen && Date.now() - quickAt > 250) closeQuick() })
     ball.once('ready-to-show', () => { ball?.showInactive(); lastBall = ''; pushBall(true); maybeHide(1500) })
-    ball.on('closed', () => { ball = null; hovering = false; hidden = false; dragFrom = null })
+    ball.on('closed', () => { ball = null; hovering = false; hidden = false; dragFrom = null; quickOpen = false; layout = { ...layout, expanded: false } })
   }
   const applyBall = () => {
     if (cfg.ball && !ball) createBall()
     else if (!cfg.ball && ball) {
       // 关掉悬浮球时把临时状态一起清掉：否则重新打开后 hovering 还是 true，球会一直不透明、也不会自动半隐藏
       stopDrag(); clearTimeout(hideTimer)
+      quickOpen = false
       ball.destroy(); ball = null
       layout = { ...layout, expanded: false }; hidden = false; hovering = false; dragFrom = null; lastBall = ''
     }
-    if (ball) ball.setOpacity(hovering ? 1 : cfg.ballOpacity / 100)
+    if (ball) ball.setOpacity(hovering || quickOpen ? 1 : cfg.ballOpacity / 100)
     // 关掉「贴边自动半隐藏」：取消还没到点的收起，已经缩进去的立即划出来
     if (!cfg.ballAutoHide) { clearTimeout(hideTimer); if (hidden) { hidden = false; placeBall() } }
   }
   const pushBall = (force = false) => {
     if (!ball || ball.isDestroyed()) return
-    const v = ballView(snap, { ...layout, ...d.theme() })
+    const v = ballView(snap, { ...layout, ...d.theme(), size: sizePx(), quickOpen })
     const s = JSON.stringify(v)
     if (!force && s === lastBall) return
     lastBall = s
     ball.webContents.send('ball:state', v)
   }
-  screen.on('display-metrics-changed', () => { if (ball) { pos = fixBall(pos, areas()); collapse(); placeBall() } })
-  screen.on('display-removed', () => { if (ball) { pos = fixBall(pos, areas()); collapse(); placeBall() } })
-  screen.on('display-added', () => { if (ball) { pos = fixBall(pos, areas()); placeBall() } })
+  screen.on('display-metrics-changed', () => { if (ball) { if (quickOpen) closeQuick(); pos = fixBall(pos, areas(), sizePx()); collapse(); placeBall() } })
+  screen.on('display-removed', () => { if (ball) { if (quickOpen) closeQuick(); pos = fixBall(pos, areas(), sizePx()); collapse(); placeBall() } })
+  screen.on('display-added', () => { if (ball) { pos = fixBall(pos, areas(), sizePx()); placeBall() } })
 
   // 悬浮球页面发来的（只认悬浮球窗口自己的 webContents）
   const fromBall = (h: (...a: unknown[]) => void) => (e: IpcMainEvent, ...a: unknown[]) => { if (ball && e.sender === ball.webContents) h(...a) }
@@ -256,6 +300,7 @@ export function registerBackground(d: BackgroundDeps) {
   }))
   ipcMain.on('ball:leave', fromBall(() => {
     hovering = false
+    if (quickOpen) return                    // 快速输入条开着时不收起
     ball?.setOpacity(cfg.ballOpacity / 100)
     collapse()
     maybeHide()
@@ -267,13 +312,14 @@ export function registerBackground(d: BackgroundDeps) {
     clearTimeout(expandTimer)
     place(p.bounds)
     layout = { expanded: true, side: p.side, valign: p.valign }
+    if (quickOpen && ball && !ball.isDestroyed()) { quickAt = Date.now(); ball.setFocusable(true); ball.show(); ball.focus() }
     pushBall(true)
   }
   ipcMain.on('ball:expand', fromBall((h) => {
-    if (!hovering || dragFrom) return
-    const a = areaOf(pos, areas())
+    if ((!hovering && !quickOpen) || dragFrom) return
+    const a = areaOf(pos, areas(), sizePx())
     if (!a) return
-    const r = expandBounds(pos, num(h), a)
+    const r = expandBounds(pos, num(h), a, sizePx())
     pendingExpand = { bounds: r.bounds, side: r.side, valign: r.valign }
     layout = { expanded: false, side: r.side, valign: r.valign }
     pushBall(true)                                   // 1. 先把方向告诉渲染层
@@ -287,6 +333,7 @@ export function registerBackground(d: BackgroundDeps) {
   let dragTimer: ReturnType<typeof setInterval> | undefined
   const stopDrag = () => { clearInterval(dragTimer); dragTimer = undefined; dragOff = null }
   ipcMain.on('ball:dragStart', fromBall((dx, dy) => {
+    if (quickOpen) { quickOpen = false; ball?.setFocusable(false); pushBall(true) }
     collapse(); hidden = false; clearTimeout(hideTimer); dragFrom = { x: pos.x, y: pos.y }
     const c = screen.getCursorScreenPoint()
     dragOff = { x: c.x - (pos.x + num(dx)), y: c.y - (pos.y + num(dy)) }   // 按下点在球内的偏移（扣掉判定为拖动前已移动的几像素）
@@ -295,27 +342,45 @@ export function registerBackground(d: BackgroundDeps) {
     dragTimer = setInterval(() => {
       if (!dragOff || Date.now() - started > 120_000) { stopDrag(); return }   // 兜底：收不到松开事件也不会一直跟着
       const p = screen.getCursorScreenPoint()
-      place({ x: p.x - dragOff.x, y: p.y - dragOff.y, width: BALL_SIZE, height: BALL_SIZE })
+      place({ x: p.x - dragOff.x, y: p.y - dragOff.y, width: sizePx(), height: sizePx() })
     }, 8)
   }))
   ipcMain.on('ball:drag', fromBall(() => { /* 位置由上面的定时器跟随光标，这里不再处理 */ }))
   ipcMain.on('ball:dragEnd', fromBall(() => {
     if (!dragFrom) return
     const c = screen.getCursorScreenPoint()
-    const off = dragOff ?? { x: BALL_SIZE / 2, y: BALL_SIZE / 2 }
+    const off = dragOff ?? { x: sizePx() / 2, y: sizePx() / 2 }
     stopDrag()
-    pos = snapBall({ x: c.x - off.x, y: c.y - off.y }, areas())
+    pos = snapBall({ x: c.x - off.x, y: c.y - off.y }, areas(), sizePx())
     dragFrom = null
     cfg.ballPos = pos; save()
     placeBall()
     if (!hovering) maybeHide()
   }))
-  ipcMain.on('ball:click', fromBall(() => toggleMain()))
+  ipcMain.on('ball:click', fromBall(() => toggleQuick()))
+  ipcMain.on('ball:hideBall', fromBall(() => configure({ ball: false })))
+  ipcMain.on('ball:quickToggle', fromBall(() => toggleQuick()))
+  ipcMain.on('ball:toggleMain', fromBall(() => { if (quickOpen) closeQuick(); toggleMain() }))
+  ipcMain.on('ball:showMain', fromBall(() => { if (quickOpen) closeQuick(); showMain() }))
+  ipcMain.on('ball:quickClose', fromBall(() => closeQuick()))
+  ipcMain.on('ball:quickSubmit', fromBall((mode, text) => {
+    if (snap.locked || (mode !== 'ask' && mode !== 'terminal') || typeof text !== 'string') return
+    const t = text.trim().slice(0, 8000)
+    if (!t) return
+    closeQuick()
+    d.send({ type: mode === 'ask' ? 'ball:quickAsk' : 'ball:quickTerminal', text: t })
+  }))
+  ipcMain.on('ball:watchdogPause', fromBall((paused) => {
+    if (snap.locked || typeof paused !== 'boolean') return
+    d.watchdog.setPaused(paused); schedule()
+  }))
+  ipcMain.on('ball:openTransfers', fromBall(() => { if (!snap.locked) perform({ type: 'ui', action: { type: 'transfers' } }) }))
   ipcMain.on('ball:menu', fromBall(() => {
     if (!ball || menuOpen) return
+    if (quickOpen) closeQuick()
     collapse()
     menuOpen = true
-    Menu.buildFromTemplate(toTemplate(ballMenu(snap))).popup({ window: ball, callback: () => { menuOpen = false; if (!hovering) maybeHide() } })
+    Menu.buildFromTemplate(toTemplate(ballMenu(snap, { size: cfg.ballSize, hideDelay: cfg.ballHideDelay, autoHide: cfg.ballAutoHide }))).popup({ window: ball, callback: () => { menuOpen = false; if (!hovering) maybeHide() } })
   }))
   // 状态卡上的「去处理」：只认打开会话
   ipcMain.on('ball:openSession', fromBall((sid) => { if (typeof sid === 'string' && sid && !snap.locked) perform({ type: 'openSession', sessionId: sid }) }))
@@ -355,7 +420,7 @@ export function registerBackground(d: BackgroundDeps) {
   app.on('activate', showMain)   // macOS 点 Dock 图标
 
   // 自测钩子（仅开发版）：主进程 inspector 里看托盘 / 悬浮球
-  if (!app.isPackaged) (globalThis as Record<string, unknown>).__lingshellBg = { tray, get ball() { return ball }, menu: () => trayMenu(snap), ballMenu: () => ballMenu(snap), snap: () => snap, perform, cfg }
+  if (!app.isPackaged) (globalThis as Record<string, unknown>).__lingshellBg = { tray, get ball() { return ball }, menu: () => trayMenu(snap), ballMenu: () => ballMenu(snap, { size: cfg.ballSize, hideDelay: cfg.ballHideDelay, autoHide: cfg.ballAutoHide }), snap: () => snap, perform, cfg }
 
   return {
     onEvent: (ev: AppEvent) => { status.onEvent(ev); schedule() },

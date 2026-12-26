@@ -3,6 +3,7 @@ import type { AppEvent, ItemKind, ItemStatus, ToolCallInfo, TodoItem, PlanStepVi
 import { HOST_NOTICE_AGENT, tr, stripAttachmentsBlocks } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import { logger } from '../../lib/logger.js'
+import { skillPromptTitle } from './skillPrompt.js'
 
 // 对话时间线里的一个可渲染单元（聚合自 agent item 事件）
 export interface ConvItem {
@@ -546,7 +547,7 @@ export function useConversation(activeSessionId: string, onFirstUserMessage?: (s
     addUserMessage(sid, text, atts)
     // 首条用户消息用作会话标题。放在显示消息之后、且脱离当前同步流（命名会触发 App
     // refreshSessions→setSessions 重渲染，若在 addUserMessage 前同步触发会吞掉首条乐观气泡）。
-    if (isFirst) queueMicrotask(() => onFirstUserMessage?.(sid, text.trim() || atts?.view[0]?.name || tr('附件')))
+    if (isFirst) queueMicrotask(() => onFirstUserMessage?.(sid, skillPromptTitle(text, atts?.view[0]?.name || tr('附件'))))
     dispatch(sid, text, atts)
     return true
   }

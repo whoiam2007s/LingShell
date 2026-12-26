@@ -327,7 +327,8 @@ export type AppEvent =
   | AppSummonEvent
   | ScreenshotCapturedEvent | ScreenshotTextEvent
   | SafetyChangedEvent
-  | TrayActionEvent | WatchdogPausedEvent | BackgroundChangedEvent
+  | TrayActionEvent | BallQuickEvent | WatchdogPausedEvent | BackgroundChangedEvent
+  | SpeechStatusEvent
 
 // ssh:// 链接唤起（见 desktop/main/app/sshUrl.ts）：已在运行时由主进程推送；冷启动时 UI 挂载后用 sshUrl.takePending() 取
 export type SshUrlOpenEvent = { type: 'sshUrl:open'; target: import('../terminal/index.js').SshUrlTarget }
@@ -353,7 +354,14 @@ export type ScreenshotTextEvent = { type: 'screenshot:text'; text: string; mode?
 export type SafetyChangedEvent = { type: 'safety:changed'; sessionId: string; what: 'preview' | 'sudo' }
 // 托盘 / 悬浮球菜单的动作：主进程已把主窗口显示出来，界面接着做（新建会话 / 连主机 / 开仪表盘…，见 desktop/main/app/background.ts）
 export type TrayActionEvent = { type: 'tray:action'; action: import('../ui/index.js').TrayUiAction }
+
+// 悬浮球迷你快速输入条提交：问 AI / 发到当前终端
+export type BallQuickEvent =
+  | { type: 'ball:quickAsk'; text: string }
+  | { type: 'ball:quickTerminal'; text: string }
 // 看门狗全局暂停状态变化（设置页 / 托盘 / 悬浮球任一处切换）
 export type WatchdogPausedEvent = { type: 'watchdog:paused'; paused: boolean }
 // 托盘 / 悬浮球改了启动与后台的开关（悬浮球、透明度等）：设置页的开关跟着变，不显示旧状态
 export type BackgroundChangedEvent = { type: 'background:changed'; status: import('../ui/index.js').BackgroundStatus }
+// 语音输入：本地模型初始化进度 / 引擎状态变化（输入框语音按钮与设置页据此刷新）
+export type SpeechStatusEvent = { type: 'speech:status'; status: import('./types.js').SpeechStatus }

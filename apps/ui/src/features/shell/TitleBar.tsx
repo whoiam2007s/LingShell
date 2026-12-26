@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Settings, Minus, Square, Copy, X, Lock, Search, CircleHelp, Server, BarChart3, LayoutDashboard, Sun, Moon, Check, Monitor } from 'lucide-react'
+import { Settings, Minus, Square, Copy, X, Lock, Search, CircleHelp, Server, BarChart3, LayoutDashboard, Sun, Moon, Check, Monitor, PanelRight } from 'lucide-react'
 import { UpdateBadge } from './UpdateBadge.js'
 import { UI_THEMES, kindOf, themeLabel, tr, type UiTheme } from '@lingshell/shared'
 import { saveLook, useLook } from '../../lib/appearance.js'
@@ -22,7 +22,8 @@ function winApi(): WindowAPI | undefined {
 
 // onOpenSettings 不传 = 不显示设置按钮（锁屏上用）
 // onToggleHosts：主机面板开关（锁屏上不传 = 不显示）；onOpenUsage：用量统计弹窗（同上）
-export function TitleBar({ onOpenSettings, onOpenPalette, onOpenHelp, onOpenUsage, onToggleHosts, hostsOpen, onOpenDashboard }: { onOpenSettings?: () => void; onOpenPalette?: () => void; onOpenHelp?: () => void; onOpenUsage?: () => void; onToggleHosts?: () => void; hostsOpen?: boolean; onOpenDashboard?: () => void }) {
+// onToggleTerminal：右侧终端面板显示 / 隐藏（锁屏上不传 = 不显示）
+export function TitleBar({ onOpenSettings, onOpenPalette, onOpenHelp, onOpenUsage, onToggleHosts, hostsOpen, onOpenDashboard, onToggleTerminal, terminalOpen }: { onOpenSettings?: () => void; onOpenPalette?: () => void; onOpenHelp?: () => void; onOpenUsage?: () => void; onToggleHosts?: () => void; hostsOpen?: boolean; onOpenDashboard?: () => void; onToggleTerminal?: () => void; terminalOpen?: boolean }) {
   const [platform, setPlatform] = useState<string>('win32')
   const [maximized, setMaximized] = useState(false)
   useKeybindings()   // 按钮 title 里的快捷键随自定义即时更新
@@ -62,6 +63,12 @@ export function TitleBar({ onOpenSettings, onOpenPalette, onOpenHelp, onOpenUsag
           <button data-host-panel-toggle onClick={onToggleHosts} title={tr('主机与工作区') + keyHint('hostPanel')} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
             className={`ml-2 flex h-6 items-center gap-1 rounded-md px-2 text-[12px] transition-colors hover:bg-[var(--color-bg-hover)] ${hostsOpen ? 'bg-[var(--color-accent-bg)] text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]'}`}>
             <Server className="h-3.5 w-3.5" />{tr('主机')}
+          </button>
+        )}
+        {onToggleTerminal && (
+          <button data-terminal-panel-toggle onClick={onToggleTerminal} title={(terminalOpen ? tr('隐藏终端面板') : tr('显示终端面板')) + keyHint('terminalPanel')} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+            className={`flex h-6 items-center gap-1 rounded-md px-2 text-[12px] transition-colors hover:bg-[var(--color-bg-hover)] ${terminalOpen ? 'bg-[var(--color-accent-bg)] text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]'}`}>
+            <PanelRight className="h-3.5 w-3.5" />{tr('终端')}
           </button>
         )}
         {onOpenDashboard && (

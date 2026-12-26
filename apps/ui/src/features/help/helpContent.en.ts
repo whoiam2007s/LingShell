@@ -3,7 +3,7 @@
 import {
   Activity, AppWindow, ArchiveRestore, AtSign, BarChart3, BookMarked, BookOpen, BookOpenText, Boxes, CalendarClock, CircleHelp, ClipboardCheck,
   Container, Cpu, Database, EthernetPort, Eye, FileCode2, FileKey2, FileSearch, FolderTree, GitBranch, GitBranchPlus, GitCompare, HardDrive,
-  Keyboard, Layers, LayoutDashboard, Link2, ListChecks, ListTree, LockKeyhole, MessageSquare, MonitorDot, Network, Palette, Paperclip, Plug,
+  Keyboard, Layers, LayoutDashboard, Link2, ListChecks, ListTree, LockKeyhole, MessageSquare, Mic, MonitorDot, Network, Palette, Paperclip, Plug,
   Radar, Rocket, ScrollText, Search, Send, Server, ServerCog, Shield, ShieldCheck, Siren, Smartphone, Sparkles, Stethoscope, Table2,
   TerminalSquare, TrendingUp, Video, Wand2, Zap,
 } from 'lucide-react'
@@ -12,7 +12,7 @@ import type { SettingsTab } from '../settings/index.js'
 
 /** 英文帮助正文里设置页的写法（"Settings → 页名"）：英文界面的设置页译名之外再认这一份，正文链接不依赖词典是否已对齐 */
 export const HELP_SETTINGS_TITLES_EN: Record<SettingsTab, string> = {
-  model: 'Model settings', ssh: 'Hosts & connections', terminal: 'Terminal', ai: 'AI & security', general: 'General',
+  model: 'Model settings', ssh: 'Hosts & connections', terminal: 'Terminal', ai: 'AI & security', voice: 'Voice input', general: 'General',
   templates: 'Task templates', runbooks: 'Runbooks', schedules: 'Scheduled inspections', mcp: 'MCP servers',
   keys: 'SSH keys', network: 'Network proxy', recordings: 'Terminal recordings', about: 'About',
   maintenance: 'Backup & diagnostics', shortcuts: 'Keyboard shortcuts', skills: 'Skills', agents: 'Agents', secrets: 'Secret vault', mobile: 'Mobile access',
@@ -400,6 +400,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'It doesn\'t pop up when you move the cursor back into the middle of the command to edit, or when the input is empty or only spaces. Not supported in PowerShell / cmd terminals.',
       ] },
       { h: 'Terminal appearance', p: '"Settings → Terminal → Appearance": font size, color scheme (default "Follow app theme": uses the terminal colors matching the current app theme; or fix it to Dark, Light, Solarized Dark, Dracula, One Dark, Monokai, GitHub Light, Tokyo Night, Nord, Solarized Light, or High contrast), font, line height, cursor style (block / underline / bar) and blinking, and scrollback lines (default 5000). There\'s a preview below; changes save automatically and apply to open terminals right away. You can also adjust the font size in the terminal with Ctrl+= / Ctrl+- / Ctrl+0.', tips: ['Enter the name of a monospace font installed on your system; fonts that aren\'t installed fall back to the built-in font.'] },
+      { h: 'Collapse the terminal panel', p: 'Use the "Terminal" toggle in the title bar, the hide button at the top right of the terminal area, "Show / hide terminal panel" in the command palette, or the default `Ctrl+Alt+T` shortcut to collapse the whole right-hand terminal area so the chat fills the window. Collapsing only hides the UI: terminal sessions, SSH, AI execution, recordings and transfers keep running; reopening restores the previous width, tabs, split layout, drawers and file tabs, and the shown / hidden state persists across restarts. While hidden, terminal shortcuts do not affect invisible terminals; the global "Focus terminal" and "New local terminal" actions expand the panel automatically.' },
     ],
   },
   {
@@ -1660,10 +1661,10 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         '"Minimize to tray when closing the main window" is on by default: clicking × at the top right just hides to the tray, and the first time a notification says "LingShell is still running in the background; open it from the tray". To really quit, use "Quit" in the tray or floating ball right-click menu; if transfers are still running you\'re asked to confirm. With this switch off, × quits directly.',
         'While the app is locked, the tray only shows "LingShell (locked)" and the right-click menu only has "Show main window" and "Quit".',
       ] },
-      { h: 'Floating ball', p: 'Turn on "Show floating ball" (or search "Floating ball" in the command palette) and a small always-on-top ball appears on the desktop: gray = idle, spinning blue = AI running, flashing orange + number = approvals pending, red = watchdog alarm or recent AI error (clears once you view the main window).', tips: [
-        'Hover to expand a status card: running sessions (each row is clickable and switches to that session), pending approvals (command + host + "Handle"), watchdogs, transfer progress, and the current host\'s CPU / memory (only with "Host stats collection" on). The card lists up to 5 sessions and 3 pending approvals, with "N more" beyond that; the number in the heading is the total. Move the mouse away to collapse it.',
-        'Left click: show / hide the main window. Right click: Show main window, Quick ask (opens the main window and focuses the chat input), Handle pending approvals, Open dashboard, Pause / resume watchdogs, Lock app, Opacity (40% / 60% / 80% / 100%), Hide floating ball, Quit.',
-        'Drag it anywhere; the position is remembered. Dragged to the left or right screen edge it snaps, and with "Auto-hide at edge" on only half the ball shows after the mouse leaves; hover to slide it out fully. After switching monitors / changing resolution it moves back on screen automatically.',
+      { h: 'Floating ball', p: 'Turn on "Show floating ball" (or search "Floating ball" in the command palette) and a small always-on-top ball appears on the desktop: gray = idle, spinning blue = AI running, flashing orange + number = approvals pending, red = watchdog alarm, recent AI error (clears once you view the main window), or host CPU / memory above 90%; transfers show a progress arc on the ball, and an app update shows a corner badge at the bottom left.', tips: [
+        'Hover to expand a status card: running sessions (with current step and elapsed time; click to switch), pending approvals (command + host + "Handle", up to 8 entries, scrollable), watchdogs (pause / resume inline), transfers (click to open the transfer panel), the failed session (click to open it), and the current host\'s CPU / memory (only with "Host stats collection" on). Move the mouse away to collapse it.',
+        'Left click: opens a mini input bar (just one input box that sends a message to AI) without opening the main window — Enter sends, Esc closes. While recording, the ring animation is shown inside the mic knob and the polished text is inserted into the input box. Double-click: hides the floating ball. Right click: Show main window, New session, New local terminal, System screenshot (region / window / fullscreen / stitch / delay), Connect to host, Quick ask, Handle pending approvals, Open dashboard, Pause / resume watchdogs, Lock app, Appearance & feel (ball size / auto-hide at edge / auto-hide delay), Opacity, Settings, Hide floating ball, Quit.',
+        'Drag it anywhere; the position is remembered. Dragged to the left or right screen edge it snaps, and near the top / bottom it snaps to a corner; with "Auto-hide at edge" on only half the ball shows after the mouse leaves (delay adjustable in settings), and hover slides it out fully. After switching monitors / changing resolution it moves back on screen automatically. Settings also offer ball size (small / standard / large).',
         'While the app is locked the ball shows a lock, hovering only shows "Locked", and the right-click menu only has "Show main window", "Hide floating ball" and "Quit".',
       ] },
     ],
@@ -1936,6 +1937,30 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'What happens on confirm follows the settings: add to the current composer, save to the screenshots folder, copy to the clipboard. Each can be toggled independently.',
         'OCR uses built-in system capabilities: Windows OCR on Windows (install the matching language pack), Vision on macOS, and tesseract on Linux (install it yourself). If unavailable you get a message; screenshots still work.',
         'The "Annotate image" button in the image preview top bar opens the same overlay to keep editing that image.',
+      ] },
+    ],
+  },
+  {
+    id: 'voice', title: 'Voice input and voice commands', icon: Mic, settings: 'voice',
+    blocks: [
+      { p: 'Voice input lets you use the microphone directly in the chat composer, with recognition running locally; standalone voice commands at the end can send or re-record, handy when typing is inconvenient or you want to dictate quickly. Audio and transcripts are processed in local memory only: never uploaded, written to disk, or logged.' },
+      { h: 'Setup and recording', steps: [
+        'Open "Settings → Voice input" and click "Download & initialize" to prepare the local recognition model (about 170 MB, only needed once); the cloud recognition entry is not developed yet.',
+        'Once the local model is ready, a mic button appears before the send button in the composer. Click it to start recording: transcribed text appears live and a ring animation shows on the mic button; click it again or click "Stop & polish" to finish early.',
+        'Recording stops automatically after the "Auto-stop on silence" delay (3 seconds by default, adjustable from 1 to 10 seconds) or at the 120-second limit. With "Polish with AI after stopping" enabled (on by default), the current model is called once to clean up spoken words, falling back to the raw transcript on failure or timeout; the result is inserted at the cursor without overwriting existing drafts and is not sent automatically.',
+        'During recording, click "Cancel (Esc)" to discard the input. When the local model is not initialized or the platform is unsupported, the mic button is not shown. The speech engine exits automatically after "Auto-exit when idle" minutes (3 minutes by default, adjustable from 1 to 30 minutes) to free memory, and starts again on the next mic click.',
+      ], tips: [
+        'Audio and transcripts are processed in local memory only: never uploaded, written to disk, or logged. Only with "Polish with AI after stopping" enabled is the transcribed text sent to the model service with the current model profile (audio is never sent).',
+        'By default the transcript only fills the composer; messages are sent, line breaks inserted, input cancelled, or recording restarted only when you clearly say a voice command at the end.',
+      ] },
+      { h: 'Voice commands', p: 'Say one of the following commands on its own at the end of an utterance (a pause or punctuation is required before the command; punctuation around it is fine). The command is stripped before the rest is handled:', steps: [
+        'Send commands (the built-in phrases are currently Chinese; roughly send / send message / send it now / send it / just send): strip the command and send the current content directly. If nothing precedes the command, the existing composer draft is sent; if that is empty too, nothing is sent.',
+        'Newline: strip the command and insert a line break only, without sending.',
+        'Cancel (cancel / never mind): discard this transcript without changing the composer or sending anything.',
+        'Restart: discard this transcript and immediately start recording again.',
+      ], tips: [
+        'Works in both the main composer and the floating ball quick input; the same words in the middle of the body are not treated as commands.',
+        'Terminal commands starting with `!` are never executed automatically by voice commands.',
       ] },
     ],
   },

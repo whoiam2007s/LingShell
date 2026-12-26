@@ -711,6 +711,14 @@ export const desktop: Record<string, string> = {
   '点击查看结果': 'Click to see the result',
   'AI 出错：{err}': 'AI error: {err}',
   '会话「{name}」': 'Session "{name}"',
+  // bgStatus.ts：悬浮球卡片里的会话步骤
+  '思考中': 'Thinking',
+  '正在调用 {name}': 'Calling {name}',
+  '回复中': 'Replying',
+  '重试中（{attempt}/{max}）': 'Retrying ({attempt}/{max})',
+  '正在重试（{attempt}/{max}）': 'Retrying ({attempt}/{max})',
+  '等待授权': 'Waiting for approval',
+  '处理中': 'Processing',
   // updater.ts
   '灵壳 {version} 已下载': 'LingShell {version} downloaded',
   '在 设置 → 关于 点「重启以更新」，或下次退出时自动安装': 'Click "Restart to update" in Settings → About, or it installs automatically the next time you quit',

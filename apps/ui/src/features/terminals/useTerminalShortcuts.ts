@@ -9,11 +9,12 @@ const NO_REPEAT = new Set(['tab.new', 'tab.close', 'tab.broadcast', 'tab.duplica
 // 终端里的按键经 TerminalPane 的 attachCustomKeyEventHandler 放过（不发给 shell）后冒泡到这里。
 // 字号三键只在焦点在终端时生效，其它输入框里保持原生行为。preventDefault 同时拦住 Electron 默认菜单的缩放加速键（Ctrl+-/Ctrl+0）。
 // 命令面板 / 帮助 / 主机面板 / 锁定由 App 处理；搜索 / 跳命令 / 自然语言写命令由 TerminalPane 处理。
-export function useTerminalShortcuts(h: { newTerm: () => void; closeTerm: () => void; cycle: (d: 1 | -1) => void; broadcast?: () => void; duplicate?: () => void; pane?: (d: PaneDir) => void; compose?: () => void; explorer?: () => void }) {
+export function useTerminalShortcuts(h: { newTerm: () => void; closeTerm: () => void; cycle: (d: 1 | -1) => void; broadcast?: () => void; duplicate?: () => void; pane?: (d: PaneDir) => void; compose?: () => void; explorer?: () => void; enabled?: boolean }) {
   const ref = useRef(h)
   ref.current = h
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (ref.current.enabled === false) return
       const a = actionOf(e)
       if (!a || !(a.startsWith('tab.') || a.startsWith('pane.') || a.startsWith('term.font') || a === 'term.compose' || a === 'explorer')) return
       // 有弹窗开着（设置、确认框、授权/指纹弹窗…都是全屏 fixed inset-0 遮罩）时不响应：

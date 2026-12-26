@@ -80,6 +80,8 @@ export const sharedB: Record<string, string> = {
   '开 / 关当前终端的资源管理器（右侧活动栏同名按钮同效）。同 VS Code（Ctrl+Shift+E）。': 'Toggle the Explorer for the current terminal (same as the Explorer button in the right activity bar). Same as VS Code (Ctrl+Shift+E).',
   '主机面板': 'Host panel',
   '开 / 关主机面板：收藏、最近连接、分组、延迟、工作区（标题栏「主机」按钮同效）。': 'Toggle the host panel: favorites, recent connections, groups, latency, workspaces (same as the Hosts button in the title bar).',
+  '终端面板': 'Terminal panel',
+  '开 / 关右侧终端面板：只隐藏界面，终端会话、运行中的命令和 AI 执行继续在后台运行（标题栏「终端」按钮同效）。': 'Toggle the right terminal panel: hides the UI only; terminal sessions, running commands and AI execution keep running in the background (same as the Terminal button in the title bar).',
   '锁定应用': 'Lock app',
   '立即锁定应用（需先在「设置 → AI 与安全」里启用应用锁；标题栏的锁按钮同效）。未启用应用锁时这个键照常交给终端。': 'Lock the app now (enable App lock in Settings → AI & Security first; same as the lock button in the title bar). Without App lock this key goes to the terminal as usual.',
   '放大界面': 'Zoom in',

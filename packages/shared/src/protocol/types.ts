@@ -389,6 +389,10 @@ export interface SystemSettings {
   editorGotoArgs?: string
   // 更新：用户点了「跳过这个版本」，顶栏不再提示该版本（设置页仍可手动检查）。'' / 缺省 = 不跳过
   updateSkipVersion?: string
+  // 语音输入（设置 → 语音）：停顿多久自动停止（秒 1–10，缺省 3）/ 停止后是否用 AI 整理 / 本地引擎空闲退出分钟数（1–30，缺省 3）
+  voiceSilenceStopSec?: number
+  voicePolish?: boolean
+  voiceIdleExitMin?: number
   // 新手引导：完成 / 跳过时写入当前版本号（如 '0.2.1'）。'' / 缺省 = 没看过，启动时自动弹一次；帮助里可随时重看
   onboardingDoneVersion?: string
 }
@@ -421,9 +425,31 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettings = {
   commandRules: [],
   uiTheme: 'dark', uiThemeDark: 'dark', uiThemeLight: 'light', uiZoom: 1, iconSize: 'small',
   uiEffects: true,
+  voiceSilenceStopSec: 3, voicePolish: true, voiceIdleExitMin: 3,
   updateSkipVersion: '',
   onboardingDoneVersion: '',
 }
+
+// ── 语音输入（本地 STT）───────────────────────────────────────
+export type SpeechInitPhase = 'idle' | 'downloading' | 'verifying' | 'done' | 'error'
+export interface SpeechInitState {
+  phase: SpeechInitPhase
+  receivedBytes?: number
+  totalBytes?: number
+  percent?: number
+  error?: string
+}
+export type SpeechEngineState = 'stopped' | 'starting' | 'ready' | 'error'
+export interface SpeechStatus {
+  runtimeAvailable: boolean   // 原生语音运行时能否加载
+  localReady: boolean         // 本地模型文件已就绪
+  init: SpeechInitState
+  engine: { state: SpeechEngineState; error?: string }
+}
+export interface SpeechStartResult { sessionId: string }
+export interface SpeechAudioResult { text: string }
+export interface SpeechEndResult { text: string }
+export interface SpeechPolishResult { text: string; polished: boolean; error?: string }
 
 // 用户设置。apiKey 在主进程经 safeStorage 加密存储，跨 IPC 传输时仅在保存方向出现。
 export interface AppSettings {

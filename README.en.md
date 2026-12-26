@@ -20,7 +20,7 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 - **Built for both coding and ops**: on the dev side — AI reads and writes code, runs tests, code-review roles, a Git panel (diff / stage / commit / branch / merge / rebase / stash / blame), error-to-editor jump; on the ops side — multi-host, file transfer, databases, Docker, Kubernetes, scheduled inspection, certificates, compliance, deployment review, logs, and troubleshooting.
 - **Controllable by design**: app lock, secret vault, four execution modes (confirm each / confirm once / trust / dry run), command rules, per-host authorization, AI review, time-limited sudo elevation, and local audit.
 
-> Early preview (0.3.0). APIs, configuration formats, and features may change. Try it in a test environment first.
+> Early preview (0.3.4). APIs, configuration formats, and features may change. Try it in a test environment first.
 
 ## Features
 
@@ -33,11 +33,13 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 ### Development workflow
 
 - Local terminals (Git Bash / PowerShell / cmd / WSL on Windows; native shells on macOS / Linux) and SSH terminals.
+- **Collapsible terminal panel**: use the "Terminal" toggle in the title bar, the hide button on the panel, the command palette, or `Ctrl+Alt+T` to hide / restore the whole right-hand terminal area. Hiding only changes visibility — terminal sessions, SSH and AI execution keep running, and reopening restores the previous width, tabs and split layout.
 - AI chat, tool calls, approval cards, four execution modes, execution plans with a progress bar, rollback plans, audit trail, per-turn file changes and undo.
 - Fork from any message (the new session starts with a model-generated summary of the previous session plus the last 3 turns verbatim; the title is generated from that summary in the background), continue in a new session from a summary (same background title rule), and new sessions get a short, clear title generated from your first request in the background (never blocking chatting or switching); thinking depth in four levels (off / low / medium / high, per profile and per session; the slider shows current and arc effects of different strength, turnable off under Appearance); automatic context compaction plus manual compact from the notice or the context ring in the footer.
 - Git panel: diff, stage / commit, branch / merge / rebase / stash / blame, AI commit messages.
 - Error location (`file:line` / VS Code Remote), config explanation, API debugger (SSE / streaming / file download), local/remote Docker and K8s.
 - Split panes, broadcast input, pinned/colored/renamed tabs, tmux session persistence, command success/failure marks, history, completion, quick commands, composer, keyword highlighting and alerts.
+- **Voice input & voice commands**: initialize the local model in Settings → Voice input, then use the mic button in the composer for local streaming dictation; after stopping, AI can polish the text and insert it as a draft. End an utterance with a standalone command (send / newline / cancel / restart) to control sending or re-recording; available in both the main composer and the floating ball quick input.
 - **Projects**: group sessions working on the same thing; a project records a root folder and extra folders (display only), each session keeps its own working folder, and what is shared is project memory and automatic progress. The Projects panel filters by project name / session title and supports drag reorder, pin / archive.
 - **Chat & screenshots**: click the branch tag in the title bar to switch local branches, click the session name to switch recent sessions in the same project; built-in system screenshot (region / active window / fullscreen / all displays stitched, delayed capture, annotation, OCR, export, pin on top, default Alt+Shift+A); image preview supports copy / download / annotate and Markdown renders local images.
 - Attachments/images, Skills, MCP, memory base, cross-host questions, host dashboard.
@@ -55,6 +57,7 @@ LingShell is an open-source AI terminal workbench built for **two roles: develop
 
 - Bottom toolbar: `+` → workspace → Agent → model → usage; hover the four usage metrics (tok/s / cache rate / total / context) for details.
 - App lock, secret vault, command rules, dangerous-command confirmation, AI review, dry-run mode, time-limited sudo elevation, audit trail, terminal recording and session logs.
+- **Floating ball**: left click opens a mini quick-input bar for sending a message directly; hover shows session step / approvals / watchdog / transfers / host stats and update info; supports ball size, edge auto-hide delay, and right-click actions for new session / terminal / screenshot / host connection.
 - Mobile (LAN) read-only session view and approval handling.
 
 ### Feature guide
@@ -63,11 +66,11 @@ Each area has its own page with usage details and caveats (Chinese and English):
 
 | Topic | What's inside |
 | --- | --- |
-| [AI chat & execution](guide/en/ai-chat.md) | Approval cards, execution plans with progress, rollback, run log, automatic session titles & title-bar branch switching, context & manual compaction, image preview, Skills / MCP / memory base, usage details |
+| [AI chat & execution](guide/en/ai-chat.md) | Approval cards, execution plans with progress, rollback, run log, automatic session titles & title-bar branch switching, context & manual compaction, voice input & voice commands, image preview, Skills / MCP / memory base, usage details |
 | [Projects, project memory and progress](guide/en/projects.md) | Projects panel, root / related folders, drag grouping, pinning & archiving, project memory, automatic progress and history search |
 | [System screenshot, annotation and pinning](guide/en/screenshot.md) | Region / active window / fullscreen / all displays stitched, delayed capture, annotation tools, OCR, export, pinned snapshots, image preview and local images |
 | [Agents & subagents](guide/en/agents.md) | Built-in Development / Ops roles, custom and imported agents, background subagents, stop one or all, thinking depth |
-| [Terminal](guide/en/terminal.md) | Local & SSH, split & broadcast, search, quick commands, compose bar, highlight alerts, command marks, instant replay |
+| [Terminal](guide/en/terminal.md) | Local & SSH, panel collapse & shortcut, split & broadcast, search, quick commands, compose bar, highlight alerts, command marks, instant replay |
 | [Hosts & connections](guide/en/hosts.md) | Hosts & groups, imports, keys & credentials, jump / proxy / ProxyCommand, port forwarding, OTP, reconnect |
 | [Files & transfer](guide/en/files.md) | Explorer, SFTP upload/download, resume, dual pane, sudo mode, external editor, directory sync |
 | [Git](guide/en/git.md) | Changes & diffs, stage & commit, branches / merge / rebase / stash, blame, AI commit messages |

@@ -5,7 +5,7 @@ export interface SettingEntry { tab: string; label: string; section?: string; hi
 
 // 各页面的入口文件名（与 SettingsModal 里的渲染对应）；页面里 import 的 settings 目录下组件也算这一页
 export const TAB_ROOTS: Record<string, string> = {
-  model: 'ModelSettings', ssh: 'SshManager', terminal: 'TerminalSettings', ai: 'AiSecuritySettings', general: 'GeneralSettings',
+  model: 'ModelSettings', ssh: 'SshManager', terminal: 'TerminalSettings', ai: 'AiSecuritySettings', voice: 'VoiceSettings', general: 'GeneralSettings',
   keys: 'KeyManager', mcp: 'McpPanel', templates: 'TemplateManager', runbooks: 'RunbookManager', schedules: 'ScheduleManager',
   shortcuts: 'ShortcutSettings', recordings: 'RecordingsPanel', network: 'NetworkSettings', maintenance: 'MaintenancePanel',
   skills: 'SkillsPanel', secrets: 'SecretVaultManager', mobile: 'MobileAccessSettings', compliance: 'ComplianceSettings', about: 'AboutPanel',

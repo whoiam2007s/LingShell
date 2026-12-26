@@ -34,6 +34,7 @@ import { tr, type ProjectPatch, type ProjectView, type SessionMeta, type Termina
 import { client } from './client/index.js'
 import { noteSessionEvent } from './lib/sessionStates.js'
 import { loadTermPrefs } from './lib/termPrefs.js'
+import { loadTermPanelOpen, saveTermPanelOpen } from './lib/termPanelPrefs.js'
 import { logger } from './lib/logger.js'
 import { BookMarked } from 'lucide-react'
 import { MemoryModal } from './features/memory/index.js'
@@ -186,6 +187,34 @@ function AppShell() {
     containerRef: bodyRef,
     onCommit: (w) => client.layout.save({ chatWidth: w }).catch(() => {}),
   })
+
+  // 右侧终端面板显示 / 隐藏：只隐藏界面，TerminalView 保持挂载，终端标签、抽屉、xterm 缓冲和后台会话不丢
+  const [termPanelOpen, setTermPanelOpen] = useState(loadTermPanelOpen)
+  const termPanelOpenRef = useRef(termPanelOpen)
+  termPanelOpenRef.current = termPanelOpen
+  const setTermPanel = useCallback((open: boolean) => {
+    termPanelOpenRef.current = open
+    setTermPanelOpen(open)
+    saveTermPanelOpen(open)
+  }, [])
+  const openTerminalPanel = useCallback(() => { if (!termPanelOpenRef.current) setTermPanel(true) }, [setTermPanel])
+  const closeTerminalPanel = useCallback(() => {
+    if (!termPanelOpenRef.current) return
+    setTermPanel(false)
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('[data-chat-input]')?.focus())
+  }, [setTermPanel])
+  const toggleTerminalPanel = useCallback(() => {
+    if (termPanelOpenRef.current) closeTerminalPanel()
+    else setTermPanel(true)
+  }, [closeTerminalPanel, setTermPanel])
+  const prevTermPanelOpen = useRef(termPanelOpen)
+  useEffect(() => {
+    const wasOpen = prevTermPanelOpen.current
+    prevTermPanelOpen.current = termPanelOpen
+    if (!termPanelOpen || wasOpen) return
+    const timer = setTimeout(() => getActiveTerminal()?.focus(), 60)
+    return () => clearTimeout(timer)
+  }, [termPanelOpen])
 
   const refreshSessions = async () => {
     const list = await client.agent.listPersisted().catch(() => [] as SessionMeta[])
@@ -478,6 +507,21 @@ function AppShell() {
         if (!anyOverlay()) document.querySelector<HTMLTextAreaElement>('[data-chat-input]')?.focus()
         return
       }
+      if (isAction(e, 'terminalPanel')) {
+        e.preventDefault(); e.stopPropagation()
+        if (!e.repeat && !anyOverlay()) toggleTerminalPanel()
+        return
+      }
+      if (!termPanelOpenRef.current && isAction(e, 'focus.terminal')) {
+        e.preventDefault(); e.stopPropagation()
+        if (!e.repeat && !anyOverlay()) openTerminalPanel()
+        return
+      }
+      if (!termPanelOpenRef.current && isAction(e, 'tab.new')) {
+        e.preventDefault(); e.stopPropagation()
+        if (!e.repeat && !anyOverlay()) { openTerminalPanel(); paletteSend({ type: 'newLocal' }) }
+        return
+      }
       if (isAction(e, 'hostPanel')) {
         e.preventDefault(); e.stopPropagation()
         if (!e.repeat) {
@@ -570,13 +614,14 @@ function AppShell() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--color-bg-base)] text-[var(--color-text-primary)] animate-fade-in">
       <TitleBar onOpenSettings={() => setShowSettings(true)} onOpenPalette={() => setPalette(true)} onOpenHelp={() => setHelp(true)} onOpenUsage={() => openUsage()}
-        hostsOpen={!!hostPanel} onToggleHosts={() => setHostPanel((p) => (p ? null : { tab: 'hosts' }))} onOpenDashboard={() => { setHostPanel(null); openDashboard() }} />
+        hostsOpen={!!hostPanel} onToggleHosts={() => setHostPanel((p) => (p ? null : { tab: 'hosts' }))} onOpenDashboard={() => { setHostPanel(null); openDashboard() }}
+        terminalOpen={termPanelOpen} onToggleTerminal={toggleTerminalPanel} />
       <div ref={bodyRef} className="relative flex min-h-0 flex-1 overflow-hidden">
         {hostPanel && <HostPanel key={`${hostPanel.tab}:${hostPanel.save ?? ''}`} initialTab={hostPanel.tab} saveWorkspace={hostPanel.save}
           onClose={() => setHostPanel(null)} onEditHosts={() => openSettingsAt('ssh')}
           onNewHost={() => { setSettingsTab('ssh'); setSettingsFocus(undefined); setSshNewHostSeq(Date.now()); setShowSettings(true) }} />}
         {/* 会话面板（对话 + header 都在 ChatPanel 内）。宽度可拖拽（含左侧活动栏），侧边面板内联在活动栏与对话之间，与对话并排 */}
-        <div className="flex h-full shrink-0 overflow-hidden" style={{ width: chatWidth }}>
+        <div className={`flex h-full overflow-hidden ${termPanelOpen ? 'shrink-0' : 'min-w-0 flex-1'}`} style={termPanelOpen ? { width: chatWidth } : undefined}>
         <ActivityBar side="left">
           {/* 左侧活动栏分三组：① 文件与项目 ② 历史与记录 ③ 数据与工具；资源管理器 / 授权依赖当前会话，无会话时隐藏 */}
           {/* ① 文件与项目：项目分组（会话归组 + 共享记忆）；资源管理器跟着当前会话的工作目录走 */}
@@ -675,14 +720,16 @@ function AppShell() {
             )}
         </SessionDrawer>
         </div>
-        {/* 可拖拽分割线：调整会话面板 ↔ 终端 宽度 */}
-        <div onMouseDown={onSplitDrag} title={tr('拖动调整宽度')}
-          className="group relative w-px shrink-0 cursor-col-resize bg-[var(--color-border-subtle)] hover:bg-[var(--color-accent)]">
-          <div className="absolute inset-y-0 -left-1 -right-1" />
-        </div>
-        {/* 终端 */}
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <TerminalView />
+        {/* 可拖拽分割线：调整会话面板 ↔ 终端 宽度（终端面板收起时不显示） */}
+        {termPanelOpen && (
+          <div onMouseDown={onSplitDrag} title={tr('拖动调整宽度')}
+            className="group relative w-px shrink-0 cursor-col-resize bg-[var(--color-border-subtle)] hover:bg-[var(--color-accent)]">
+            <div className="absolute inset-y-0 -left-1 -right-1" />
+          </div>
+        )}
+        {/* 终端：收起时只隐藏不移除，保持 TerminalView 挂载，终端会话 / xterm / 抽屉状态不丢 */}
+        <div className={`min-w-0 overflow-hidden ${termPanelOpen ? 'flex-1' : 'hidden'}`}>
+          <TerminalView panelOpen={termPanelOpen} onClosePanel={closeTerminalPanel} onOpenPanel={openTerminalPanel} />
         </div>
         {showSettings && (
           <SettingsModal
@@ -757,6 +804,7 @@ function AppShell() {
             onOpenSettings={fromPalette((tab: SettingsTab, focus?: Omit<SettingsFocus, 'n'>) => setTimeout(() => openSettingsAt(tab, focus), 0))}
             onOpenHelp={(t?: HelpTarget) => { setShowSettings(false); closeDashboard(); setHelp(t ?? true) }}
             onOpenHosts={fromPalette((tab: HostPanelTab, save?: boolean) => setHostPanel({ tab, save }))}
+            onToggleTerminal={fromPalette(toggleTerminalPanel)}
             onDrawer={fromPalette(setDrawer)} onNewSession={fromPalette(() => { void newSession() })}
             onSearchHistory={fromPalette((q: string) => { setHistoryQuery(q); setDrawer('projects') })} />
         )}

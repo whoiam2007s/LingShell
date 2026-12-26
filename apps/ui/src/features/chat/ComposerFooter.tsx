@@ -6,10 +6,11 @@ import { tr } from '@lingshell/shared'
  * 输入框底部工具栏：左槽「+ 菜单 / 模型」，右槽「性能指标 / 执行模式 / 停止与发送」。
  * 只负责排版与两个动作按钮，内容由 Composer 组装后传进来。
  */
-export function ComposerFooter({ left, usage, mode, busy, showSend, bang, disabled, onSend, onStop }: {
+export function ComposerFooter({ left, usage, mode, voice, busy, showSend, bang, disabled, onSend, onStop }: {
   left: ReactNode
   usage?: ReactNode
   mode?: ReactNode
+  voice?: ReactNode
   busy: boolean
   showSend: boolean
   bang: string | null
@@ -23,6 +24,7 @@ export function ComposerFooter({ left, usage, mode, busy, showSend, bang, disabl
       <div className="flex shrink-0 items-center gap-2">
         {usage}
         {mode}
+        {voice}
         {busy && (
           <button onClick={onStop} title={tr('停止')} data-composer-stop
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--color-danger)] text-[var(--color-bg-base)] transition-all hover:opacity-80">
@@ -33,7 +35,7 @@ export function ComposerFooter({ left, usage, mode, busy, showSend, bang, disabl
           <button onClick={onSend} data-composer-send disabled={disabled}
             title={bang !== null ? tr('在当前终端执行（不发给 AI）') : busy ? tr('追问：当前步骤结束后、AI 下一次请求前插入（Alt+Enter：本轮结束后再发）') : tr('发送')}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--color-accent)] text-[var(--color-bg-base)] transition-all hover:bg-[var(--color-accent-dim)] disabled:cursor-not-allowed disabled:opacity-30">
-            {bang !== null ? <Terminal className="h-3.5 w-3.5" /> : <Send className="h-3.5 w-3.5" />}
+            {bang !== null ? <Terminal className="h-4 w-4" /> : <Send className="h-4 w-4" />}
           </button>
         )}
       </div>

@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AutoSaveState } from './autoSave.js'
 import { AutoSaveBadge, AutoSaveReport, type AutoSaveReporter } from './useAutoSave.js'
 import { uiLayerOpen } from '../../components/ui/layer.js'
-import { X, Cpu, Server, SlidersHorizontal, FileText, CalendarClock, Video, Info, BookOpen, Plug, KeyRound, Globe, TerminalSquare, ShieldCheck, ArchiveRestore, Keyboard } from 'lucide-react'
+import { X, Cpu, Server, SlidersHorizontal, FileText, CalendarClock, Video, Info, BookOpen, Plug, KeyRound, Globe, TerminalSquare, ShieldCheck, ArchiveRestore, Keyboard, Mic } from 'lucide-react'
 import { SshManager } from './basics/SshManager.js'
 import { KeyManager } from './connection/KeyManager.js'
 import { McpPanel } from './productivity/McpPanel.js'
 import { TerminalSettings } from './basics/TerminalSettings.js'
 import { AiSecuritySettings } from './basics/AiSecuritySettings.js'
+import { VoiceSettings } from './basics/VoiceSettings.js'
 import { GeneralSettings } from './basics/GeneralSettings.js'
 import { TemplateManager } from './productivity/TemplateManager.js'
 import { RunbookManager } from './productivity/RunbookManager.js'
@@ -32,7 +33,7 @@ import { TITLES, type SettingsTab } from './titles.js'
 export type { SettingsTab }
 // 左侧菜单：分组（组标题小号灰字）→ 各页
 const ICONS: Record<SettingsTab, React.ComponentType<{ className?: string }>> = {
-  model: Cpu, ssh: Server, terminal: TerminalSquare, ai: ShieldCheck, general: SlidersHorizontal,
+  model: Cpu, ssh: Server, terminal: TerminalSquare, ai: ShieldCheck, voice: Mic, general: SlidersHorizontal,
   templates: FileText, runbooks: BookOpen, schedules: CalendarClock, mcp: Plug,
   keys: KeyRound, network: Globe, recordings: Video, about: Info,
   maintenance: ArchiveRestore,
@@ -44,7 +45,7 @@ const ICONS: Record<SettingsTab, React.ComponentType<{ className?: string }>> = 
   compliance: ListChecks,
 }
 const MENU: { group?: string; tabs: SettingsTab[] }[] = [
-  { group: tk('基础'), tabs: ['model', 'ssh', 'ai', 'shortcuts', 'terminal', 'general'] },
+  { group: tk('基础'), tabs: ['model', 'ssh', 'ai', 'voice', 'shortcuts', 'terminal', 'general'] },
   { group: tk('效率'), tabs: ['templates', 'runbooks', 'schedules', 'compliance', 'mcp', 'agents', 'skills'] },
   { group: tk('连接'), tabs: ['keys', 'secrets', 'network', 'mobile'] },
   { group: tk('记录'), tabs: ['recordings'] },
@@ -137,7 +138,7 @@ export function SettingsModal({ onClose, onSaved, initialTab = 'model', onOpenSe
           <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4" data-settings-scroll>
             <AutoSaveReport.Provider value={report}>
             {tab === 'model' ? <ModelSettings onSaved={onSaved} /> : tab === 'ssh' ? <SshManager newHostSeq={sshNewHost} /> : tab === 'terminal' ? <TerminalSettings />
-              : tab === 'ai' ? <AiSecuritySettings /> : tab === 'general' ? <GeneralSettings /> : tab === 'keys' ? <KeyManager /> : tab === 'mcp' ? <McpPanel />
+              : tab === 'ai' ? <AiSecuritySettings /> : tab === 'voice' ? <VoiceSettings /> : tab === 'general' ? <GeneralSettings /> : tab === 'keys' ? <KeyManager /> : tab === 'mcp' ? <McpPanel />
               : tab === 'templates' ? <TemplateManager /> : tab === 'runbooks' ? <RunbookManager /> : tab === 'schedules' ? <ScheduleManager onOpenSession={onOpenSession} />
               : tab === 'shortcuts' ? <ShortcutSettings /> : tab === 'recordings' ? <RecordingsPanel /> : tab === 'network' ? <NetworkSettings />
               : tab === 'maintenance' ? <MaintenancePanel /> : tab === 'skills' ? <SkillsPanel /> : tab === 'agents' ? <AgentsPanel /> : tab === 'secrets' ? <SecretVaultManager /> : tab === 'mobile' ? <MobileAccessSettings /> : tab === 'compliance' ? <ComplianceSettings /> : <AboutPanel onOpenHelp={onOpenHelp} />}
