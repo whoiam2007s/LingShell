@@ -206,6 +206,7 @@ export function registerAppIpc(ctx: MainContext, deps: Deps) {
       watchdog: () => ({ paused: watchdogs.paused, firing: watchdogs.firingCount() }),
       transfers: () => transfer.list(),
       hosts: () => hostStore.list().map((h) => ({ id: h.id, label: h.label })),
+      update: () => updater.status(),
     },
     watchdog: watchdogs, lock: () => appLock.lock(), theme: currentTheme,
     iconPath: app.isPackaged ? join(process.resourcesPath, 'icon.ico') : join(app.getAppPath(), 'build', 'icon.ico'),

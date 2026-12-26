@@ -14,6 +14,12 @@ describe('snapBall', () => {
     expect(snapBall({ x: 800, y: 2000 }, [main])).toEqual({ x: 800, y: 1040 - S })
     expect(snapBall({ x: -300, y: -50 }, [main])).toEqual({ x: 0, y: 0, edge: 'left' })
   })
+  it('靠近四角时 x / y 一起吸到边（中间靠上不自作主张吸 y）', () => {
+    expect(snapBall({ x: 12, y: 10 }, [main])).toEqual({ x: 0, y: 0, edge: 'left' })
+    expect(snapBall({ x: 1920 - S - 12, y: 1040 - S - 10 }, [main])).toEqual({ x: 1920 - S, y: 1040 - S, edge: 'right' })
+    expect(snapBall({ x: 1920 - S - 5, y: 6 }, [main])).toEqual({ x: 1920 - S, y: 0, edge: 'right' })
+    expect(snapBall({ x: 800, y: 6 }, [main])).toEqual({ x: 800, y: 6 })
+  })
   it('两块屏相邻的那条边不吸附', () => {
     expect(snapBall({ x: 1920 - S - 10, y: 300 }, [main, right])).toEqual({ x: 1920 - S - 10, y: 300 })
     expect(snapBall({ x: 1925, y: 300 }, [main, right])).toEqual({ x: 1925, y: 300 })

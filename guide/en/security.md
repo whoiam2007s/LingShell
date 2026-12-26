@@ -25,6 +25,7 @@ LingShell assumes that **the AI will make mistakes, networks are watched, and pr
 - **Diagnostics package**: exports are redacted automatically — no keys or passwords leave the machine.
 - **No telemetry**: no usage data is collected by default; only the model / webhook / MCP endpoints you configure receive data.
 - **Screenshot privacy**: turn on "Hide main window before capture" under Settings → General → System screenshot; screenshots stay locally in `~/.lingshell/screenshots/` (auto-save can be turned off), OCR uses local OS capabilities and never uploads; redaction before the model applies to text only, so mask sensitive screenshots yourself.
+- **Voice input privacy**: speech recognition runs locally; audio and transcripts stay in memory only and are never uploaded, written to disk, or logged. "Polish after stop" can be turned on or off under Settings → Voice input; when enabled, only the transcribed text (never audio) is sent to the model service using the current model profile, and failures or timeouts fall back to the raw transcript. Voice input only fills the composer by default — messages are sent only when you explicitly end an utterance with a send command, and terminal commands starting with `!` are never executed automatically by voice commands.
 
 ## Settings and data
 

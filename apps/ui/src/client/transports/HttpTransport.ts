@@ -93,6 +93,10 @@ export class HttpTransport implements AppClient {
   compliance: AppClient['compliance'] = { config: ni, setDisabled: ni, run: ni, batch: ni }
   background: AppClient['background'] = { status: ni, configure: ni }
   screenshot: AppClient['screenshot'] = { start: ni }
+  speech: AppClient['speech'] = {
+    status: ni, initLocal: ni, cancelInit: ni, stopEngine: ni, startSession: ni, audio: ni,
+    endSession: ni, cancelSession: ni, polish: ni, cancelPolish: ni,
+  }
   logMulti: AppClient['logMulti'] = { start: ni, poll: ni, stop: ni, search: ni }
   probe: AppClient['probe'] = { run: ni, cancel: ni }
   git: AppClient['git'] = { branchOf: ni, branches: ni, switchBranch: ni, scanRepos: ni, scanReposRemote: ni, status: ni, diff: ni, stage: ni, commit: ni, suggest: ni, refs: ni, log: ni, show: ni, commitDiff: ni, stashes: ni, stashFiles: ni, stashDiff: ni, progress: ni, op: ni, blame: ni, readFile: ni, compare: ni, compareDiff: ni, changelog: ni, review: ni, remotes: ni, rebasePlan: ni }

@@ -7,7 +7,7 @@ const base = (p: Partial<BgSnapshot> = {}): BgSnapshot => ({
 })
 const labels = (m: MenuNode[]) => m.map((n) => n.type === 'separator' ? '—' : n.label)
 const find = (m: MenuNode[], prefix: string) => m.find((n) => n.label?.startsWith(prefix))
-const layout = { expanded: false, side: 'right' as const, valign: 'top' as const, theme: 'dark', kind: 'dark' as const }
+const layout = { expanded: false, side: 'right' as const, valign: 'top' as const, theme: 'dark', kind: 'dark' as const, size: 52, quickOpen: false }
 
 describe('trayTooltip', () => {
   it('会话数 + 待授权数', () => {
@@ -54,12 +54,23 @@ describe('trayMenu', () => {
 
 describe('ballMenu', () => {
   it('完整菜单 + 透明度单选', () => {
-    const m = ballMenu(base({ ballOpacity: 60 }))
-    expect(labels(m)).toEqual(['显示主窗口', '快速提问', '处理待授权（0）', '打开仪表盘', '看门狗：暂停全部', '锁定应用', '透明度', '—', '隐藏悬浮球', '退出'])
+    const m = ballMenu(base({ ballOpacity: 60, hosts: [{ id: 'h1', label: 'web' }] }))
+    expect(labels(m)).toEqual(['显示主窗口', '新建会话', '新建本地终端', '系统截图', '连接主机', '快速提问', '处理待授权（0）', '打开仪表盘', '看门狗：暂停全部', '锁定应用', '外观与手感', '透明度', '设置', '—', '隐藏悬浮球', '退出'])
+    const look = find(m, '外观与手感')!.submenu!
+    expect(labels(look)).toEqual(['球大小', '贴边自动半隐藏', '半隐藏延迟'])
+    expect(look[0].submenu!.map((x) => [x.label, x.checked])).toEqual([['小尺寸', false], ['标准尺寸', true], ['大尺寸', false]])
+    expect(look[0].submenu![2].action).toEqual({ type: 'ballSize', value: 'lg' })
+    expect(look[1]).toMatchObject({ type: 'checkbox', checked: true, action: { type: 'ballAutoHide', value: false } })
+    expect(look[2].submenu!.map((x) => x.label)).toEqual(['0.5 秒', '0.9 秒', '1.8 秒', '3 秒'])
+    expect(look[2].submenu![3].action).toEqual({ type: 'ballHideDelay', value: 3000 })
     const op = find(m, '透明度')!.submenu!
     expect(op.map((x) => x.label)).toEqual(['40%', '60%', '80%', '100%'])
     expect(op.filter((x) => x.checked).map((x) => x.label)).toEqual(['60%'])
-    expect(find(m, '快速提问')!.action).toEqual({ type: 'ui', action: { type: 'focusChat' } })
+    expect(find(m, '快速提问')!.action).toEqual({ type: 'quickOpen' })
+    expect(find(m, '连接主机')!.submenu![0]).toMatchObject({ label: 'web', action: { type: 'ui', action: { type: 'connectHost', hostId: 'h1' } } })
+    expect(find(m, '系统截图')!.submenu!.map((x) => x.label)).toContain('全部显示器（拼接）')
+    expect(find(m, '新建会话')!.action).toEqual({ type: 'ui', action: { type: 'newSession' } })
+    expect(find(m, '新建本地终端')!.action).toEqual({ type: 'ui', action: { type: 'newLocal' } })
   })
   it('锁定时只有 显示主窗口 / 隐藏悬浮球 / 退出', () => {
     expect(labels(ballMenu(base({ locked: true })))).toEqual(['显示主窗口', '隐藏悬浮球', '—', '退出'])
@@ -73,31 +84,45 @@ describe('ballLook / ballView', () => {
     expect(ballLook(base({ sessions: [{ id: 's', title: 'S', status: 'running' }] })).look).toBe('running')
     expect(ballLook(base({ sessions: [{ id: 's', title: 'S', status: 'running' }], error: 'S' })).look).toBe('alert')
     expect(ballLook(base({ watchdog: { paused: false, firing: 1 } })).look).toBe('alert')
+    expect(ballLook(base({ stats: { title: 'web', cpuPct: 91 } })).look).toBe('alert')
+    expect(ballLook(base({ stats: { title: 'web', memPct: 95 } })).look).toBe('alert')
+    expect(ballLook(base({ stats: { title: 'web', cpuPct: 89, memPct: 80 } })).look).toBe('idle')
     expect(ballLook(base({ approvals: [ap, { ...ap, approvalId: '2' }], watchdog: { paused: false, firing: 1 } }))).toEqual({ look: 'waiting', badge: 2 })
     expect(ballLook(base({ locked: true, approvals: [ap] }))).toEqual({ look: 'locked', badge: 0 })
   })
   it('锁定时状态卡数据全部裁掉', () => {
-    const v = ballView(base({ locked: true, approvals: [ap], sessions: [{ id: 's', title: '机密', status: 'waiting' }], stats: { title: 'web', cpuPct: 3 }, error: 'x', transfers: { active: 2, percent: 30 } }), layout)
-    expect(v).toMatchObject({ locked: true, look: 'locked', badge: 0, sessions: [], approvals: [], transfers: { active: 0 } })
-    expect(v.stats).toBeUndefined(); expect(v.error).toBeUndefined()
+    const v = ballView(base({ locked: true, approvals: [ap], sessions: [{ id: 's', title: '机密', status: 'waiting' }], stats: { title: 'web', cpuPct: 3 }, error: 'x', errorSessionId: 's', update: { state: 'available', version: '9.9.9' }, transfers: { active: 2, percent: 30 } }), layout)
+    expect(v).toMatchObject({ locked: true, look: 'locked', badge: 0, sessions: [], approvals: [], transfers: { active: 0 }, size: 52, quickOpen: false })
+    expect(v.stats).toBeUndefined(); expect(v.error).toBeUndefined(); expect(v.errorSessionId).toBeUndefined(); expect(v.update).toBeUndefined()
     expect(JSON.stringify(v)).not.toContain('机密')
   })
-  it('卡片最多 5 个会话、3 条待授权；总数单独给（标题 / 「还有 N 个」用）', () => {
-    const s = base({ sessions: Array.from({ length: 8 }, (_, i) => ({ id: `${i}`, title: `s${i}`, status: 'running' as const })), approvals: Array.from({ length: 5 }, (_, i) => ({ ...ap, approvalId: `${i}` })) })
+  it('卡片最多 5 个会话、8 条待授权；总数单独给（标题 / 「还有 N 个」用）', () => {
+    const s = base({ sessions: Array.from({ length: 8 }, (_, i) => ({ id: `${i}`, title: `s${i}`, status: 'running' as const })), approvals: Array.from({ length: 10 }, (_, i) => ({ ...ap, approvalId: `${i}` })) })
     const v = ballView(s, layout)
-    expect(v.sessions).toHaveLength(5); expect(v.approvals).toHaveLength(3); expect(v.badge).toBe(5); expect(v.sessionCount).toBe(8)
+    expect(v.sessions).toHaveLength(5); expect(v.approvals).toHaveLength(8); expect(v.badge).toBe(10); expect(v.sessionCount).toBe(8)
     expect(v.approvals[0]).toEqual({ approvalId: '0', sessionId: 's', command: 'rm -rf /tmp/x', host: 'web' })
     expect(ballView(base(), layout).sessionCount).toBe(0)
+  })
+  it('透传会话步骤 / 耗时、出错会话 id 与更新状态', () => {
+    const v = ballView(base({
+      sessions: [{ id: 's', title: 'S', status: 'running', startedAt: 1000, step: '正在调用 exec_in_terminal' }],
+      error: 'S', errorSessionId: 's', update: { state: 'downloading', version: '0.3.4', percent: 42.6 },
+    }), layout)
+    expect(v.sessions[0]).toMatchObject({ startedAt: 1000, step: '正在调用 exec_in_terminal' })
+    expect(v.errorSessionId).toBe('s')
+    expect(v.update).toEqual({ state: 'downloading', version: '0.3.4', percent: 42.6 })
   })
   it('trimLocked 未锁定原样返回', () => { const s = base({ hosts: [{ id: 'a', label: 'a' }] }); expect(trimLocked(s)).toBe(s) })
 })
 
 describe('normalizeBgConfig', () => {
-  it('缺省值', () => expect(normalizeBgConfig(undefined)).toEqual({ closeToTray: true, trayHintShown: false, ball: false, ballOpacity: 100, ballAutoHide: true }))
+  it('缺省值', () => expect(normalizeBgConfig(undefined)).toEqual({ closeToTray: true, trayHintShown: false, ball: false, ballOpacity: 100, ballAutoHide: true, ballSize: 'md', ballHideDelay: 900 }))
   it('坏值回落、透明度夹到 40–100、位置取整', () => {
-    expect(normalizeBgConfig({ closeToTray: false, ball: true, ballOpacity: 5, ballAutoHide: false, ballPos: { x: 10.6, y: 20, edge: 'top' } }))
-      .toEqual({ closeToTray: false, trayHintShown: false, ball: true, ballOpacity: 40, ballAutoHide: false, ballPos: { x: 11, y: 20 } })
-    expect(normalizeBgConfig({ ballOpacity: 'x', ballPos: { x: 'a', y: 1 } })).toEqual({ closeToTray: true, trayHintShown: false, ball: false, ballOpacity: 100, ballAutoHide: true })
+    expect(normalizeBgConfig({ closeToTray: false, ball: true, ballOpacity: 5, ballAutoHide: false, ballSize: 'xl', ballHideDelay: 123, ballPos: { x: 10.6, y: 20, edge: 'top' } }))
+      .toEqual({ closeToTray: false, trayHintShown: false, ball: true, ballOpacity: 40, ballAutoHide: false, ballSize: 'md', ballHideDelay: 900, ballPos: { x: 11, y: 20 } })
+    expect(normalizeBgConfig({ ballOpacity: 'x', ballPos: { x: 'a', y: 1 } })).toEqual({ closeToTray: true, trayHintShown: false, ball: false, ballOpacity: 100, ballAutoHide: true, ballSize: 'md', ballHideDelay: 900 })
+    expect(normalizeBgConfig({ ballSize: 'lg', ballHideDelay: 3000 }).ballSize).toBe('lg')
+    expect(normalizeBgConfig({ ballHideDelay: 3000 }).ballHideDelay).toBe(3000)
     expect(normalizeBgConfig({ ballPos: { x: 1, y: 2, edge: 'right' } }).ballPos).toEqual({ x: 1, y: 2, edge: 'right' })
   })
 })

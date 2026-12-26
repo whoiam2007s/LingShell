@@ -94,6 +94,7 @@ describe('阶段三：SystemSettings', () => {
       commandRules: [],
       uiTheme: 'dark', uiThemeDark: 'dark', uiThemeLight: 'light', uiZoom: 1, iconSize: 'small',
       uiEffects: true,
+      voiceSilenceStopSec: 3, voicePolish: true, voiceIdleExitMin: 3,
       updateSkipVersion: '',
       onboardingDoneVersion: '',
     })

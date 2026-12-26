@@ -11,6 +11,7 @@ import { createMobileIpc } from './ipc/mobile.js'
 import { createAppIpc } from './ipc/app.js'
 import { createProjectsIpc } from './ipc/projects.js'
 import { createScreenshotIpc } from './ipc/screenshot.js'
+import { createSpeechIpc } from './ipc/speech.js'
 
 declare global {
   interface Window {
@@ -34,6 +35,7 @@ export function createIpcTransport(): AppClient {
     ...createAppIpc(),
     ...createProjectsIpc(),
     ...createScreenshotIpc(),
+    ...createSpeechIpc(),
     on: (handler: (ev: AppEvent) => void): (() => void) => window.electronAPI.onEvent(handler),
   }
 }

@@ -129,7 +129,7 @@ describe('校验与冲突', () => {
     const b = resolveKeybindings()
     expect(findConflict('tab.new', 'Ctrl+Shift+W', b)).toBe('tab.close')
     expect(findConflict('tab.new', 'Ctrl+Shift+T', b)).toBeNull()
-    expect(findConflict('tab.new', 'Ctrl+Alt+T', b)).toBeNull()
+    expect(findConflict('tab.new', 'Ctrl+Alt+Y', b)).toBeNull()
     expect(findConflict('tab.new', 'Ctrl+Shift+W', resolveKeybindings({ 'tab.close': null }))).toBeNull()
   })
   it('终端常用键警告', () => {
@@ -153,6 +153,10 @@ describe('默认键不撞系统保留键', () => {
 })
 
 describe('默认快捷键', () => {
+  it('终端面板开关默认 Ctrl+Alt+T，可改且不与 shell 常用键冲突', () => {
+    expect(KEY_ACTION_BY_ID['terminalPanel']).toMatchObject({ keys: 'Ctrl+Alt+T', scope: 'global', group: 'panels', editable: true })
+    expect(shellKeyConflict('Ctrl+Alt+T')).toBeNull()
+  })
   it('可改项互不冲突、都能解析成规范按键串', () => {
     const b = resolveKeybindings()
     for (const a of KEY_ACTIONS.filter((x) => x.editable)) {

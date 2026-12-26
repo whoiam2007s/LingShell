@@ -392,6 +392,16 @@ skills.remove → skills:remove
 skills.resetBuiltin → skills:resetBuiltin
 skills.save → skills:save
 skills.setFlags → skills:setFlags
+speech.audio → speech:audio
+speech.cancelInit → speech:cancelInit
+speech.cancelPolish → speech:cancelPolish
+speech.cancelSession → speech:cancelSession
+speech.endSession → speech:endSession
+speech.initLocal → speech:initLocal
+speech.polish → speech:polish
+speech.startSession → speech:startSession
+speech.status → speech:status
+speech.stopEngine → speech:stopEngine
 sshAuth.answer → sshAuth:answer
 sshUrl.takePending → sshUrl:takePending
 subagent.cancel → subagent:cancel

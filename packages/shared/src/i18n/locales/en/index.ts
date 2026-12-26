@@ -14,5 +14,6 @@ import { shell } from './shell.js'
 import { gitdb } from './gitdb.js'
 import { onboarding } from './onboarding.js'
 import { project } from './project.js'
+import { voice } from './voice.js'
 
-export const EN: Record<string, string> = { ...core, ...desktop, ...gitdb, ...shell, ...sharedB, ...sharedA, ...ops, ...files, ...chat, ...terminals, ...settings, ...help, ...common, ...onboarding, ...project }
+export const EN: Record<string, string> = { ...core, ...desktop, ...gitdb, ...shell, ...sharedB, ...sharedA, ...ops, ...files, ...chat, ...terminals, ...settings, ...help, ...common, ...onboarding, ...project, ...voice }

@@ -1,0 +1,5 @@
+export { registerSpeechIpc } from './ipc.js'
+export { SpeechService } from './service.js'
+export { SpeechModelManager, speechModelDir, isModelReady, SPEECH_MODEL_ID, SPEECH_MODEL_FILES, SPEECH_MODEL_TOTAL_BYTES } from './model.js'
+export { normalizeTranscript } from './text.js'
+export { installSpeechPermissions } from './permissions.js'

@@ -4,7 +4,7 @@ import { HELP_SECTIONS, blockText } from './helpContent.js'
 
 // 设置页标题表（与 SettingsModal 的 TITLES 同形；测试里写死，避免引入整个弹窗组件）
 const T = {
-  model: '模型设置', ssh: '主机与连接', terminal: '终端', ai: 'AI 与安全', general: '通用',
+  model: '模型设置', ssh: '主机与连接', terminal: '终端', ai: 'AI 与安全', voice: '语音输入', general: '通用',
   templates: '常用任务模板', runbooks: '运维手册', schedules: '定时巡检', mcp: 'MCP 服务',
   keys: 'SSH 密钥', network: '网络代理', recordings: '终端录像', about: '关于',
   maintenance: '备份与诊断', shortcuts: '快捷键', skills: 'Skills', agents: 'Agents', secrets: '密钥保险箱', mobile: '手机访问',

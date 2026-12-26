@@ -25,7 +25,7 @@ const wsExclude = ['@lingshell/shared', '@lingshell/terminal-core', '@lingshell/
 //  - electron-updater：CJS 且 autoUpdater 是懒加载 getter，保持原样运行时 require，不让打包器改写
 //  - @modelcontextprotocol/sdk：MCP 客户端，同 @deepseek-ai/* 是 dsh-controller 引入的，不强制就被整包内联
 //    （连 zod/ajv/cross-spawn 一起），保持 external 由 apps/desktop 的依赖运行时加载
-const forceExternal = ['electron', 'node-pty', 'ssh2', 'cpu-features', 'koffi', 'electron-updater', /^@deepseek-ai\//, /^@modelcontextprotocol\//]
+const forceExternal = ['electron', 'node-pty', 'ssh2', 'cpu-features', 'koffi', 'electron-updater', 'sherpa-onnx-node', /^@deepseek-ai\//, /^@modelcontextprotocol\//]
 
 export default defineConfig({
   main: {
@@ -33,7 +33,11 @@ export default defineConfig({
     build: {
       outDir: 'out/main',
       rollupOptions: {
-        input: resolve(__dirname, 'src/main/index.ts'),
+        // index = 主进程；speech-worker = 本地语音识别子进程（ELECTRON_RUN_AS_NODE 运行）
+        input: {
+          index: resolve(__dirname, 'src/main/index.ts'),
+          'speech-worker': resolve(__dirname, 'src/main/speech/worker.ts')
+        },
         external: forceExternal
       }
     }

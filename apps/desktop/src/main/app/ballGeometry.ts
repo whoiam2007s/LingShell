@@ -28,16 +28,20 @@ function outerEdge(a: Rect, edge: Edge, y: number, areas: Rect[]): boolean {
   return !areas.some((o) => o !== a && inside(probe, o))
 }
 
-/** 拖动松手：校正进工作区，靠近外侧左右边就吸附（记下贴的哪条边） */
+/** 拖动松手：校正进工作区，靠近外侧左右边就吸附（记下贴的哪条边）；同时靠近工作区上下边时吸到角上 */
 export function snapBall(p: Pt, areas: Rect[], size = BALL_SIZE, snap = SNAP_PX): BallPos {
   const a = areaOf(p, areas, size)
   if (!a) return { x: Math.round(p.x), y: Math.round(p.y) }
-  const x = clamp(p.x, a.x, a.x + a.width - size)
-  const y = clamp(p.y, a.y, a.y + a.height - size)
-  const cy = y + size / 2
-  if (x - a.x <= snap && outerEdge(a, 'left', cy, areas)) return { x: a.x, y: Math.round(y), edge: 'left' }
-  if (a.x + a.width - size - x <= snap && outerEdge(a, 'right', cy, areas)) return { x: a.x + a.width - size, y: Math.round(y), edge: 'right' }
-  return { x: Math.round(x), y: Math.round(y) }
+  const rawX = clamp(p.x, a.x, a.x + a.width - size)
+  const rawY = clamp(p.y, a.y, a.y + a.height - size)
+  // 角落吸附：吸到左右外侧边时，如果同时靠近上 / 下边，把 y 也贴到边（四个角都能吸）
+  const cornerY = snap > 0
+    ? (rawY - a.y <= snap ? a.y : a.y + a.height - size - rawY <= snap ? a.y + a.height - size : rawY)
+    : rawY
+  const cy = rawY + size / 2
+  if (rawX - a.x <= snap && outerEdge(a, 'left', cy, areas)) return { x: a.x, y: Math.round(cornerY), edge: 'left' }
+  if (a.x + a.width - size - rawX <= snap && outerEdge(a, 'right', cy, areas)) return { x: a.x + a.width - size, y: Math.round(cornerY), edge: 'right' }
+  return { x: Math.round(rawX), y: Math.round(rawY) }
 }
 
 /** 半隐藏时窗口的位置：贴哪边就往外推半个球 */

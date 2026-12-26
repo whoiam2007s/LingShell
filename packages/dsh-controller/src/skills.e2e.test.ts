@@ -49,6 +49,8 @@ describe.skipIf(!hasZstd)('Skills 端到端', () => {
     mkdirSync(join(skillsDir, 'disk-check', 'scripts'), { recursive: true })
     writeFileSync(join(skillsDir, 'disk-check', 'SKILL.md'), '---\nname: disk-check\ndescription: 排查磁盘占用\n---\n\n先跑 df -h，再 du 找大目录。SECRET-BODY-MARK')
     writeFileSync(join(skillsDir, 'disk-check', 'scripts', 'du.sh'), 'du -sh *')
+    mkdirSync(join(skillsDir, 'log-check'), { recursive: true })
+    writeFileSync(join(skillsDir, 'log-check', 'SKILL.md'), '---\nname: log-check\ndescription: 排查日志\n---\n\n先看最近 200 行日志。SECRET-LOG-MARK')
     lib = new LocalSkills(skillsDir)
     ctrl = new (await import('./DshController.js')).DshController({
       baseDir: dir,
@@ -83,6 +85,22 @@ describe.skipIf(!hasZstd)('Skills 端到端', () => {
     expect(text(bodies[0])).toContain('disk-check')
     expect(text(bodies[0])).toContain('<skill_content name=\\"disk-check\\">')
     expect(text(bodies[0])).toContain('SECRET-BODY-MARK')
+  }, 60_000)
+
+  it('一条消息选多个 /skill：每个 Skill 的正文都注入本轮请求', async () => {
+    const s = await ctrl.createSession()
+    bodies.length = 0
+    const multi = [
+      '/disk-check /log-check',
+      '用户指定使用的 Skill：disk-check、log-check',
+      '请优先读取并严格遵循上述 Skill 的完整指令，再处理下面的内容。',
+      '一起看看磁盘和日志',
+    ].join('\n')
+    await runTurn(s.id, multi)
+    expect(text(bodies[0])).toContain('<skill_content name=\\"disk-check\\">')
+    expect(text(bodies[0])).toContain('SECRET-BODY-MARK')
+    expect(text(bodies[0])).toContain('<skill_content name=\\"log-check\\">')
+    expect(text(bodies[0])).toContain('SECRET-LOG-MARK')
   }, 60_000)
 
   it('模型调 skill 工具：结果是 <skill_content>（含资源目录提示）', async () => {

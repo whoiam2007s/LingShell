@@ -7,6 +7,7 @@ import { initAppContext, log } from './core/index.js'
 import { initSshUrl, receiveSshUrlArgv } from './app/index.js'
 import { initNativeTheme, windowBg, currentTheme } from './app/index.js'
 import { initLocale, runSmokeCheck } from './app/index.js'
+import { installSpeechPermissions } from './speech/index.js'
 import { themeInfo, getLocale, tr } from '@lingshell/shared'
 
 // ESM 下 __dirname 不存在；不依赖 electron-vite 的注入垫片（bundle 结构变化时会失效），
@@ -131,6 +132,11 @@ function registerWindowControls(win: BrowserWindow) {
     return win.isMaximized()
   })
   ipcMain.handle('window:close', () => win.close())
+  ipcMain.handle('window:show', () => {
+    if (win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show(); win.focus()
+  })
   ipcMain.handle('window:isMaximized', () => win.isMaximized())
   win.on('maximize', () => win.webContents.send('window:maximized', true))
   win.on('unmaximize', () => win.webContents.send('window:maximized', false))
@@ -163,6 +169,7 @@ else {
     const { config } = initAppContext().paths
     initLocale(config)        // 界面语言最先定：后面建菜单 / 托盘 / 报错文案都按它（见 locale.ts）
     initNativeTheme(config)   // 界面主题先定好：启动页与主窗底色不闪色（见 appearance.ts）
+    installSpeechPermissions()   // 只允许本应用页面申请麦克风（音频），拒绝视频 / 外部来源
     if (!startHidden) createSplash()
     createMainWindow()
   })

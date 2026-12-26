@@ -1,7 +1,7 @@
 import { createContext, memo, useContext, useEffect, useMemo, useState } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { ChevronDown, Copy, Check, GitBranchPlus, RefreshCw } from 'lucide-react'
+import { ChevronDown, Copy, Check, GitBranchPlus, RefreshCw, Sparkles } from 'lucide-react'
 import { tr } from '@lingshell/shared'
 import type { ConvItem } from '../useConversation.js'
 import { ChatWorkDirContext } from '../chatWorkDir.js'
@@ -15,6 +15,7 @@ import { langOf } from '../codeBlock.js'
 import { splitTermBlocks, termBlockName } from '../../../lib/termBlock.js'
 import { BlockChip } from '../AttachmentChips.js'
 import { parseHostNotice, type HostNotice } from './hostNotice.js'
+import { splitSkillPrompt } from '../skillPrompt.js'
 
 // 消息上的操作（ChatPanel 提供）：从这里分叉 / 重新生成。busy = 本轮进行中（全部禁用）
 // 「编辑后重发」已移除：它的语义（切在这条消息之前、把改后的内容重发）和「分叉」容易混淆，
@@ -112,6 +113,8 @@ export const MessageItem = memo(function MessageItem({ item, streaming, regenFro
   // 后台任务 / 子代理完成通知是宿主注入的（不是用户说的话）：系统条目样式、默认收起
   const notice = isUser ? parseHostNotice(item.text) : null
   if (notice) return <HostNoticeItem notice={notice} />
+  const skillMsg = isUser ? splitSkillPrompt(item.text) : null
+  const userBody = skillMsg ? skillMsg.text : item.text
   return (
     <div className={cn('group/msg animate-fade-in flex gap-2.5 px-3 py-2', isUser && 'flex-row-reverse')}>
       {/* 头像只给用户消息：AI 的头像由所在回合（ChatPanel 的 TurnBlock）统一出一个，放在回合最前 */}
@@ -133,7 +136,17 @@ export const MessageItem = memo(function MessageItem({ item, streaming, regenFro
         >
           {isUser ? (
             <span className="whitespace-pre-wrap break-words">
-              <UserText text={item.text} />
+              {skillMsg && skillMsg.skills.length > 0 && (
+                <span data-user-skills className="mb-1.5 flex flex-wrap gap-1.5 whitespace-normal">
+                  {skillMsg.skills.map((name) => (
+                    <span key={name} data-user-skill={name} title={tr('本条消息会让 AI 先加载这个 Skill 的完整指令')}
+                      className="inline-flex items-center gap-1 rounded-md border border-[color:color-mix(in_srgb,var(--color-accent)_40%,transparent)] bg-[color:color-mix(in_srgb,var(--color-accent)_10%,transparent)] px-1.5 py-0.5 text-[11px] text-[var(--color-accent)]">
+                      <Sparkles className="h-3 w-3" /><span className="font-mono">{name}</span>
+                    </span>
+                  ))}
+                </span>
+              )}
+              {userBody ? <UserText text={userBody} /> : null}
               {/* 本轮还在跑时补发的消息：先排队，本轮结束自动发出 */}
               {item.status === 'in_progress' && (
                 <span className="ml-1.5 align-middle text-[10.5px] text-[var(--color-text-muted)]">{tr('· 排队中')}</span>
@@ -216,7 +229,7 @@ function MsgToolbar({ item, isUser, regenFrom, turnUserMsgId }: { item: ConvItem
   const act = useContext(MsgActionsContext)
   const [copied, setCopied] = useState(false)
   useEffect(() => { if (!copied) return; const t = setTimeout(() => setCopied(false), 1500); return () => clearTimeout(t) }, [copied])
-  const copy = () => navigator.clipboard.writeText(item.text).then(() => setCopied(true), () => {})
+  const copy = () => navigator.clipboard.writeText(isUser ? splitSkillPrompt(item.text).text : item.text).then(() => setCopied(true), () => {})
   // 进行中 / 还没拿到服务端 id（刚发出、未回显）不能编辑 / 分叉
   const why = act?.busy ? tr('（本轮进行中，结束后再操作）') : ''
   const msgId = isUser ? item.msgId : regenFrom

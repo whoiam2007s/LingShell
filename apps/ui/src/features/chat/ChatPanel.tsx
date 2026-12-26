@@ -67,6 +67,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog.js'
 import { errMsg } from './attachments.js'
 import { usePreview, PreviewPlanCard, previewPlanOfTurn } from './PreviewMode.js'
 import { openUsage } from '../usage/index.js'
+import { composeSkillPrompt, displaySkillPrompt, type SelectedSkill } from './skillPrompt.js'
 
 const log = logger.scope('chat')
 
@@ -504,14 +505,37 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
     else if (c.type === 'runbook') setRbPreset((p) => ({ id: c.id, n: (p?.n ?? 0) + 1 }))
   }), [])
   // 只有真的收下了才清空输入框——被拒时留着内容，不让用户白打一遍
-  // 选了 Skill：消息前加 `/名字`，由 dsh-tool-skill 把该 skill 的完整指令注入本轮（用户显式调用）
-  const [skill, setSkill] = useState<string>()
-  // 项目内 skill（只读，只对本项目的会话生效）：不走全局 skill 机制，正文直接拼进本轮消息
-  const [projectSkill, setProjectSkill] = useState<{ name: string; body: string } | null>(null)
+  // 选了 Skill（可多选）：全局 Skill 靠消息首行 `/名字` 让 dsh-tool-skill 逐个注入完整指令；
+  // 项目内 / 第三方只读 Skill 的正文随消息附带（见 skillPrompt.ts）
+  const [selectedSkills, setSelectedSkills] = useState<SelectedSkill[]>([])
+  // 追问 / 排队消息撤回时要原样还原输入框内容与所选 Skill（项目内 Skill 正文不在气泡里展示）
+  const sentDraftRef = useRef(new Map<string, { text: string; skills: SelectedSkill[] }>())
   const pickSkill = (name: string, body?: string) => {
-    if (body) { setProjectSkill({ name, body }); setSkill(undefined) }
-    else { setSkill(name); setProjectSkill(null) }
+    setSelectedSkills((prev) => {
+      const i = prev.findIndex((s) => s.name === name)
+      const next = body !== undefined ? { name, body } : { name }
+      if (i < 0) return [...prev, next]
+      if (body === undefined) return prev
+      const copy = [...prev]
+      copy[i] = next
+      return copy
+    })
     requestAnimationFrame(() => taRef.current?.focus())
+  }
+  const removeSkill = (name: string) => setSelectedSkills((prev) => prev.filter((s) => s.name !== name))
+  const mergeSelectedSkills = (extra: SelectedSkill[]) => {
+    if (!extra.length) return
+    setSelectedSkills((cur) => {
+      const have = new Set(cur.map((s) => s.name))
+      const add = extra.filter((s) => !have.has(s.name))
+      return add.length ? [...cur, ...add] : cur
+    })
+  }
+  const takeSentDraft = (raw: string): { text: string; skills: SelectedSkill[] } => {
+    const d = sentDraftRef.current.get(raw)
+    if (!d) return { text: raw, skills: [] }
+    sentDraftRef.current.delete(raw)
+    return d
   }
   // 输入框里打 `/` 唤起 Skill 列表的逻辑已移到 Composer.tsx（只认「/ + 还没空格」）
   // 后台任务（start_background 起的）：有回合在跑、或还有任务没结束时才轮询；两边都空就完全停（不空转）
@@ -548,7 +572,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
     if (prev === activeSessionId) return
     draftRef.current.set(prev, input)
     setInput(draftRef.current.get(activeSessionId) ?? '')
-    setSkill(undefined)
+    setSelectedSkills([])
     prevSidRef.current = activeSessionId
   }, [activeSessionId])
   // 附件（文件 / 目录 / 图片）：tag 栏、粘贴 / 拖入、「+」菜单的选择框都在 useAttachments 里
@@ -656,7 +680,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   }, [canChat, busy, activeSessionId, stepLimit, forcedKey])
   // 接续：新会话建好、界面切过去（canChat）之后，再把「摘要上下文 + 用户这条消息」发出去。
   // 旧会话全程不动，它的历史原样留在会话列表里。
-  const pendingContinue = useRef<{ sid: string; text: string; atts?: OutgoingAttachments; skill?: string } | null>(null)
+  const pendingContinue = useRef<{ sid: string; text: string; atts?: OutgoingAttachments; skills?: SelectedSkill[] } | null>(null)
   // 分叉出来的会话：把「分叉前的上下文」（摘要 + 最近几轮）挂到该会话的第一条消息上
   const pendingDigest = useRef(new Map<string, string>())
   useEffect(() => {
@@ -664,22 +688,24 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
     const p = pendingContinue.current
     if (!p || p.sid !== activeSessionId) return
     pendingContinue.current = null
-    const ok = sendRef.current(p.skill ? `/${p.skill} ${p.text}`.trim() : p.text, p.atts)
+    const ok = sendRef.current(composeSkillPrompt(p.text, p.skills ?? []), p.atts)
     // 没发出去（会话刚就绪又出错等）：退回输入框，别把用户这条消息丢了
-    if (!ok) { setInput(p.text); if (p.skill) setSkill(p.skill) }
+    if (!ok) { setInput(p.text); setSelectedSkills(p.skills ?? []) }
   }, [canChat, activeSessionId])
-  // 真正发送（原 submit 的主体）
-  const doSend = (opts?: { queue?: boolean }) => {
+  // 真正发送（原 submit 的主体）；text 用于语音口令等已算出但 state 还没渲染的草稿
+  const doSend = (opts?: { queue?: boolean; text?: string }) => {
     // 分叉出来的会话：第一条消息带上「分叉前的上下文」（addContext 走 ref 镜像，紧接着 outgoing() 能读到）
     const dg = pendingDigest.current.get(activeSessionId)
     if (dg) { att.addContext('session', tr('分叉前的上下文'), dg); pendingDigest.current.delete(activeSessionId) }
     const out = att.outgoing()
     if (out === null) return   // 有图片但当前模型不支持：已提示，保留输入
-    const text = withTermBlocks(input, att.blocks())   // 终端块拼成文本接在后面
-    // 项目内 skill：只影响本轮（正文注入），不加 `/名字` —— 那个前缀只认全局 skill 库
-    const payload = projectSkill ? `${text}\n\n${tr('以下是项目内 Skill「{name}」的完整指令：', { name: projectSkill.name })}\n\n${projectSkill.body}` : text
-    if (send(skill ? `/${skill} ${payload}`.trim() : payload, out, opts)) {
-      setInput(''); draftRef.current.delete(activeSessionId); setSkill(undefined); setProjectSkill(null); att.clear()
+    const draftText = opts?.text ?? input
+    const text = withTermBlocks(draftText, att.blocks())   // 终端块拼成文本接在后面
+    const payload = composeSkillPrompt(text, selectedSkills)
+    const sendOpts = opts?.queue === undefined ? undefined : { queue: opts.queue }
+    if (send(payload, out, sendOpts)) {
+      if (selectedSkills.length) sentDraftRef.current.set(payload, { text: draftText, skills: selectedSkills })
+      setInput(''); draftRef.current.delete(activeSessionId); setSelectedSkills([]); att.clear()
     }
   }
   const askForcedSplit = () => {
@@ -689,10 +715,11 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
       forced: true, limit: stepLimit.limit,
     })
   }
-  const submit = (opts?: { queue?: boolean }) => {
-    const cmd = bangCommand(input)
+  const submit = (opts?: { queue?: boolean; text?: string }) => {
+    const draftText = opts?.text ?? input
+    const cmd = bangCommand(draftText)
     if (cmd !== null) { void runBang(cmd); return }   // `!命令`：不发给 AI，在当前终端执行
-    if (!input.trim() && !skill && !projectSkill && !att.items.length) return
+    if (!draftText.trim() && !selectedSkills.length && !att.items.length) return
     if (att.outgoing() === null) return   // 有图片但当前模型不支持：已提示，保留输入
     // 超过步数上限（SESSION_STEP_LIMIT）：旧会话不能再继续，必须拆分新对话
     if (stepLimit) { askForcedSplit(); return }
@@ -700,6 +727,15 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
     const ask = takeResetSuggestion()
     if (ask) { setResetAsk({ ...ask, sid: activeSessionId }); return }
     doSend(opts)
+  }
+  // 语音句尾口令「发送」：用传入的完整草稿走统一发送校验；`!` 命令不自动执行终端
+  const submitVoice = (text: string) => {
+    if (!canChat) return
+    if (bangCommand(text) !== null) {
+      att.setHint(tr('这条消息以 ! 开头，已插入输入框，请确认后手动发送'))
+      return
+    }
+    submit({ text })
   }
 
   // ── `!命令` 直通终端（参考 Gemini CLI / Claude Code 的 ! 模式）──────────
@@ -870,7 +906,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   ) : null
 
   // 对话区标尺（ChatRuler）：已渲染的「我的提问」
-  const userMsgs = useMemo(() => items.slice(startIdx).filter((it) => it.kind === 'user_message').map((it) => ({ itemId: it.itemId, text: it.text })), [items, startIdx])
+  const userMsgs = useMemo(() => items.slice(startIdx).filter((it) => it.kind === 'user_message').map((it) => ({ itemId: it.itemId, text: displaySkillPrompt(it.text) })), [items, startIdx])
 
   // ── 跨会话搜索结果点击：切到会话后等历史回放到了，滚到命中的那条（在折叠的执行过程里就滚到本轮提问）──
   const [jumpTick, setJumpTick] = useState(0)
@@ -998,11 +1034,20 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
         }} />}
         {/* 待发送：本轮进行中补发的消息，不进时间线（否则本轮后续步骤会被归到它名下），真正发出时才入 items */}
         {steering.length > 0 && <SteeringMessages items={steering} authWaiting={busy && items.some((x) => (x.kind === 'auth_request' || x.kind === 'plan_request' || x.kind === 'ask_request') && x.status === 'in_progress')}
-          onWithdraw={(k) => void withdrawSteer(k).then((r) => { if (r) { setInput((v) => (v.trim() ? `${v}
-${r.text}` : r.text)); taRef.current?.focus() } })} />}
+          onWithdraw={(k) => void withdrawSteer(k).then((r) => {
+            if (!r) return
+            const d = takeSentDraft(r.text)
+            setInput((v) => (v.trim() ? `${v}
+${d.text}` : d.text))
+            mergeSelectedSkills(d.skills)
+            taRef.current?.focus()
+          })} />}
         {queued.length > 0 && <QueuedMessages texts={queued} onWithdraw={(i) => {
           const item = withdrawQueued(i)
-          if (item) setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${item.text}` : item.text))
+          if (!item) return
+          const d = takeSentDraft(item.text)
+          setInput((cur) => (cur.trim() ? `${cur.trimEnd()}\n\n${d.text}` : d.text))
+          mergeSelectedSkills(d.skills)
         }} />}
         </ChatWorkDirContext.Provider>
        </div>
@@ -1035,11 +1080,11 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
             const out = att.outgoing()
             if (out === null) return   // 有图片但当前模型不支持：已提示，保留输入
             const text = withTermBlocks(input, att.blocks())
-            const skillN = skill
+            const skillsN = selectedSkills
             void onContinueSession?.(tr('{title}（接续）', { title: from })).then((r) => {
               if (!r) return   // 建失败：旧会话和历史都没动，这条消息还在输入框里
-              pendingContinue.current = { sid: r.id, text, skill: skillN, atts: out }
-              setInput(''); draftRef.current.delete(activeSessionId); setSkill(undefined); att.clear()
+              pendingContinue.current = { sid: r.id, text, skills: skillsN, atts: out }
+              setInput(''); draftRef.current.delete(activeSessionId); setSelectedSkills([]); att.clear()
             })
           }} />
       )}
@@ -1060,15 +1105,16 @@ ${r.text}` : r.text)); taRef.current?.focus() } })} />}
       <Composer
         // 只显示进行中的计划：完成后（status=done）不再挂在输入框上方，切换回来也不会再冒出来
         topSlot={planProgress?.status === 'active' ? <PlanStepBar progress={planProgress} /> : null}
+        sessionKey={activeSessionId}
         input={input} onInput={setInput} taRef={taRef} onCaret={setCaret}
-        canChat={canChat} busy={busy} bang={bang} skill={skill ?? projectSkill?.name ?? null}
+        canChat={canChat} busy={busy} bang={bang} skills={selectedSkills}
         onPickSkill={(name) => pickSkill(name)}
-        onClearSkill={() => { setSkill(undefined); setProjectSkill(null) }}
+        onRemoveSkill={removeSkill}
         att={att} atMenu={atMenu} preview={preview} noImage={!models.current?.multimodal}
         compactHint={compactHintNode} shellBusy={shellBusy || undefined} inputH={inputH ?? undefined}
         onResizeDown={onResizeDown} resetInputH={resetInputH}
-        submit={submit} interrupt={interrupt}
-        showSend={!busy || !!input.trim() || !!skill || att.items.length > 0}
+        submit={submit} onVoiceSubmit={submitVoice} interrupt={interrupt}
+        showSend={!busy || !!input.trim() || selectedSkills.length > 0 || att.items.length > 0}
         menus={<>{menusNode}<WorkDirPicker workDir={workDir} disabled={!activeSessionId} onPick={() => onPickWorkDir?.()} /><AgentPicker list={agentList} current={agentId} disabled={!canChat} onPick={(id) => pickAgent(id)} onManage={onOpenAgentsSettings} /></>}
         model={canChat && models.current
           ? <ModelChip profile={models.current} pending={models.pending} profiles={models.profiles} defaultId={models.defaultId}
@@ -1665,12 +1711,15 @@ function SteeringMessages({ items, authWaiting, onWithdraw }: { items: { key: st
       <div className="mb-1 flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
         <CornerDownRight className="h-3 w-3 text-[var(--color-accent)]" />{tr('等待插入（当前步骤结束后送达，AI 接着这一轮处理）')}
       </div>
-      {items.map((t) => (
-        <div key={t.key} data-steer-item className="flex items-center gap-2">
-          <div className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--color-text-secondary)]" title={t.text}>{t.text}</div>
-          <button data-steer-withdraw onClick={() => onWithdraw(t.key)} title={tr('撤回：不发了，文字放回输入框')} className="shrink-0 rounded px-1.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]">{tr('撤回')}</button>
-        </div>
-      ))}
+      {items.map((t) => {
+        const label = displaySkillPrompt(t.text)
+        return (
+          <div key={t.key} data-steer-item className="flex items-center gap-2">
+            <div className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--color-text-secondary)]" title={label}>{label}</div>
+            <button data-steer-withdraw onClick={() => onWithdraw(t.key)} title={tr('撤回：不发了，文字放回输入框')} className="shrink-0 rounded px-1.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]">{tr('撤回')}</button>
+          </div>
+        )
+      })}
       {authWaiting && <div data-steer-auth-hint className="mt-1 text-[11px] text-[var(--color-warn)]">{tr('AI 正在等你处理上面的卡片，追问要等它处理完才送达；要阻止那条命令请直接点「拒绝」。')}</div>}
     </div>
   )
@@ -1682,12 +1731,15 @@ function QueuedMessages({ texts, onWithdraw }: { texts: string[]; onWithdraw: (i
       <div className="mb-1 flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
         <Clock className="h-3 w-3" />{tr('待发送（本轮结束后依次发出，可撤回）')}
       </div>
-      {texts.map((t, i) => (
-        <div key={i} className="flex items-center gap-2">
-          <div className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--color-text-secondary)]" title={t}>{t}</div>
-          <button onClick={() => onWithdraw(i)} title={tr('撤回：不发了，文字放回输入框')} className="shrink-0 rounded px-1.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]">{tr('撤回')}</button>
-        </div>
-      ))}
+      {texts.map((t, i) => {
+        const label = displaySkillPrompt(t)
+        return (
+          <div key={i} className="flex items-center gap-2">
+            <div className="min-w-0 flex-1 truncate text-[12.5px] text-[var(--color-text-secondary)]" title={label}>{label}</div>
+            <button onClick={() => onWithdraw(i)} title={tr('撤回：不发了，文字放回输入框')} className="shrink-0 rounded px-1.5 text-[11px] text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]">{tr('撤回')}</button>
+          </div>
+        )
+      })}
     </div>
   )
 }

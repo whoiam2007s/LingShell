@@ -27,6 +27,14 @@ asarUnpack:
   # 收集 pnpm 依赖时会漏掉它 → 打包版 Windows 上会话日志写不了（jsonl 的跨进程锁用 koffi 调 kernel32）。
   # 所以 apps/desktop 把这些子包列进 optionalDependencies，确保进包；.node 由上面 **/*.node 规则解包。
   - "**/node_modules/koffi/**"
+  # sherpa-onnx 本地语音识别：原生模块与平台子包里的 dll/so/dylib 不能从 asar 内加载，
+  # 平台子包同样列进 apps/desktop 的 optionalDependencies 确保被收集。
+  - "**/node_modules/sherpa-onnx-node/**"
+  - "**/node_modules/sherpa-onnx-*/**"
+  # 语音 worker 由 ELECTRON_RUN_AS_NODE 子进程直接执行脚本，解包避免依赖 asar 内读取
+  # （worker 与主进程共用 out/main/chunks 下的抽出的公共模块，一起解包）
+  - "out/main/speech-worker.js"
+  - "out/main/chunks/**"
 
 # 额外资源：前端 ui 产物 + 启动小窗
 # （引擎换成 DeepSeek Harness 后不再有二进制随包——原来 codewhale.exe + codewhale-tui.exe 共 69MB）
@@ -63,6 +71,8 @@ mac:
   target:
     - dmg
   artifactName: ${productName}-${version}-mac-${arch}.${ext}
+  extendInfo:
+    NSMicrophoneUsageDescription: 用于本地语音输入，音频仅在本机识别，不会上传。
 
 linux:
   target:

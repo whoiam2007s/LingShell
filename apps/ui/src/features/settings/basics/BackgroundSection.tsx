@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { BALL_OPACITIES, tr, type BackgroundPatch, type BackgroundStatus } from '@lingshell/shared'
+import { BALL_HIDE_DELAYS, BALL_OPACITIES, BALL_SIZE_IDS, tr, type BackgroundPatch, type BackgroundStatus } from '@lingshell/shared'
 import { client } from '../../../client/index.js'
 import { Switch } from '../../../components/ui/Switch.js'
 import { Select } from '../../../components/ui/Select.js'
@@ -36,12 +36,16 @@ export function BackgroundSection() {
         tip={tr('开着时点窗口右上角 × 只是把窗口藏到系统托盘，AI 会话、巡检、看门狗、传输都继续跑；第一次会弹一条通知提醒。要真正退出：托盘图标右键 →「退出」（悬浮球右键菜单也有）。退出时还有传输未完成会先确认。关掉则点 × 直接退出。')}>
         <Switch data-bg-tray checked={st.closeToTray} onCheckedChange={(v) => void set({ closeToTray: v })} />
       </Row>
-      <Row label={tr('显示悬浮球')} hint={tr('桌面上的小球：悬停看状态，右键快捷操作')}
-        tip={tr('一个始终在最前的小球：灰色 = 空闲，蓝色转圈 = AI 运行中，橙色闪烁 + 数字 = 有待授权，红色 = 看门狗报警或 AI 最近出错。鼠标悬停展开状态卡（进行中的会话、待授权、看门狗、传输、当前主机 CPU / 内存），左键显示 / 隐藏主窗口，右键快速提问、处理待授权、调透明度等。可拖到任意位置，位置会记住。应用锁定时只显示锁。')}>
+      <Row label={tr('显示悬浮球')} hint={tr('桌面上的小球：悬停看状态，点击快速提问')}
+        tip={tr('一个始终在最前的小球：灰色 = 空闲，蓝色转圈 = AI 运行中，橙色闪烁 + 数字 = 有待授权，红色 = 看门狗报警、AI 最近出错或主机过载；传输时球身有进度弧，有更新时左下角出角标。鼠标悬停展开状态卡（待授权、进行中的会话与当前步骤 / 耗时、看门狗、传输、CPU / 内存），单击弹出迷你输入条（只有输入框，直接输入消息发给 AI，不打开主窗口），双击隐藏悬浮球，右键菜单可新建会话 / 终端、系统截图、连接主机、设置等。可拖到任意位置（会吸附到四角），位置会记住。应用锁定时只显示锁。')}>
         <Switch data-bg-ball checked={st.ball} onCheckedChange={(v) => void set({ ball: v })} />
       </Row>
       {st.ball && (
         <Sub>
+          <Row label={tr('球大小')} hint={tr('小 / 标准 / 大')}>
+            <Select className="w-[110px]" value={st.ballSize} onValueChange={(v) => void set({ ballSize: v as BackgroundStatus['ballSize'] })}
+              options={BALL_SIZE_IDS.map((id) => ({ value: id, label: id === 'sm' ? tr('小尺寸') : id === 'lg' ? tr('大尺寸') : tr('标准尺寸') }))} />
+          </Row>
           <Row label={tr('透明度')} hint={tr('鼠标移上去时总是不透明')}>
             <Select className="w-[110px]" value={String(st.ballOpacity)} onValueChange={(v) => void set({ ballOpacity: Number(v) })}
               options={BALL_OPACITIES.map((o) => ({ value: String(o), label: `${o}%` }))} />
@@ -49,6 +53,12 @@ export function BackgroundSection() {
           <Row label={tr('贴边自动半隐藏')} hint={tr('拖到屏幕左右边缘时只露一半')} tip={tr('拖到屏幕左右边缘会自动吸附；开着时鼠标离开后缩进去只露半个球，鼠标移上去完整滑出。多显示器之间相邻的边不吸附。')}>
             <Switch data-bg-autohide checked={st.ballAutoHide} onCheckedChange={(v) => void set({ ballAutoHide: v })} />
           </Row>
+          {st.ballAutoHide && (
+            <Row label={tr('半隐藏延迟')} hint={tr('鼠标离开后多久缩进去')} tip={tr('鼠标离开悬浮球后，过多久缩回屏幕边缘。')}>
+              <Select className="w-[110px]" value={String(st.ballHideDelay)} onValueChange={(v) => void set({ ballHideDelay: Number(v) })}
+                options={BALL_HIDE_DELAYS.map((ms) => ({ value: String(ms), label: tr('{n} 秒', { n: ms / 1000 }) }))} />
+            </Row>
+          )}
         </Sub>
       )}
       {err && <div className="px-3.5 py-2 text-[11.5px] text-[var(--color-danger)]">{err}</div>}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { TerminalSquare, Plus, X, Server, MonitorDot, RotateCw, History, FolderTree, AlertTriangle, Columns2, Columns3, Rows2, Grid2x2, Radio, Circle, Square, LocateFixed } from 'lucide-react'
-import { FileText, Container, Pin, BellRing, Cpu, EthernetPort, Radar, MoreHorizontal } from 'lucide-react'
+import { FileText, Container, Pin, BellRing, Cpu, EthernetPort, Radar, MoreHorizontal, PanelRightClose } from 'lucide-react'
 import { ActivityBar, ActBtn, ActSep } from '../../components/ActivityBar.js'
 import { ConfirmDialog } from '../common/index.js'
 import { Checkbox } from '../../components/ui/Checkbox.js'
@@ -17,7 +17,8 @@ import { ServerCog } from 'lucide-react'
 import { systemdSupported, cdCommand } from '@lingshell/shared'
 import { TableViewerHost } from '../table/index.js'
 import type { AppLayout, TerminalInfo, HostSummary, TabMeta, SplitMode } from '@lingshell/shared'
-import { ComposeBar, ComposeToggle, toggleCompose } from './ComposeBar.js'
+import { ComposeBar, ComposeToggle, composeInsert, toggleCompose } from './ComposeBar.js'
+import { planCompose, secretRefs } from '@lingshell/shared'
 import { shellKind, moveTab, pinFirst, clampTabDrop, pinnedLabel, termEnvLabel, statsSummary, tabAccent, toLayoutItem, EMPTY_VIEW, activate, assign, dropTerm, setMode, restoreView, toSplitLayout, neighborPane, paneCell, paneCount, splitTracks, dividerAxis, clampDivider, defaultSizes, focusedId, type PaneView } from '@lingshell/shared'
 import { TabMenu, TabTitleInput } from './TabMenu.js'
 import { TmuxCloseDialog } from './TmuxParts.js'
@@ -86,7 +87,7 @@ const MODES: [SplitMode, string, typeof Square][] = [
   ['single', tk('单屏'), Square], ['cols2', tk('左右分屏'), Columns2], ['rows2', tk('上下分屏'), Rows2], ['cols3', tk('三列分屏'), Columns3], ['grid4', tk('四宫格'), Grid2x2],
 ]
 
-export function TerminalView() {
+export function TerminalView({ panelOpen = true, onClosePanel, onOpenPanel }: { panelOpen?: boolean; onClosePanel?: () => void; onOpenPanel?: () => void }) {
   const [terms, setTerms] = useState<TerminalInfo[]>([])
   // 资源管理器 effect 里要知道这个终端是本地还是 SSH（决定记住的 '/' 能不能用），ref 避免把 terms 放进依赖
   const termsRef = useRef(terms); termsRef.current = terms
@@ -482,6 +483,7 @@ export function TerminalView() {
   // 快捷键：Ctrl+Shift+T 新建本地终端 / Ctrl+Shift+W 关闭当前终端 / Ctrl+(Shift+)Tab 循环切标签 / Ctrl+Shift+B 开关广播 / Alt+方向键 切窗格
   useEffect(() => { loadTermPrefs() }, [])
   useTerminalShortcuts({
+    enabled: panelOpen,
     broadcast: toggleBroadcast,
     pane: (d) => setView((v) => ({ ...v, focus: neighborPane(v.mode, v.focus, d) })),
     duplicate: () => { if (activeId) duplicateTerm(activeId) },
@@ -498,6 +500,28 @@ export function TerminalView() {
   // 命令面板发来的终端区动作（ref 取最新闭包，订阅只挂一次）
   const paletteRef = useRef<(c: PaletteCmd) => void>(() => {})
   paletteRef.current = (c) => {
+    if (c.type === 'quickInputText') {
+      // 悬浮球快速输入条：先走和撰写栏同一套安全检查；危险 / 隐藏字符 / 引用密钥时不在后台直发，放进主窗口撰写栏让用户确认
+      const plan = planCompose(c.text, 'active', activeId, terms, null)
+      if (!plan.sends.length) {
+        const msg = tr('没有可发送的终端（当前终端已断开或 AI 执行中）')
+        setTermError(msg); client.system.notify(tr('灵壳'), msg).catch(() => {})
+        return
+      }
+      if (plan.confirm || secretRefs(c.text).length) {
+        composeInsert(c.text)
+        onOpenPanel?.()
+        void window.electronAPI.invoke('window:show')
+        client.system.notify(tr('灵壳'), tr('这条命令需要在主窗口确认，已放进撰写栏')).catch(() => {})
+        return
+      }
+      const t = plan.sends[0]
+      client.terminal.write(t.id, plan.data).catch((e) => setTermError(tr('发送失败：{msg}', { msg: errText(e) })))
+      focusTerm()
+      return
+    }
+    // 其余命令都明确要操作终端区（新建 / 连接 / 抽屉 / 定位 / 工作区），面板收起时先展开
+    onOpenPanel?.()
     if (c.type === 'connectHost') connectHost(c.hostId)
     else if (c.type === 'newLocal') addLocal()
     else if (c.type === 'newSsh') setSshOpen(true)
@@ -738,6 +762,10 @@ export function TerminalView() {
             <LayoutPicker mode={view.mode} open={layoutOpen} setOpen={setLayoutOpen} onPick={pickMode} />
           </>
         )}
+        {onClosePanel && (
+          <button data-terminal-panel-hide onClick={onClosePanel} title={tr('隐藏终端面板') + keyHint('terminalPanel')} aria-label={tr('隐藏终端面板')}
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-text-primary)]"><PanelRightClose className="h-3.5 w-3.5" /></button>
+        )}
       </div>
       {bcast && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-orange-500/40 bg-orange-500/15 px-3 py-1 text-[12px] text-orange-500">
@@ -795,7 +823,7 @@ export function TerminalView() {
                 if (isTabDrag(ev)) { ev.preventDefault(); const id = ev.dataTransfer.getData(TAB_MIME); if (id && i >= 0) setView((v) => assign(v, i, id)); endTabDrag(); return }
                 if (!ev.dataTransfer.types.includes('Files')) return; ev.preventDefault(); setDropOn(null); void dropOnTerm(t, ev)
               }}>
-              <TerminalPane info={t} active={i >= 0}
+              <TerminalPane info={t} active={panelOpen && i >= 0}
                 focused={multi ? t.id === activeId : undefined}
                 style={{ gridRow: r + 1, gridColumn: c + 1 }}
                 onFocus={multi && i >= 0 ? () => setView((v) => activate(v, t.id)) : undefined}

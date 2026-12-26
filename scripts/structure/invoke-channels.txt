@@ -391,6 +391,16 @@ skills:remove
 skills:resetBuiltin
 skills:save
 skills:setFlags
+speech:audio
+speech:cancelInit
+speech:cancelPolish
+speech:cancelSession
+speech:endSession
+speech:initLocal
+speech:polish
+speech:startSession
+speech:status
+speech:stopEngine
 sshAuth:answer
 sshUrl:takePending
 subagent:cancel
@@ -470,4 +480,5 @@ window:close
 window:isMaximized
 window:minimize
 window:platform
+window:show
 window:toggleMaximize
