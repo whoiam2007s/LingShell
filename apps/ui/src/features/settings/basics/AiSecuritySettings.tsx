@@ -27,6 +27,14 @@ export function AiSecuritySettings() {
           tip={trx('{rm}、{mkfs}、{curl} 这类即便已授权写入也每次问；关掉后只认授权面板里的写入权限。生产主机上的只读命令（cat / ls / grep 等）只需读取授权，不逐条确认。', { rm: <code>rm -r</code>, mkfs: <code>mkfs</code>, curl: <code>curl … | bash</code> })}>
           <Switch checked={sys.confirmDangerous} onCheckedChange={(v) => set({ confirmDangerous: v })} />
         </Row>
+        <Row label={tr('确认窗口默认行为')} hint={tr('超时未处理时')}
+          tip={tr('计划审批、授权申请等不需要你选择或输入的确认卡片，5 分钟未处理时怎么处理。默认拒绝；选「默认允许」后到时间自动放行（包括危险命令与生产主机操作，请谨慎开启）。AI 提问卡不受影响；无人值守巡检仍始终拒绝。')}>
+          <Select size="sm" className="w-40" value={sys.confirmTimeoutAction ?? 'deny'} onValueChange={(v) => set({ confirmTimeoutAction: v as 'deny' | 'allow' })}
+            options={[
+              { value: 'deny', label: tr('默认拒绝') },
+              { value: 'allow', label: tr('默认允许') },
+            ]} />
+        </Row>
         <Row label={tr('命令执行超时')} hint={tr('秒，10–300')} tip={tr('AI 执行单条命令的最长等待时间，超时后中断。')}>
           <NumberInput className="w-28" value={sys.execTimeoutSec} min={10} max={300} onChange={(n) => set({ execTimeoutSec: n })} />
         </Row>

@@ -293,6 +293,14 @@ export const SETTINGS_INDEX: SettingEntry[] = [
  {
   "tab": "ai",
   "kind": "row",
+  "label": "确认窗口默认行为",
+  "section": "AI 执行",
+  "hint": "超时未处理时",
+  "tip": "计划审批、授权申请等不需要你选择或输入的确认卡片，5 分钟未处理时怎么处理。默认拒绝；选「默认允许」后到时间自动放行（包括危险命令与生产主机操作，请谨慎开启）。AI 提问卡不受影响；无人值守巡检仍始终拒绝。"
+ },
+ {
+  "tab": "ai",
+  "kind": "row",
   "label": "命令执行超时",
   "section": "AI 执行",
   "hint": "秒，10–300",

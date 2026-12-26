@@ -172,6 +172,7 @@ export type AuthRequestEvent = {
   targets?: ApprovalTarget[]   // exec_on_terminals：同一条命令要在这些终端上执行（一张卡批全部）
   mcp?: McpCallView            // MCP 工具调用：卡片展示服务、工具、参数 JSON
   deadlineMs: number
+  timeoutAction?: 'deny' | 'allow'   // 5 分钟未处理时按设置自动拒绝 / 自动允许（缺省=deny）
   rule?: string                // 命中的命令规则（「总是询问」等），卡片上注明「按规则：…」
   rollback?: string            // exec_in_terminal：AI 给的回滚命令，卡片上与「执行」并排
   rollbackNote?: string        // 回滚说明（为什么这样回滚 / 「不可回滚」及原因）
@@ -194,12 +195,13 @@ export type PlanRequestEvent = {
   title: string
   steps: PlanStepView[]
   deadlineMs: number
+  timeoutAction?: 'deny' | 'allow'   // 5 分钟未处理时按设置自动拒绝 / 自动允许（缺省=deny）
 }
 
 export type AuthResolvedEvent = {
   type: 'auth:resolved'
   approvalId: string
-  result: 'allow' | 'deny' | 'timeout'
+  result: 'allow' | 'deny' | 'timeout' | 'timeout-allow'
 }
 
 // AI 调 propose_host_memory：不直接写，UI 在时间线出卡片（可改），用户点「保存」才经 memory.save 写入

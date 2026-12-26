@@ -108,7 +108,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'The permission card shows the target terminal, Read / Write, the reason (e.g. "First access to this terminal", "This command matches a dangerous pattern. Run it?"), the AI\'s explanation, and the `$ command`.',
         '"Allow" runs it; "Edit command" lets you change it first, then "Run edited" (Ctrl+Enter works too).',
         '"Deny" first shows an input box where you can say why and what to do instead (optional). Press Enter or "Confirm deny" and the reason is sent to the AI.',
-        'Requests left unanswered for 5 minutes are denied automatically; you get a system notification when the window isn\'t in the foreground.',
+        'Requests left unanswered for 5 minutes follow the "Default for confirmation cards" setting (deny by default; change it to allow in Settings → AI & Security); you get a system notification when the window isn\'t in the foreground.',
       ], tips: [
         'The permission level is shown at the top right of the card as "Read / Write": read-only commands like `pwd`, `ls`, `cat`, `df` only need "Read" even the first time, even though they go through an execution tool; a later write command on the same host shows another card to upgrade to Write.',
         'The first access to each host still shows one card (Read): the AI gets that host\'s output, which is what Read permission covers. Later queries on the same host don\'t ask again. To check several terminals at once, have the AI use batch run (`exec_on_terminals`), which merges into one card. The terminal list also includes each terminal\'s recent directory, so just asking "which directory" usually doesn\'t need `pwd` and doesn\'t show a card.',
@@ -125,7 +125,7 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
       { h: 'Plans (propose_plan)', p: 'For multi-step changes that need 3 or more write commands, the AI first shows a "Plan" card: the purpose, host, and command of each step, with dangerous steps marked in red as "Dangerous".', steps: [
         'Edit commands right in the card, or click the trash icon to remove a step.',
         'After you click "Approve plan", commands in this turn that exactly match the plan skip per-command permission, each step usable once; commands outside the plan need permission as usual.',
-        '"Deny" also takes a reason so the AI can re-plan; plans left unanswered for 5 minutes are denied automatically.',
+        '"Deny" also takes a reason so the AI can re-plan; plans left unanswered for 5 minutes follow the "Default for confirmation cards" setting (deny by default; can be changed to allow).',
       ] },
       { h: 'Execution log', p: 'The "Execution log" page in the shield drawer lists every AI action: time, host · terminal, decision (ran / ran edited / you denied / in plan…), exit code, and command. Check "Show all sessions" to see every session.', tips: [
         'The AI backs up files automatically before rewriting them, and the log entry has a "Restore" button.',

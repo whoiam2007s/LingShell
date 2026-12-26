@@ -43,6 +43,7 @@ export const chat: Record<string, string> = {
   '无回滚命令': 'No rollback command',
   '已改为上面的命令执行（原命令：{command}）': 'Ran the edited command above instead (original: {command})',
   '{time} 后自动拒绝': 'Auto-deny in {time}',
+  '{time} 后自动允许': 'Auto-allow in {time}',
   '告诉 AI 为什么拒绝、该怎么做（可选，回车确认）': 'Tell the AI why you denied it and what to do instead (optional, Enter to confirm)',
   '按修改后执行': 'Run edited',
   '确认拒绝': 'Confirm deny',
@@ -162,6 +163,7 @@ export const chat: Record<string, string> = {
   '本主机 {n} 分钟内允许提权（可在会话授权里立即收回）': 'Elevation (sudo) allowed on this host for {n} min (revoke anytime in session permissions)',
   '原因：{reason}': 'Reason: {reason}',
   '已超时（自动拒绝）': 'Timed out (auto-denied)',
+  '已超时（自动允许）': 'Timed out (auto-allowed)',
   '本轮已结束，未处理': 'Turn ended, not handled',
   '已拒绝': 'Denied',
 

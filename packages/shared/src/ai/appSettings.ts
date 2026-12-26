@@ -44,6 +44,7 @@ export const APP_SETTING_SPECS: readonly SettingSpec[] = [
   { key: 'system.historyLimit', type: 'number', min: 10, max: 1000, label: '每主机历史命令上限', writable: true },
   { key: 'system.execTimeoutSec', type: 'number', min: 10, max: 300, label: '命令执行超时（秒）', writable: true },
   { key: 'system.confirmDangerous', type: 'boolean', label: '危险命令逐次确认', writable: true },
+  { key: 'system.confirmTimeoutAction', type: 'string', label: '确认窗口默认行为（deny = 授权 / 计划卡 5 分钟未处理自动拒绝 / allow = 自动允许）—— 安全相关，AI 只读；需要时建议用户去设置里改', writable: false },
   { key: 'system.aiRedact', type: 'boolean', label: '发给 AI 前脱敏', writable: true },
   { key: 'system.uploadEncrypt', type: 'boolean', label: '上传默认加密', writable: true },
   { key: 'system.contextLimitTokens', type: 'number', min: 10000, max: 2000000, label: '自动压缩阈值（tokens）', writable: true },

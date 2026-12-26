@@ -112,7 +112,7 @@ function PlanCard({ plan: p, status }: { plan: NonNullable<ConvItem['plan']>; st
             <>
               <div className="mt-2 flex items-center gap-1 text-[11px] text-[var(--color-text-muted)]">
                 <Clock className="h-3 w-3" />
-                <span>{tr('批准后本轮内这些命令（逐字一致）免逐条授权')}{anyDanger ? tr('，含危险命令请确认') : ''}{tr('；')}{tr('{time} 后自动拒绝', { time: `${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')}` })}</span>
+                <span>{tr('批准后本轮内这些命令（逐字一致）免逐条授权')}{anyDanger ? tr('，含危险命令请确认') : ''}{tr('；')}{p.timeoutAction === 'allow' ? tr('{time} 后自动允许', { time: `${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')}` }) : tr('{time} 后自动拒绝', { time: `${Math.floor(remain / 60)}:${String(remain % 60).padStart(2, '0')}` })}</span>
               </div>
               {denying && (
                 <input
@@ -144,6 +144,7 @@ function PlanCard({ plan: p, status }: { plan: NonNullable<ConvItem['plan']>; st
             <div className="mt-2 text-[12px]">
               {resolved === 'allow' && <span className="flex items-center gap-1 text-[var(--color-success)]"><ShieldCheck className="h-3.5 w-3.5" />{tr('已批准计划')}</span>}
               {resolved === 'timeout' && <span className="flex items-center gap-1 text-[var(--color-text-muted)]"><Clock className="h-3.5 w-3.5" />{tr('已超时（自动拒绝）')}</span>}
+              {resolved === 'timeout-allow' && <span className="flex items-center gap-1 text-[var(--color-warn)]"><Clock className="h-3.5 w-3.5" />{tr('已超时（自动允许）')}</span>}
               {resolved === 'deny' && <span className="flex items-center gap-1 text-[var(--color-danger)]"><ShieldX className="h-3.5 w-3.5" />{tr('已拒绝')}</span>}
               {resolved === 'cancelled' && <span className="flex items-center gap-1 text-[var(--color-text-muted)]"><Clock className="h-3.5 w-3.5" />{tr('本轮已结束，未处理')}</span>}
               {resolved === 'deny' && sentNote && <div className="mt-1 text-[11px] text-[var(--color-text-muted)]">{tr('原因：{reason}', { reason: sentNote })}</div>}
