@@ -1,0 +1,6 @@
+{"timestamp":"2026-01-03T04:05:06.000Z","type":"session_meta","payload":{"id":"sess_codex","cwd":"/fixture/codex-proj","model":"o4-mini"}}
+{"timestamp":"2026-01-03T04:05:07.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"分析 nginx 配置"}]}}
+{"timestamp":"2026-01-03T04:05:08.000Z","type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{\"command\":[\"cat\",\"nginx.conf\"]}","call_id":"call_1"}}
+{"timestamp":"2026-01-03T04:05:09.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_1","output":"server { listen 80; }"}}
+{"timestamp":"2026-01-03T04:05:10.000Z","type":"event_msg","payload":{"type":"agent_message","message":"配置里有监听 80 端口的 server 块。"}}
+{bad json line

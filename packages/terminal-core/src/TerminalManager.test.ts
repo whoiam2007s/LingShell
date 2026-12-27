@@ -169,6 +169,31 @@ describe('TerminalManager SSH', () => {
     expect(() => mgr.write(info.id, 'x')).toThrow('terminal_disconnected')
   })
 
+  it('onExit 可订阅并取消终端退出回调', async () => {
+    const handlers: Array<(e: { reason?: string }) => void> = []
+    const fakeTerm = {
+      id: 'term_x', write: () => {}, onData: () => () => {},
+      onExit: (cb: (e: { reason?: string }) => void) => { handlers.push(cb); return () => { const i = handlers.indexOf(cb); if (i >= 0) handlers.splice(i, 1) } },
+      onCommand: () => () => {},
+      execCapture: async () => ({ output: '', exitCode: 0 }), readSnapshot: () => '',
+      resize: () => {}, kill: () => {}, resetExitGuard: () => {},
+    }
+    const spy = vi.spyOn(SshTerminal, 'connect').mockResolvedValue(fakeTerm as any)
+    const mgr = new TerminalManager()
+    const info = await mgr.createSsh({ host: '1.2.3.4', port: 22, username: 'root' })
+    const got: string[] = []
+    const off = mgr.onExit(info.id, (e) => got.push(e.reason ?? ''))
+    const unsubscribed = vi.fn()
+    const off2 = mgr.onExit(info.id, unsubscribed)
+    off2()
+    handlers.slice().forEach((h) => h({ reason: 'bye' }))
+    expect(got).toEqual(['bye'])
+    expect(unsubscribed).not.toHaveBeenCalled()
+    off()
+    expect(handlers).toHaveLength(1)
+    spy.mockRestore()
+  })
+
   it('reconnect throws for local terminals (语义不适用)', async () => {
     const mgr = new TerminalManager()
     const info = mgr.createLocal()

@@ -1,7 +1,7 @@
 {
   "name": "lingshell",
   "private": true,
-  "version": "0.3.4",
+  "version": "0.4.0-beta.1",
   "license": "Apache-2.0",
   "description": "LingShell — AI terminal and operations workbench",
   "author": "BigZ <whoiam2007s@163.com>",
@@ -29,7 +29,7 @@
     "dev": "concurrently -k -n UI,APP -c cyan,green \"pnpm dev:ui\" \"pnpm dev:desktop\"",
     "dev:ui": "pnpm --filter @lingshell/ui dev",
     "dev:desktop": "wait-on tcp:127.0.0.1:5183 && cross-env LINGSHELL_RENDERER_URL=http://127.0.0.1:5183 pnpm --filter @lingshell/desktop dev",
-    "build:libs": "turbo run build --filter=@lingshell/shared --filter=@lingshell/terminal-core --filter=@lingshell/dsh-controller --filter=@lingshell/config",
+    "build:libs": "turbo run build --filter=@lingshell/shared --filter=@lingshell/terminal-core --filter=@lingshell/dsh-controller --filter=@lingshell/config --filter=@lingshell/external-clients",
     "build:ui": "pnpm --filter @lingshell/ui build",
     "build:desktop": "pnpm --filter @lingshell/desktop build",
     "build": "pnpm build:libs && pnpm build:ui && pnpm build:desktop",

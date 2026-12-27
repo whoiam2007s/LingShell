@@ -714,5 +714,5 @@ export function registerAiIpc(ctx: MainContext, deps: Deps) {
     try { return { ok: true, tools: await mcp.test(mcpStore.merge(input)) } }
     catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) } }
   })
-  return { controller, openTerminal, mcp, decideApproval }
+  return { controller, openTerminal, mcp, decideApproval, skills: skillsRef.current }
 }

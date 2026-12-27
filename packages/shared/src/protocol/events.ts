@@ -331,6 +331,37 @@ export type AppEvent =
   | SafetyChangedEvent
   | TrayActionEvent | BallQuickEvent | WatchdogPausedEvent | BackgroundChangedEvent
   | SpeechStatusEvent
+  | ExternalSessionsChangedEvent | ExternalRunEventMessage | ExternalControlStateChangedEvent | ExternalTerminalLinkEvent
+
+// ── 外部客户端（Claude Code / Codex 等）────────────────────────────
+// 会话列表 / 索引发生变化（watch 或主动刷新），列表据此重拉
+export type ExternalSessionsChangedEvent = {
+  type: 'external:sessionsChanged'
+  platform: import('./external.js').ExternalPlatformId
+  reason?: 'watch' | 'refresh' | 'run' | 'cache'
+}
+// 外部 CLI 的一次发送 / 运行事件流（文本增量、工具项、交互请求、结束）
+export type ExternalRunEventMessage = {
+  type: 'external:runEvent'
+  event: import('./external.js').ExternalRunEvent
+}
+// 直接调用 CLI 切换模型 / 权限模式成功后的状态变化
+export type ExternalControlStateChangedEvent = {
+  type: 'external:controlStateChanged'
+  platform: import('./external.js').ExternalPlatformId
+  sessionId?: string
+  draftId?: string
+  state: import('./external.js').ExternalControlState
+}
+// 在本地终端打开交互式 CLI 的绑定状态（active=false 表示终端退出 / 已结束）
+export type ExternalTerminalLinkEvent = {
+  type: 'external:terminalLink'
+  platform: import('./external.js').ExternalPlatformId
+  sessionId?: string
+  draftId?: string
+  terminalId: string
+  active: boolean
+}
 
 // ssh:// 链接唤起（见 desktop/main/app/sshUrl.ts）：已在运行时由主进程推送；冷启动时 UI 挂载后用 sshUrl.takePending() 取
 export type SshUrlOpenEvent = { type: 'sshUrl:open'; target: import('../terminal/index.js').SshUrlTarget }
