@@ -63,6 +63,7 @@ jobs:
         with:
           body_path: release-notes.md
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             release/*.exe
             release/*.exe.blockmap
@@ -99,6 +100,7 @@ jobs:
       - name: 追加 AppImage 到同一个 Release
         uses: softprops/action-gh-release@v3
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             release/*.AppImage
             release/latest-linux.yml
