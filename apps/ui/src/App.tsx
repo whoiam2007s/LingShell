@@ -30,7 +30,7 @@ import { attachPathsToChat } from './lib/localPaths.js'
 import { quoteToChat } from './lib/quoteToChat.js'
 import { pushChatContext } from './lib/chatBus.js'
 import type { SessionPhase } from './features/chat/index.js'
-import { tr, type ProjectPatch, type ProjectView, type SessionMeta, type TerminalInfo } from '@lingshell/shared'
+import { tr, type ExternalPlatformInfo, type ProjectPatch, type ProjectView, type SessionMeta, type TerminalInfo } from '@lingshell/shared'
 import { client } from './client/index.js'
 import { noteSessionEvent } from './lib/sessionStates.js'
 import { loadTermPrefs } from './lib/termPrefs.js'
@@ -54,6 +54,9 @@ import { COMPLIANCE_BATCH_EVENT } from './features/hostcheck/index.js'
 import { TrayBridge } from './features/shell/index.js'
 import { OnboardingGuide, ONBOARDING_VERSION, guideDrawerClose, guideDrawerStep, type GuideDrawer } from './features/onboarding/index.js'
 import { ProjectList, ProjectDialog, ProjectOverview } from './features/projects/index.js'
+import {
+  SessionSourceTabs, ExternalSessionList, ExternalChatPanel, NATIVE_SOURCE, EXTERNAL_PLATFORMS_EVENT,
+} from './features/clients/index.js'
 import { FolderKanban } from 'lucide-react'
 
 const MIN_PANE = 500          // 会话面板/终端各自最小宽度
@@ -78,6 +81,31 @@ function AppShell() {
   const [settingsFocus, setSettingsFocus] = useState<SettingsFocus>()   // 命令面板搜到的设置项：打开后定位到它
   const [sshNewHostSeq, setSshNewHostSeq] = useState(0)   // 主机面板「+」：设置打开到主机页后直接进新建表单
   const openSettingsAt = (tab: SettingsTab, focus?: Omit<SettingsFocus, 'n'>) => { setSettingsTab(tab); setSettingsFocus(focus && { ...focus, n: Date.now() }); setShowSettings(true) }
+  // 会话来源页签：灵壳（默认）或 Claude Code / Codex 等外部客户端；选择记在本地
+  const [platforms, setPlatforms] = useState<ExternalPlatformInfo[]>([])
+  const loadPlatforms = useCallback(async () => {
+    try { setPlatforms(await client.external.platforms()) } catch { /* 保留上次结果 */ }
+  }, [])
+  useEffect(() => { void loadPlatforms() }, [loadPlatforms])
+  useEffect(() => {
+    const onEv = () => { void loadPlatforms() }
+    window.addEventListener(EXTERNAL_PLATFORMS_EVENT, onEv)
+    return () => window.removeEventListener(EXTERNAL_PLATFORMS_EVENT, onEv)
+  }, [loadPlatforms])
+  const [source, setSourceState] = useState<string>(() => {
+    try { return localStorage.getItem('sessions.source') || NATIVE_SOURCE } catch { return NATIVE_SOURCE }
+  })
+  const setSource = useCallback((s: string) => {
+    setSourceState(s)
+    try { localStorage.setItem('sessions.source', s) } catch { /* 忽略持久化失败 */ }
+  }, [])
+  // 外部面板第一次选中后才挂载，之后保持挂载以保留输入框 / 运行状态
+  const [mountedExternal, setMountedExternal] = useState<Record<string, boolean>>({})
+  useEffect(() => {
+    if (source !== NATIVE_SOURCE) setMountedExternal((m) => (m[source] ? m : { ...m, [source]: true }))
+  }, [source])
+  const [externalSelected, setExternalSelected] = useState<Record<string, string | null>>({})
+  const [externalNewSeq, setExternalNewSeq] = useState<Record<string, number>>({})
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   // 项目：会话归组 + 共享记忆（项目只是管理单元，会话各自的工作目录独立）。
   // activeProjectId 只决定「新建会话默认落在哪个项目」，会话切换时跟着当前会话走。
@@ -241,6 +269,7 @@ function AppShell() {
   const lastReady = useRef('')
   const selectSession = async (id: string) => {
     const seq = ++selectSeq.current
+    setSource(NATIVE_SOURCE)
     setActiveId(id)
     setPhase({ phase: 'starting' })
     try {
@@ -272,6 +301,7 @@ function AppShell() {
 
   const newSession = async (title = '新会话' /* i18n-ignore 存盘的默认标题，下面按它判断是否自动命名；显示处 tr() */, projectId?: string | null): Promise<string | undefined> => {
     const seq = ++selectSeq.current   // 作废在途的 selectSession，免得它晚到后覆盖新会话的 phase
+    setSource(NATIVE_SOURCE)
     // 新会话继承当前会话的项目（未归类会话 = 不带项目）；显式传的项目优先（null = 强制未归类）
     const from = activeId
     const fromMeta = from ? sessionsRef.current.find((s) => s.id === from) : undefined
@@ -309,6 +339,7 @@ function AppShell() {
   // 接续：用旧会话的摘要开一个新会话（旧会话原样留在会话列表里，工作目录 / 模型配置照搬）
   const continueSession = async (fromId: string, title: string): Promise<{ id: string; digest: string } | undefined> => {
     const seq = ++selectSeq.current
+    setSource(NATIVE_SOURCE)
     // 主进程要先让模型把上一会话总结成摘要（最长 5 分钟），这段时间给个准确提示，
     // 别让人以为是在「读取对话历史」。
     setPhase({ phase: 'starting', note: tr('正在用模型总结上一会话，可能要等一会儿…') })
@@ -640,56 +671,101 @@ function AppShell() {
           <ActBtn title={tr('部署评审：解读部署文档、找风险、目标主机预检、出评审报告')} onClick={() => openDeployReview()}><ClipboardCheck className="h-4 w-4" /></ActBtn>
         </ActivityBar>
         <div data-onboarding="chat-panel" className="relative order-2 h-full min-w-0 flex-1 overflow-hidden">
-          <ChatPanel
-            activeSessionId={activeId}
-            sessions={sessions}
-            sessionPhase={phase}
-            sessionTitle={activeTitle}
-            seedDigest={activeSeed}
-            forkPreview={activeForkPreview}
-            seedDigestFrom={activeDigestFrom}
-            workDir={activeWorkDir}
-            onPickWorkDir={pickWorkDir}
-            onRename={(t) => renameSession(activeId, t)}
-            onNew={() => { void newSession() }}
-            onContinueSession={(title) => (activeId ? continueSession(activeId, title) : newSession(title).then((id) => (id ? { id, digest: '' } : undefined)))}
-            onOpenHistory={() => setDrawer('projects')}
-            onOpenSettings={() => setShowSettings(true)}
-            onManageTemplates={() => openSettingsAt('templates')}
-            onManageRunbooks={() => openSettingsAt('runbooks')}
-            onManageModels={() => openSettingsAt('model')}
-            onManageSkills={() => openSettingsAt('skills')}
-            onOpenAgentsSettings={() => openSettingsAt('agents')}
-            onRetry={() => (activeId ? selectSession(activeId) : newSession())}
-            onBack={lastReady.current && lastReady.current !== activeId && sessions.some((s) => s.id === lastReady.current) ? () => selectSession(lastReady.current) : undefined}
-            onFirstUserMessage={onFirstUserMessage}
-            onOpenSession={async (id) => { await refreshSessions(); await selectSession(id) }}
-          />
+          <div className={source === NATIVE_SOURCE ? 'h-full' : 'hidden'}>
+            <ChatPanel
+              activeSessionId={activeId}
+              sessions={sessions}
+              sessionPhase={phase}
+              sessionTitle={activeTitle}
+              seedDigest={activeSeed}
+              forkPreview={activeForkPreview}
+              seedDigestFrom={activeDigestFrom}
+              workDir={activeWorkDir}
+              composerActive={source === NATIVE_SOURCE}
+              onPickWorkDir={pickWorkDir}
+              onRename={(t) => renameSession(activeId, t)}
+              onNew={() => { void newSession() }}
+              onContinueSession={(title) => (activeId ? continueSession(activeId, title) : newSession(title).then((id) => (id ? { id, digest: '' } : undefined)))}
+              onOpenHistory={() => setDrawer('projects')}
+              onOpenSettings={() => setShowSettings(true)}
+              onManageTemplates={() => openSettingsAt('templates')}
+              onManageRunbooks={() => openSettingsAt('runbooks')}
+              onManageModels={() => openSettingsAt('model')}
+              onManageSkills={() => openSettingsAt('skills')}
+              onOpenAgentsSettings={() => openSettingsAt('agents')}
+              onRetry={() => (activeId ? selectSession(activeId) : newSession())}
+              onBack={lastReady.current && lastReady.current !== activeId && sessions.some((s) => s.id === lastReady.current) ? () => selectSession(lastReady.current) : undefined}
+              onFirstUserMessage={onFirstUserMessage}
+              onOpenSession={async (id) => { await refreshSessions(); await selectSession(id) }}
+            />
+          </div>
+          {platforms.filter((p) => mountedExternal[p.id] || source === p.id).map((p) => (
+            <div key={p.id} className={source === p.id ? 'h-full' : 'hidden'}>
+              <ExternalChatPanel
+                platform={p.id}
+                info={p}
+                active={source === p.id}
+                sessionId={externalSelected[p.id] ?? null}
+                newChatSeq={externalNewSeq[p.id] ?? 0}
+                defaultCwd={activeWorkDir}
+                onSessionCreated={(sid) => setExternalSelected((m) => ({ ...m, [p.id]: sid }))}
+                onPlatformsChanged={() => { void loadPlatforms() }}
+                onOpenSettings={(tab) => openSettingsAt(tab ?? 'clients')}
+              />
+            </div>
+          ))}
         </div>
         {/* 侧边面板：内联占一列、贴左活动栏（order 让它排在对话前），不覆盖对话；收起时保留挂载。宽度统一 450（SessionDrawer 默认值） */}
         <SessionDrawer inline className="order-1" open={drawer !== null} onClose={() => setDrawer(null)}>
             {(drawer === 'projects' || drawerSeen.projects) && (
               <div className={drawer === 'projects' ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
-                <ProjectList
-                  projects={projects}
-                  sessions={sessions}
-                  activeId={activeId}
-                  activeProjectId={activeProjectId}
-                  initialQuery={historyQuery}
-                  onSelect={(id) => void selectSession(id)}
-                  onSelectProject={(id) => { setActiveProjectId(id); setProjectOpen(projects.find((p) => p.id === id) ?? null) }}
-                  onNewSession={(pid) => { setActiveProjectId(pid); void newSession(undefined, pid) }}
-                  onNewUngrouped={() => { setActiveProjectId(''); void newSession(undefined, null) }}
-                  onNewProject={() => setProjectDialog({})}
-                  onEdit={(p) => setProjectDialog({ project: p })}
-                  onUpdate={(p, patch) => void updateProject(p, patch)}
-                  onDelete={(p) => setDelProject(p)}
-                  onMoveSession={(sid, pid) => void moveSession(sid, pid)}
-                  onDropSession={(sid, pid, ids) => void dropSession(sid, pid, ids)}
-                  onRename={(id, title) => void renameSession(id, title)}
-                  onArchiveSessions={(ids, archived) => void archiveSessions(ids, archived)}
-                  onDeleteSessions={(items) => { const kept = items.filter((t) => t.id !== activeId); if (kept.length) setDelTargets(kept) }}
-                />
+                <div className="flex h-full flex-col">
+                  <SessionSourceTabs platforms={platforms} source={source} onChange={setSource}
+                    onOpenSettings={() => openSettingsAt('clients')} />
+                  <div className="relative min-h-0 flex-1">
+                    <div className={source === NATIVE_SOURCE ? 'absolute inset-0' : 'absolute inset-0 invisible pointer-events-none'}>
+                      <ProjectList
+                        projects={projects}
+                        sessions={sessions}
+                        activeId={activeId}
+                        activeProjectId={activeProjectId}
+                        initialQuery={historyQuery}
+                        onSelect={(id) => void selectSession(id)}
+                        onSelectProject={(id) => { setActiveProjectId(id); setProjectOpen(projects.find((p) => p.id === id) ?? null) }}
+                        onNewSession={(pid) => { setActiveProjectId(pid); void newSession(undefined, pid) }}
+                        onNewUngrouped={() => { setActiveProjectId(''); void newSession(undefined, null) }}
+                        onNewProject={() => setProjectDialog({})}
+                        onEdit={(p) => setProjectDialog({ project: p })}
+                        onUpdate={(p, patch) => void updateProject(p, patch)}
+                        onDelete={(p) => setDelProject(p)}
+                        onMoveSession={(sid, pid) => void moveSession(sid, pid)}
+                        onDropSession={(sid, pid, ids) => void dropSession(sid, pid, ids)}
+                        onRename={(id, title) => void renameSession(id, title)}
+                        onArchiveSessions={(ids, archived) => void archiveSessions(ids, archived)}
+                        onDeleteSessions={(items) => { const kept = items.filter((t) => t.id !== activeId); if (kept.length) setDelTargets(kept) }}
+                      />
+                    </div>
+                    {source !== NATIVE_SOURCE && (() => {
+                      const p = platforms.find((x) => x.id === source)
+                      if (!p) return null
+                      return (
+                        <div className="absolute inset-0" data-external-list-panel={p.id}>
+                          <ExternalSessionList
+                            platform={p.id}
+                            info={p}
+                            activeId={externalSelected[p.id] ?? null}
+                            onOpenSession={(s) => setExternalSelected((m) => ({ ...m, [p.id]: s.id }))}
+                            onNewChat={() => {
+                              setExternalSelected((m) => ({ ...m, [p.id]: null }))
+                              setExternalNewSeq((m) => ({ ...m, [p.id]: (m[p.id] ?? 0) + 1 }))
+                            }}
+                            onOpenSettings={() => openSettingsAt('clients')}
+                          />
+                        </div>
+                      )
+                    })()}
+                  </div>
+                </div>
               </div>
             )}
             {/* 收起时保留挂载：同一会话再打开，搜索 / 滚动 / 选中都还在；按目录重建（切会话但目录没变时不刷新） */}

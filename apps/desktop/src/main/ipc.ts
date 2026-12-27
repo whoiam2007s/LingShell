@@ -11,6 +11,7 @@ import { registerAppIpc } from './app/index.js'
 import { registerTerminalIpc } from './terminal/index.js'
 import { registerProjectIpc } from './projects/index.js'
 import { registerSpeechIpc } from './speech/index.js'
+import { registerExternalIpc } from './external/index.js'
 
 // 组合根：先建共享服务（应用锁门禁在其中最先装上），再按顺序挂各领域；窗口关闭 / 退出时的收尾在最后，顺序同改造前
 // registerIpc 必须保持同步执行：中间不 await，各领域 register 也不同步发起网络连接。否则主机指纹策略
@@ -18,7 +19,7 @@ import { registerSpeechIpc } from './speech/index.js'
 export function registerIpc(win: BrowserWindow) {
   const ctx = createMainContext(win)
   const { dashboard, forwards, vault, recorder, logUnsub, stopAllLogs } = ctx
-  const { controller, openTerminal, mcp, decideApproval } = registerAiIpc(ctx, { hostCheck: () => hostCheck })
+  const { controller, openTerminal, mcp, decideApproval, skills } = registerAiIpc(ctx, { hostCheck: () => hostCheck })
   const { speech } = registerSpeechIpc(ctx, controller)
   const { hostCheck, ports, k8s, multiLogs, watchdogs, certs, inspection } = registerOpsIpc(ctx, { controller, openTerminal })
   const { externalEdit } = registerFilesIpc(ctx)
@@ -26,11 +27,13 @@ export function registerIpc(win: BrowserWindow) {
   const { dbReg } = registerDbIpc(ctx)
   const { api } = registerIntegrationsIpc(ctx, { controller })
   const { mobile } = registerMobileIpc(ctx, { decideApproval })
+  const { external } = registerExternalIpc(ctx, { skills })
   win.on('closed', () => k8s.stopAll())
   win.on('closed', () => externalEdit.stopAll())
   win.on('closed', () => multiLogs.dispose())
   win.on('closed', () => watchdogs.stop())
   win.on('closed', () => mobile.stop())
+  win.on('closed', () => void external.close())
   const { idleTimer, lockNow } = registerAppIpc(ctx, { watchdogs })
   const { hostStats } = registerTerminalIpc(ctx, { externalEdit, ports })
   registerProjectIpc(ctx, { controller })
@@ -46,3 +49,4 @@ export function registerIpc(win: BrowserWindow) {
     void Promise.all([recorder.stopAll(), stopAllLogs()]).finally(() => app.quit())
   })
 }
+

@@ -26,7 +26,7 @@ import { Link2 } from 'lucide-react'
 import { ShieldCheck, Eye, FileSearch } from 'lucide-react'
 import { BookOpenText, Zap, Wand2, TrendingUp, ListChecks, Siren } from 'lucide-react'
 import { AppWindow } from 'lucide-react'
-import { Radar, GitBranch, Send, MonitorDot, Database, Boxes, HardDrive, FileCode2, FileKey2, ListTree } from 'lucide-react'
+import { Radar, GitBranch, Send, MonitorDot, Database, Boxes, HardDrive, FileCode2, FileKey2, ListTree, Blocks } from 'lucide-react'
 
 export interface HelpBlock {
   h?: string                  // 小标题
@@ -340,6 +340,17 @@ export const HELP_SECTIONS: HelpSection[] = [
         '空闲时切换，下一条消息就用新模型；AI 正在工作时切换也不会打断已发出的请求，从下一步请求起就用新模型。',
         '对话历史保留，新模型接着往下聊。用量统计按实际请求的模型记录。',
         '没填 Key 的服务下的模型在列表里是灰的，先到「模型设置」补上 Key。',
+      ] },
+    ],
+  },
+  {
+    id: 'external-clients', title: '外部客户端（Claude Code / Codex）', icon: Blocks, settings: 'clients',
+    blocks: [
+      { h: '实时读取与页签', p: '项目列表上方有来源页签：「灵壳」是原生会话，Claude Code、Codex 等外部客户端页签会直接实时读取本机客户端保存的会话历史，不导入、不复制，也不会改写源文件。点左侧外部会话即可在中间查看时间线详情；文件变化或手动刷新后列表和内容会自动更新。' },
+      { h: '输入框与发送', p: '外部会话继续使用灵壳的输入框：`@` 引用（文件 / 目录 / 终端 / 主机 / 会话）、附件和图片、Skill、模板、运维手册和 `!命令` 都可用。发送时把它们按「用户原话 → Skill → 上下文块 → 终端块 → 路径块」拼成一段提示词，再调用本机客户端 CLI 的续接或新会话命令执行；发送命令不会携带模型或权限参数。' },
+      { h: '模型与执行模式', p: '模型列表只由客户端 CLI 自己提供：能拿到列表时可在输入框的模型按钮里切换，切换会直接调用 CLI 的配置入口并等待结果，失败时保留原来的选择并显示原因；拿不到列表就隐藏模型设置，用 CLI 当前配置的模型。执行模式（预演 / 逐条确认 / 确认一次 / 信任）同样直接调用 CLI 的权限设置；不支持的档位置灰并说明原因，切到「信任」等高风险模式前会先确认风险。' },
+      { h: '交互卡片与终端兜底', p: 'CLI 需要权限确认、提问或计划确认时，会在会话窗口内显示交互卡片，等待期间不能并发发送新消息，可随时点停止；停止或失败后未处理的交互按拒绝处理，不会自动放行。当前 CLI 版本不支持结构化交互或发来未知交互类型时，会提示改用右上角「在终端中打开」：在本地终端里运行交互式 CLI，灵壳继续刷新显示源会话文件，终端打开期间该会话不能从输入框发送，退出终端后自动恢复。', tips: [
+        '外部客户端的数据目录、CLI 路径、能力检测和缓存清理在「设置 → 外部客户端」；默认只读本机的 `~/.claude`、`~/.codex` 目录，不代管登录凭据。',
       ] },
     ],
   },

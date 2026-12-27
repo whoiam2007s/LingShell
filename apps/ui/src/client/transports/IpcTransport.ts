@@ -12,6 +12,7 @@ import { createAppIpc } from './ipc/app.js'
 import { createProjectsIpc } from './ipc/projects.js'
 import { createScreenshotIpc } from './ipc/screenshot.js'
 import { createSpeechIpc } from './ipc/speech.js'
+import { createExternalIpc } from './ipc/external.js'
 
 declare global {
   interface Window {
@@ -36,6 +37,8 @@ export function createIpcTransport(): AppClient {
     ...createProjectsIpc(),
     ...createScreenshotIpc(),
     ...createSpeechIpc(),
+    ...createExternalIpc(),
     on: (handler: (ev: AppEvent) => void): (() => void) => window.electronAPI.onEvent(handler),
   }
 }
+

@@ -5,6 +5,7 @@ import { cp, mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { LocalAgents, LocalSkills } from '@lingshell/dsh-controller'
+import { IMPORT_CLIENT_PLATFORMS } from '@lingshell/external-clients'
 import { tr, type McpServerInput } from '@lingshell/shared'
 
 export type ImportKind = 'agent' | 'skill' | 'mcp'
@@ -44,22 +45,11 @@ export interface ImportIpcDeps {
 }
 
 // 支持的客户端 / CLI：目录不存在的平台在弹窗里显示「没有找到目录」，不影响其它平台。
-const PLATFORMS: { id: string; label: string; dir: () => string }[] = [
-  { id: 'claude', label: 'Claude Code', dir: () => join(homedir(), '.claude') },
-  { id: 'codex', label: 'Codex', dir: () => join(homedir(), '.codex') },
-  { id: 'cursor', label: 'Cursor', dir: () => join(homedir(), '.cursor') },
-  { id: 'dsh', label: 'DeepSeek Harness', dir: () => join(homedir(), '.dsh') },
-  { id: 'openclaw', label: 'OpenClaw', dir: () => join(homedir(), '.openclaw') },
-  { id: 'openharness', label: 'OpenHarness', dir: () => join(homedir(), '.openharness') },
-  { id: 'pi', label: 'PI', dir: () => join(homedir(), '.pi') },
-  { id: 'gemini', label: 'Gemini CLI', dir: () => join(homedir(), '.gemini') },
-  { id: 'qwen', label: 'Qwen Code', dir: () => join(homedir(), '.qwen') },
-  { id: 'glm', label: 'GLM', dir: () => join(homedir(), '.glm') },
-  { id: 'minimax', label: 'MiniMax', dir: () => join(homedir(), '.minimax') },
-  { id: 'kimi', label: 'Kimi', dir: () => join(homedir(), '.kimi') },
-  { id: 'opencode', label: 'OpenCode', dir: () => join(homedir(), '.config', 'opencode') },
-  { id: 'agents', label: 'Agents', dir: () => join(homedir(), '.agents') },
-]
+const PLATFORMS: { id: string; label: string; dir: () => string }[] = IMPORT_CLIENT_PLATFORMS.map((p) => ({
+  id: p.id,
+  label: p.label,
+  dir: () => p.dataDir(),
+}))
 
 const exists = async (p: string): Promise<boolean> => { try { await stat(p); return true } catch { return false } }
 const unquote = (s: string) => s.trim().replace(/^["']|["']$/g, '')

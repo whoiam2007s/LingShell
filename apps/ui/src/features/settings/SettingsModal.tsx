@@ -26,6 +26,8 @@ import { Smartphone } from 'lucide-react'
 import { MobileAccessSettings } from './connection/MobileAccessSettings.js'
 import { ComplianceSettings } from './productivity/ComplianceSettings.js'
 import { ListChecks } from 'lucide-react'
+import { Blocks } from 'lucide-react'
+import { ExternalClientsSettings } from './connection/ExternalClientsSettings.js'
 import { tk, tr } from '@lingshell/shared'
 
 import { ModelSettings } from './basics/ModelSettings.js'
@@ -43,11 +45,12 @@ const ICONS: Record<SettingsTab, React.ComponentType<{ className?: string }>> = 
   secrets: Vault,
   mobile: Smartphone,
   compliance: ListChecks,
+  clients: Blocks,
 }
 const MENU: { group?: string; tabs: SettingsTab[] }[] = [
   { group: tk('基础'), tabs: ['model', 'ssh', 'ai', 'voice', 'shortcuts', 'terminal', 'general'] },
   { group: tk('效率'), tabs: ['templates', 'runbooks', 'schedules', 'compliance', 'mcp', 'agents', 'skills'] },
-  { group: tk('连接'), tabs: ['keys', 'secrets', 'network', 'mobile'] },
+  { group: tk('连接'), tabs: ['keys', 'secrets', 'network', 'mobile', 'clients'] },
   { group: tk('记录'), tabs: ['recordings'] },
   { group: tk('维护'), tabs: ['maintenance'] },
   { tabs: ['about'] },
@@ -141,7 +144,7 @@ export function SettingsModal({ onClose, onSaved, initialTab = 'model', onOpenSe
               : tab === 'ai' ? <AiSecuritySettings /> : tab === 'voice' ? <VoiceSettings /> : tab === 'general' ? <GeneralSettings /> : tab === 'keys' ? <KeyManager /> : tab === 'mcp' ? <McpPanel />
               : tab === 'templates' ? <TemplateManager /> : tab === 'runbooks' ? <RunbookManager /> : tab === 'schedules' ? <ScheduleManager onOpenSession={onOpenSession} />
               : tab === 'shortcuts' ? <ShortcutSettings /> : tab === 'recordings' ? <RecordingsPanel /> : tab === 'network' ? <NetworkSettings />
-              : tab === 'maintenance' ? <MaintenancePanel /> : tab === 'skills' ? <SkillsPanel /> : tab === 'agents' ? <AgentsPanel /> : tab === 'secrets' ? <SecretVaultManager /> : tab === 'mobile' ? <MobileAccessSettings /> : tab === 'compliance' ? <ComplianceSettings /> : <AboutPanel onOpenHelp={onOpenHelp} />}
+              : tab === 'maintenance' ? <MaintenancePanel /> : tab === 'skills' ? <SkillsPanel /> : tab === 'agents' ? <AgentsPanel /> : tab === 'secrets' ? <SecretVaultManager /> : tab === 'mobile' ? <MobileAccessSettings /> : tab === 'compliance' ? <ComplianceSettings /> : tab === 'clients' ? <ExternalClientsSettings /> : <AboutPanel onOpenHelp={onOpenHelp} />}
             </AutoSaveReport.Provider>
           </div>
         </div>

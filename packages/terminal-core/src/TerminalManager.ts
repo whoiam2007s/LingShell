@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { isLegacyEncoding, isShellId, shellKind, shellLabel, wslDistro, wslToWinPath, osFromPlatform, osFromUname, tr, parseTmuxJobs, parseTmuxSessions, tmuxKillCommand, tmuxPanesCommand, tmuxPwdCommand, TMUX_LIST_COMMAND, TMUX_PREFIX, type TerminalInfo, type SshConnectOpts, type TermOs, type TmuxSessionInfo } from '@lingshell/shared'
 import { LocalTerminal } from './LocalTerminal.js'
 import { SshTerminal, type ExecFullOpts, type ExecFullResult, type ExecStreamHandlers } from './SshTerminal.js'
-import type { Terminal, DataHandler, WriteOpts } from './Terminal.js'
+import type { Terminal, DataHandler, WriteOpts, ExitHandler } from './Terminal.js'
 import type { SentinelResult } from './sentinel.js'
 import { PROMPT_NEWLINE_SETUP } from './promptNewline.js'
 
@@ -266,6 +266,7 @@ export class TerminalManager {
   }
 
   onData(id: string, h: DataHandler): () => void { return this.get(id).term.onData(h) }
+  onExit(id: string, h: ExitHandler): () => void { return this.get(id).term.onExit(h) }
   list(): TerminalInfo[] { return [...this.entries.values()].map((e) => ({ ...e.info })) }
 
   readSnapshot(id: string, lines?: number): string { return this.get(id).term.readSnapshot(lines) }

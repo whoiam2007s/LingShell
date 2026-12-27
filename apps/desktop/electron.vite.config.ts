@@ -9,7 +9,7 @@ import { resolve } from 'node:path'
 //   - dev：ui 跑自己的 vite dev server，main 通过 ELECTRON_RENDERER_URL 加载
 //   - dist：ui 先 `vite build` 出 apps/ui/dist，由 electron-builder 的 extraResources 收入
 // workspace 包是 TS 源码（未单独构建），必须打进 bundle，从 external 排除。
-const wsExclude = ['@lingshell/shared', '@lingshell/terminal-core', '@lingshell/dsh-controller', '@lingshell/config', '@lingshell/platform', '@lingshell/auth-registry']
+const wsExclude = ['@lingshell/shared', '@lingshell/terminal-core', '@lingshell/dsh-controller', '@lingshell/config', '@lingshell/platform', '@lingshell/auth-registry', '@lingshell/external-clients']
 
 // 这些必须保持 external（运行时 require，不打进 bundle）：
 //  - electron：内联会破坏其 getElectronPath（找不到 path.txt）

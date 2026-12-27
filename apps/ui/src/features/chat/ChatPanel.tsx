@@ -1,6 +1,6 @@
 import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Square, Loader2, KeyRound, AlertTriangle, Sparkles, Plus, Terminal, Bug, Server, ChevronUp, Clock, X, ArrowDown, Bot, Info, FlaskConical, CornerDownRight, ShieldCheck, Zap, ShieldAlert, MoreHorizontal, History, Check, Settings2 } from 'lucide-react'
+import { Square, Loader2, KeyRound, AlertTriangle, Sparkles, Plus, Terminal, Bug, Server, ChevronUp, Clock, X, ArrowDown, Bot, Info, CornerDownRight, MoreHorizontal, History, Check, Settings2, FlaskConical } from 'lucide-react'
 import { useConversation, type ContextState, type ConvItem, type SessionPhase, type OutgoingAttachments, type TurnStats } from './useConversation.js'
 import { SessionFlowDrawer } from './SessionFlowDrawer.js'
 import { groupTurns, windowStart, type Turn } from './groupTurns.js'
@@ -37,6 +37,7 @@ import { BranchSwitcher } from './BranchSwitcher.js'
 import { ModelChip } from './ModelPicker.js'
 import type { ModelMenuProps } from './ModelMenu.js'
 import { Composer } from './Composer.js'
+import { ModeChip } from './ModeChip.js'
 import { PlanStepBar } from './PlanStepBar.js'
 import { WorkDirPicker } from './WorkDirPicker.js'
 import { UsageStrip } from './UsageStrip.js'
@@ -72,7 +73,7 @@ import { composeSkillPrompt, displaySkillPrompt, type SelectedSkill } from './sk
 const log = logger.scope('chat')
 
 // 受控对话面板：会话生命周期（创建/重连/选择/phase）由 App 管，这里只按 activeSessionId 渲染对话流。
-export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitle, seedDigest, forkPreview, seedDigestFrom, workDir, onPickWorkDir, onRename, onNew, onOpenHistory, onOpenSettings, onRetry, onBack, onFirstUserMessage, onManageTemplates, onManageRunbooks, onManageModels, onManageSkills, onOpenAgentsSettings, onContinueSession, onOpenSession }: {
+export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitle, seedDigest, forkPreview, seedDigestFrom, workDir, onPickWorkDir, onRename, onNew, onOpenHistory, onOpenSettings, onRetry, onBack, onFirstUserMessage, onManageTemplates, onManageRunbooks, onManageModels, onManageSkills, onOpenAgentsSettings, onContinueSession, onOpenSession, composerActive = true }: {
   onBack?: () => void          // 错误态「返回上一个会话」（没有可回的会话时不传）
   onOpenSession?: (id: string) => Promise<void>   // 切到某会话（分叉出的新会话：刷新列表并打开）
   sessions?: SessionMeta[]     // 会话列表（标题下拉里取当前项目 / 未归类最近会话）
@@ -84,6 +85,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
   seedDigestFrom?: SessionMeta['digestFrom']              // 摘要来源：分叉 / 接续（卡片文案）
   workDir?: string
   onPickWorkDir?: () => void
+  composerActive?: boolean     // 本面板是否在前台：隐藏时不让全局「附加到对话」事件把附件塞进这里
   onRename?: (title: string) => void
   onNew?: () => void
   onOpenHistory?: () => void
@@ -631,7 +633,7 @@ export function ChatPanel({ activeSessionId, sessions, sessionPhase, sessionTitl
     setAgentId(id)
     client.agents.setSessionAgent(activeSessionId, id).catch(() => {})
   }
-  const att = useAttachments(!!models.current?.multimodal, activeSessionId)
+  const att = useAttachments(!!models.current?.multimodal, activeSessionId, composerActive)
   // 消息操作：编辑后重发 / 从这里分叉 → 主进程从切点分叉出新会话并切过去；重新生成 → 本会话原地重跑最后一轮。
   // includeTurn：从 AI 回复分叉时带上这一轮（否则刚刚那一轮会被整个切掉）。
   // 分叉不再搬整段历史：新会话带「摘要 + 最近几轮」的 digest，附在该会话第一条消息上。
@@ -1522,59 +1524,6 @@ function useSessionModel(sessionId: string, busy: boolean, onManage?: () => void
       .catch((e) => { log.warn('switch model failed', { err: String(e) }); setNote({ ok: false, text: String((e as Error)?.message ?? e).replace(/^Error invoking remote method '[^']+': (Error: )?/, '') }) })
   }
   return { profiles: mp.profiles, defaultId: mp.defaultId, current: profileOf(mp, st.profileId), pending: st.pending, note, onPick, onManage }
-}
-
-// 四档执行模式选择器：一个按钮 + 展开的四个选项（当前档高亮，hover 有说明）
-function ModeChip({ mode, onPick, onTogglePreview }: { mode: ExecMode; onPick: (m: ExecMode) => void; onTogglePreview?: () => void }) {
-  const [open, setOpen] = useState(false)
-  const ref = useRef<HTMLSpanElement>(null)
-  // 点空白处 / 按 Esc 收起
-  useEffect(() => {
-    if (!open) return
-    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false) }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
-    document.addEventListener('mousedown', onDown); document.addEventListener('keydown', onKey, true)
-    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true) }
-  }, [open])
-  const meta: Record<ExecMode, { icon: typeof FlaskConical; label: string; tip: string }> = {
-    preview: { icon: FlaskConical, label: tr('预演'), tip: tr('只做只读排查、把要改的列成方案，不执行任何写操作（删除与危险命令也拦）') },
-    confirm: { icon: ShieldCheck, label: tr('逐条确认'), tip: tr('每条写操作都要确认；只读命令批过一次就记住。删除与危险命令同样逐条问') },
-    auto: { icon: Zap, label: tr('确认一次'), tip: tr('同类操作批过一次就不再问，换主机也复用（写文件只记工作目录内的）；目录外的写、删除与危险命令仍问') },
-    trust: { icon: ShieldAlert, label: tr('信任'), tip: tr('工作目录内的写和只读命令直接放行；目录外的写、会改东西的命令、删除仍要确认') },
-  }
-  const cur = meta[mode]
-  const Icon = cur.icon
-  return (
-    <span ref={ref} className="relative shrink-0">
-      <button data-exec-mode onClick={() => setOpen((v) => !v)} title={`${tr('执行模式：{m}', { m: cur.label })}\n${cur.tip}`}
-        aria-label={tr('执行模式：{m}', { m: cur.label })} aria-expanded={open}
-        className={`flex h-7 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors ${mode === 'confirm' ? 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]' : 'bg-[var(--color-accent-bg)] font-medium text-[var(--color-accent)]'}`}>
-        <Icon className="h-4 w-4" />
-      </button>
-      {open && (
-        <div className="absolute bottom-full right-0 z-50 mb-1 w-[260px] rounded-lg border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] p-1.5 shadow-2xl">
-          {(Object.keys(meta) as ExecMode[]).map((m) => {
-            const it = meta[m]
-            const ItIcon = it.icon
-            return (
-              <button key={m} data-mode-pick={m} onClick={() => {
-                onPick(m); setOpen(false)
-                // 老接口同步：进/出预演时把 preview 开关也跟着切，保证两处状态一致
-                if (onTogglePreview && ((m === 'preview') !== (mode === 'preview'))) onTogglePreview()
-              }}
-                className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-[var(--color-bg-hover)]">
-                <ItIcon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${m === mode ? 'text-[var(--color-accent)]' : 'text-[var(--color-text-secondary)]'}`} />
-                <span className="min-w-0 flex-1">
-                  <span className={`block text-[12px] ${m === mode ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-text-primary)]'}`}>{it.label}</span>
-                  <span className="block text-[11px] leading-[1.5] text-[var(--color-text-muted)]">{it.tip}</span>
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-    </span>
-  )
 }
 
 function SessionHeader({ hasSession, sessionId, busy, onExport, postmortem, title, workDir, onRename, onNew, switcher, onFlow }: {

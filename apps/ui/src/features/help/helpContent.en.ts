@@ -1,7 +1,7 @@
 // 使用帮助的英文版（纯数据）。结构须与 helpContent.ts 完全一致：章节顺序、id、图标、settings、块数、块字段、步骤 / 提示 / 快捷键行数（helpContent.en.test.ts 校验）。
 // 改中文帮助时同步改这里。界面标签用英文界面上的写法加双引号（"Settings → 页名" 会自动变成链接）。
 import {
-  Activity, AppWindow, ArchiveRestore, AtSign, BarChart3, BookMarked, BookOpen, BookOpenText, Boxes, CalendarClock, CircleHelp, ClipboardCheck,
+  Activity, AppWindow, ArchiveRestore, AtSign, BarChart3, Blocks, BookMarked, BookOpen, BookOpenText, Boxes, CalendarClock, CircleHelp, ClipboardCheck,
   Container, Cpu, Database, EthernetPort, Eye, FileCode2, FileKey2, FileSearch, FolderTree, GitBranch, GitBranchPlus, GitCompare, HardDrive,
   Keyboard, Layers, LayoutDashboard, Link2, ListChecks, ListTree, LockKeyhole, MessageSquare, Mic, MonitorDot, Network, Palette, Paperclip, Plug,
   Radar, Rocket, ScrollText, Search, Send, Server, ServerCog, Shield, ShieldCheck, Siren, Smartphone, Sparkles, Stethoscope, Table2,
@@ -16,7 +16,7 @@ export const HELP_SETTINGS_TITLES_EN: Record<SettingsTab, string> = {
   templates: 'Task templates', runbooks: 'Runbooks', schedules: 'Scheduled inspections', mcp: 'MCP servers',
   keys: 'SSH keys', network: 'Network proxy', recordings: 'Terminal recordings', about: 'About',
   maintenance: 'Backup & diagnostics', shortcuts: 'Keyboard shortcuts', skills: 'Skills', agents: 'Agents', secrets: 'Secret vault', mobile: 'Mobile access',
-  compliance: 'Compliance baseline',
+  compliance: 'Compliance baseline', clients: 'External clients',
 }
 
 export const HELP_SECTIONS_EN: HelpSection[] = [
@@ -301,6 +301,17 @@ export const HELP_SECTIONS_EN: HelpSection[] = [
         'Switch while idle and the next message uses the new model; switching while the AI is working doesn\'t interrupt a request already sent and applies from the next request onwards.',
         'Chat history is kept and the new model picks up from there. Usage stats record the model each request actually used.',
         'Profiles without a key are grayed out in the list; add a key in "Model settings" first.',
+      ] },
+    ],
+  },
+  {
+    id: 'external-clients', title: 'External clients (Claude Code / Codex)', icon: Blocks, settings: 'clients',
+    blocks: [
+      { h: 'Live reading and source tabs', p: 'Above the project list are source tabs: "LingShell" is for native sessions, while Claude Code and Codex tabs read the session history saved by the local client in real time. Nothing is imported, copied, or rewritten in the source files. Click an external session on the left to view its timeline in the center; lists and content refresh automatically when files change or when you refresh manually.' },
+      { h: 'Composer and sending', p: 'External sessions reuse the LingShell composer: `@` references (files / folders / terminals / hosts / sessions), attachments and images, Skills, templates, runbooks, and `!commands` all work. On send they are assembled into one prompt in the order "user text → Skills → context blocks → terminal blocks → path blocks", then the local client CLI is invoked to resume or start a session; send arguments never include model or permission settings.' },
+      { h: 'Models and execution modes', p: 'The model list comes only from the client CLI itself: when a list is available you can switch models from the model button in the composer, which directly calls the CLI configuration entry and waits for the result; on failure the previous choice stays and the reason is shown. When no list is available, model settings are hidden and the CLI uses its current model. Execution modes (preview / confirm each / confirm once / trust) likewise call the CLI permission setting directly; unsupported modes are disabled with a reason, and risky modes such as trust ask for confirmation first.' },
+      { h: 'Interaction cards and terminal fallback', p: 'When the CLI requests permission, asks a question, or asks to approve a plan, an interaction card appears in the session window. While waiting, no concurrent message can be sent and you can stop at any time; on stop or failure any pending interaction is treated as denied, never auto-approved. If the CLI version does not support the structured interaction protocol or sends an unknown interaction type, a notice points to "Open in terminal" at the top right: run the interactive CLI in a local terminal while LingShell keeps refreshing the source session file; sending from the composer is disabled for that session while the terminal is open and resumes after it exits.', tips: [
+        'Data folders, CLI paths, capability checks, and cache cleanup live in "Settings → External clients"; by default LingShell only reads the local `~/.claude` and `~/.codex` folders and never manages login credentials.',
       ] },
     ],
   },

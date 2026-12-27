@@ -15,5 +15,6 @@ import { gitdb } from './gitdb.js'
 import { onboarding } from './onboarding.js'
 import { project } from './project.js'
 import { voice } from './voice.js'
+import { external } from './external.js'
 
-export const EN: Record<string, string> = { ...core, ...desktop, ...gitdb, ...shell, ...sharedB, ...sharedA, ...ops, ...files, ...chat, ...terminals, ...settings, ...help, ...common, ...onboarding, ...project, ...voice }
+export const EN: Record<string, string> = { ...core, ...desktop, ...gitdb, ...shell, ...sharedB, ...sharedA, ...ops, ...files, ...chat, ...terminals, ...settings, ...help, ...common, ...onboarding, ...project, ...voice, ...external }
