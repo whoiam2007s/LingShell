@@ -1,5 +1,5 @@
-// 外部客户端适配器接口：会话历史解析 + 平台原生权限映射 + 协议宿主创建
-import type { ExternalPermissionMapping, ExternalTimelineItem, ExternalUsage } from '@lingshell/shared'
+// 外部客户端适配器接口：会话历史解析 + 平台原生权限模式 + 协议宿主创建
+import type { ExternalPermissionMode, ExternalTimelineItem, ExternalUsage } from '@lingshell/shared'
 import type { CliProbeResult, HostOptions, LiveHost } from '../protocol/types.js'
 
 export interface ParsedSummary {
@@ -27,7 +27,7 @@ export interface ParsedDetail {
 export interface ExternalAdapter {
   id: string
   label: string
-  permissions(): ExternalPermissionMapping[]
+  permissions(): ExternalPermissionMode[]
   createHost(opts: HostOptions): LiveHost
   probe(opts: HostOptions): Promise<CliProbeResult>
   readSummary(filePath: string, fileId: string, mtimeMs: number, birthtimeMs: number): Promise<ParsedSummary>

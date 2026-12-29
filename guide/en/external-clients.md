@@ -21,14 +21,16 @@ External sessions reuse the LingShell composer: `@` references (files / folders 
 ## Timeline and interactions
 
 - The session timeline reuses LingShell native message bubbles, assistant avatar, thinking and tool-call components; tool output is paired to its call id and shown with the tool name instead of using the internal call id as a title.
-- When the CLI asks for permission, asks a question, or asks for plan approval, an interaction card appears in the session window. Questions support multiple questions, multi-select, and free text; while waiting, concurrent sends are blocked and stopping cancels the run (unhandled interactions are treated as denied / cancelled, never auto-approved).
+- When the CLI asks for permission, asks a question, or asks for plan approval, an interaction card appears in the session window. Question cards reuse the native LingShell question UI (multiple questions, multi-select, and free text); while waiting, concurrent sends are blocked and stopping cancels the run (unhandled interactions are treated as denied / cancelled, never auto-approved).
 - Permissions, questions, and plans are handled entirely in the UI through native `control_request` / JSON-RPC server requests — no need to launch the CLI in a terminal.
+- Subagent progress, status, and results are shown in the top-right "Subagents" dropdown (the same interaction as native sessions) instead of being expanded inline in the timeline; Claude background-subagent `<task-notification>` completion messages are folded into the matching subagent result and never shown as user message bubbles. Async-launched subagents show as running until their completion notification arrives.
+- External session rows in the left list show running / awaiting / failed state dots, consistent with native sessions.
 
 ## Models and execution modes
 
 - **Models**: the list comes from the native protocol handshake (Claude `initialize` models, Codex `model/list`). The model button in the composer switches via native control requests (Claude `set_model`, Codex thread model / next-turn override) and waits for confirmation, keeping the previous choice and showing the reason on failure.
 - **Thinking level**: when the model metadata advertises native effort levels (Claude `supportedEffortLevels`, Codex `supportedReasoningEfforts` / `defaultReasoningEffort`), a thinking-level button appears in the composer; switching runs through the native protocol (Claude `apply_flag_settings` then reads back `get_settings`, Codex writes the thread config and overrides `effort` on the next `turn/start`). Unsupported levels are rejected with a reason, and the button is hidden when the current model does not support effort levels.
-- **Execution modes**: preview / confirm each / confirm once / trust map to native permission modes (Claude `set_permission_mode`, Codex sandbox and approval policy). Unsupported modes are disabled with a reason; risky modes such as trust ask for risk confirmation first.
+- **Execution modes**: use the client native permission modes directly with no LingShell four-tier mapping. Claude exposes `default` / `acceptEdits` / `plan` / `bypassPermissions` / `auto` / `dontAsk` (switched with `set_permission_mode`); Codex exposes 9 combinations of sandbox (`read-only` / `workspace-write` / `danger-full-access`) × approval policy (`untrusted` / `on-request` / `never`). Unsupported options are disabled in the menu with a reason; risky modes such as `bypassPermissions` or `danger-full-access / never` ask for risk confirmation first.
 - Rapid consecutive switches run in order and only the latest result is accepted; stale responses are discarded.
 
 ## Quota and usage
@@ -44,7 +46,7 @@ The usage button on the right side of the composer footer opens a "Quota & usage
 "Settings → External clients" switches clients with horizontal tabs at the top (instead of stacking every platform vertically). Each tab lets you configure:
 
 - Data folder and CLI executable path (leave blank for auto-detection), re-detecting version and capabilities after saving;
-- Native protocol handshake results, capability checks, and the four-mode permission mapping table;
+- Native protocol handshake results, capability checks, and the client native execution-mode list;
 - Refresh model list (queried from the CLI only);
 - Open the data folder and clear the index cache (only LingShell's summary cache; client files are untouched).
 

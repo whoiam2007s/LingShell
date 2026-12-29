@@ -179,6 +179,166 @@ function runClaude() {
       finishSuccess(`计划结果：${outcome}`)
       return
     }
+    if (prompt.includes('[subagent-async]')) {
+      emitMessageStart(msgId)
+      const subToolId = 'toolu_sub_async'
+      const subInput = { description: '查询合肥今日天气', prompt: '查天气', subagent_type: 'general-purpose', run_in_background: true }
+      out({
+        type: 'assistant',
+        message: {
+          id: msgId,
+          role: 'assistant',
+          model,
+          content: [{ type: 'tool_use', id: subToolId, name: 'Agent', input: subInput }],
+        },
+      })
+      out({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: subToolId, content: 'Async agent launched' }],
+        },
+        tool_use_result: {
+          isAsync: true,
+          status: 'async_launched',
+          agentId: 'agent_async',
+          description: subInput.description,
+          prompt: subInput.prompt,
+        },
+      })
+      out({
+        type: 'assistant',
+        parent_tool_use_id: subToolId,
+        message: {
+          id: 'msg_sub_async_1',
+          role: 'assistant',
+          model,
+          content: [{ type: 'text', text: '子代理正在后台检查联网能力' }],
+        },
+      })
+      out({
+        type: 'user',
+        origin: { kind: 'task-notification', producer: 'session-task' },
+        message: {
+          role: 'user',
+          content: [
+            '<task-notification>',
+            '<task-id>agent_async</task-id>',
+            `<tool-use-id>${subToolId}</tool-use-id>`,
+            '<status>completed</status>',
+            '<summary>Agent "查询合肥今日天气" finished</summary>',
+            '<result>暂时无法联网获取天气。</result>',
+            '<usage><subagent_tokens>200</subagent_tokens><tool_uses>3</tool_uses><duration_ms>2000</duration_ms></usage>',
+            '</task-notification>',
+          ].join('\n'),
+        },
+      })
+      out({
+        type: 'assistant',
+        message: {
+          id: 'msg_final_sub_async',
+          role: 'assistant',
+          model,
+          content: [{ type: 'text', text: '后台子代理已反馈结果' }],
+        },
+      })
+      finishSuccess('后台子代理已反馈结果')
+      return
+    }
+    if (prompt.includes('[subagent]')) {
+      emitMessageStart(msgId)
+      const subToolId = 'toolu_sub_1'
+      const subInput = { description: '检查目录', prompt: '统计目录大小', subagent_type: 'Explore' }
+      out({
+        type: 'system',
+        subtype: 'task_started',
+        tool_use_id: subToolId,
+        description: subInput.description,
+        subagent_type: subInput.subagent_type,
+        prompt: subInput.prompt,
+      })
+      out({
+        type: 'assistant',
+        message: {
+          id: msgId,
+          role: 'assistant',
+          model,
+          content: [{ type: 'tool_use', id: subToolId, name: 'Agent', input: subInput }],
+        },
+      })
+      out({
+        type: 'stream_event',
+        parent_tool_use_id: subToolId,
+        event: { type: 'message_start', message: { id: 'msg_sub_1' } },
+      })
+      out({
+        type: 'stream_event',
+        parent_tool_use_id: subToolId,
+        event: { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: '子代理处理中' } },
+      })
+      out({
+        type: 'assistant',
+        parent_tool_use_id: subToolId,
+        message: {
+          id: 'msg_sub_1',
+          role: 'assistant',
+          model,
+          content: [{ type: 'text', text: '子代理处理中' }],
+        },
+      })
+      out({
+        type: 'assistant',
+        parent_tool_use_id: subToolId,
+        message: {
+          id: 'msg_sub_2',
+          role: 'assistant',
+          model,
+          content: [{ type: 'tool_use', id: 'toolu_child_1', name: 'Bash', input: { command: 'du -sh' } }],
+        },
+      })
+      out({
+        type: 'user',
+        parent_tool_use_id: subToolId,
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: 'toolu_child_1', content: '12M' }],
+        },
+      })
+      out({
+        type: 'system',
+        subtype: 'task_notification',
+        tool_use_id: subToolId,
+        status: 'completed',
+        summary: '目录共 12M',
+        usage: { total_tokens: 100, tool_uses: 1, duration_ms: 1200 },
+      })
+      out({
+        type: 'user',
+        message: {
+          role: 'user',
+          content: [{ type: 'tool_result', tool_use_id: subToolId, content: '子代理完成' }],
+        },
+        tool_use_result: {
+          status: 'completed',
+          agentId: 'a1',
+          content: [{ type: 'text', text: '子代理完成' }],
+          totalDurationMs: 1200,
+          totalTokens: 100,
+          totalToolUseCount: 1,
+        },
+      })
+      out({
+        type: 'assistant',
+        message: {
+          id: 'msg_final_sub',
+          role: 'assistant',
+          model,
+          content: [{ type: 'text', text: '子代理已完成检查' }],
+        },
+      })
+      finishSuccess('子代理已完成检查')
+      return
+    }
     if (prompt.includes('[rate-limit]')) {
       out({
         type: 'rate_limit_event',

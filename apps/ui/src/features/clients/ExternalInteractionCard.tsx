@@ -1,18 +1,24 @@
-// 外部 CLI 结构化交互卡片：权限确认 / 提问 / 计划审批；不自动放行，必须由用户点选
+// 外部 CLI 结构化交互卡片：权限确认 / 提问 / 计划审批；提问直接复用原生提问卡，
+// 不自动放行，必须由用户点选
 import { useMemo, useState } from 'react'
-import { AlertTriangle, Check, HelpCircle, ListChecks, ShieldAlert, X } from 'lucide-react'
+import { AlertTriangle, Check, ListChecks, MessageCircleQuestion, ShieldAlert, X } from 'lucide-react'
 import { tr, type ExternalInteractionQuestion, type ExternalInteractionResponse } from '@lingshell/shared'
 import type { LiveInteraction } from './runStore.js'
-import { MarkdownBody, errMsg } from '../chat/index.js'
+import {
+  ASK_OTHER, AskQuestionCard, MarkdownBody, errMsg,
+  type AskQuestionView,
+} from '../chat/index.js'
+
+function toViewOptions(options: ExternalInteractionQuestion['options']) {
+  return (options ?? []).map((o) => ({ id: o.id, label: o.label, ...(o.description ? { description: o.description } : {}) }))
+}
 
 export function ExternalInteractionCard({ interaction, onRespond, unsupported }: {
   interaction: LiveInteraction
   onRespond: (response: ExternalInteractionResponse) => Promise<void>
   unsupported?: boolean
 }) {
-  // 单问题旧结构沿用 selected / text；多问题（Claude AskUserQuestion / Codex requestUserInput）按问题 id 存
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [text, setText] = useState('')
+  // 多问题（Claude AskUserQuestion / Codex requestUserInput）按问题 id 存；单问题旧结构也走同一套
   const [picked, setPicked] = useState<Record<string, string[]>>({})
   const [texts, setTexts] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
@@ -24,6 +30,26 @@ export function ExternalInteractionCard({ interaction, onRespond, unsupported }:
     () => (interaction.questions?.length ? interaction.questions : undefined),
     [interaction.questions],
   )
+  const viewQuestions = useMemo<AskQuestionView[]>(() => {
+    if (questions) {
+      return questions.map((q) => ({
+        id: q.id,
+        ...(q.header ? { header: q.header } : {}),
+        question: q.question,
+        options: toViewOptions(q.options),
+        ...(q.multiSelect !== undefined ? { multiSelect: q.multiSelect } : {}),
+        allowOther: q.allowFreeText === true,
+      }))
+    }
+    const options = interaction.options ?? []
+    return [{
+      id: '__question__',
+      question: interaction.message || interaction.title || tr('需要回答'),
+      options: toViewOptions(options),
+      ...(interaction.multiSelect !== undefined ? { multiSelect: interaction.multiSelect } : {}),
+      allowOther: interaction.allowFreeText === true || options.length === 0,
+    }]
+  }, [questions, interaction.options, interaction.message, interaction.title, interaction.multiSelect, interaction.allowFreeText])
 
   const respond = async (response: Omit<ExternalInteractionResponse, 'interactionId'>) => {
     if (busy || disabled) return
@@ -37,46 +63,37 @@ export function ExternalInteractionCard({ interaction, onRespond, unsupported }:
     }
   }
 
-  const toggleOption = (id: string) => {
-    setSelected((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id); else next.add(id)
-      return next
-    })
-  }
-
-  const options = interaction.options ?? []
-  const allowText = interaction.allowFreeText === true || options.length === 0
-  const canSendQuestion = options.length > 0 || allowText
-  const submitQuestion = () => {
-    const answers = options.length
-      ? options.filter((o) => selected.has(o.id)).map((o) => o.id)
-      : []
-    if (allowText && text.trim()) answers.push(text.trim())
-    if (!answers.length) return
-    void respond({ answers, ...(text.trim() ? { text: text.trim() } : {}) })
-  }
-
-  const answerOf = (q: ExternalInteractionQuestion): string[] => {
-    const chosen = picked[q.id] ?? []
+  const answerOf = (q: AskQuestionView): string[] => {
+    const sel = picked[q.id] ?? []
     const free = (texts[q.id] ?? '').trim()
-    const out = [...chosen]
-    if (free && !out.includes(free)) out.push(free)
+    const out = sel.filter((id) => id !== ASK_OTHER)
+    if (sel.includes(ASK_OTHER) && free && !out.includes(free)) out.push(free)
     return out
   }
-  const allQuestionsAnswered = !!questions && questions.every((q) => answerOf(q).length > 0)
-  const submitQuestions = () => {
-    if (!questions || !allQuestionsAnswered) return
-    const questionAnswers: Record<string, string[]> = {}
-    for (const q of questions) questionAnswers[q.id] = answerOf(q)
-    if (questions.length === 1) {
-      const first = questions[0]
-      const arr = questionAnswers[first.id]
-      const free = (texts[first.id] ?? '').trim()
-      void respond({ questionAnswers, answers: arr, ...(free ? { text: free } : {}) })
+  const allQuestionsAnswered = viewQuestions.every((q) => answerOf(q).length > 0)
+  const submitQuestion = () => {
+    if (disabled || busy || !allQuestionsAnswered) return
+    if (questions) {
+      const questionAnswers: Record<string, string[]> = {}
+      for (const q of questions) {
+        const view = viewQuestions.find((x) => x.id === q.id)
+        questionAnswers[q.id] = view ? answerOf(view) : []
+      }
+      if (questions.length === 1) {
+        const first = questions[0]
+        const arr = questionAnswers[first.id]
+        const free = (texts[first.id] ?? '').trim()
+        void respond({ questionAnswers, answers: arr, ...(free ? { text: free } : {}) })
+        return
+      }
+      void respond({ questionAnswers })
       return
     }
-    void respond({ questionAnswers })
+    const only = viewQuestions[0]
+    const answers = answerOf(only)
+    if (!answers.length) return
+    const free = (texts[only.id] ?? '').trim()
+    void respond({ answers, ...(free ? { text: free } : {}) })
   }
 
   const resolvedLabel = () => {
@@ -89,149 +106,124 @@ export function ExternalInteractionCard({ interaction, onRespond, unsupported }:
     return tr('已处理')
   }
 
-  const Icon = kind === 'permission' ? ShieldAlert : kind === 'plan' ? ListChecks : kind === 'question' ? HelpCircle : AlertTriangle
+  const unsupportedNote = !resolved && (kind === 'unknown' || unsupported)
+    ? <div data-interaction-unsupported className="mt-2 text-[11.5px] leading-relaxed text-[var(--color-text-secondary)]">
+        {unsupported
+          ? tr('当前 CLI 协议不支持在对话中处理这类交互，可停止本次运行后重试。')
+          : tr('当前 CLI 发来的交互类型暂时无法处理，可停止本次运行后重试。')}
+      </div>
+    : null
+  const errorNote = error
+    ? <div data-interaction-error className="mt-1.5 flex items-center gap-1 text-[11.5px] text-[var(--color-danger)]"><X className="h-3 w-3 shrink-0" />{tr('提交失败：{msg}', { msg: error })}</div>
+    : null
+
+  if (kind === 'question') {
+    const first = viewQuestions[0]
+    if (resolved) {
+      return (
+        <div data-interaction={interaction.id} data-interaction-kind={kind} className="animate-fade-in px-3 py-0.5">
+          <div title={first?.question} className="flex items-center gap-1.5 rounded-md border border-[var(--color-border-subtle)] px-2.5 py-1 text-[11.5px] text-[var(--color-text-muted)]">
+            <MessageCircleQuestion className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0 flex-1 truncate">{first?.question}</span>
+            {interaction.expired
+              ? <span className="shrink-0">{resolvedLabel()}</span>
+              : <span className="flex shrink-0 items-center gap-1 text-[var(--color-success)]"><Check className="h-3.5 w-3.5 shrink-0" />{resolvedLabel()}</span>}
+          </div>
+        </div>
+      )
+    }
+    const footer = (
+      <>
+        <div className="mt-2 flex items-center gap-2">
+          <button onClick={submitQuestion} disabled={disabled || busy || !allQuestionsAnswered} data-interaction-submit
+            className="flex items-center gap-1 rounded-md border border-transparent bg-[var(--color-accent)] px-3 py-1 text-[12px] font-medium text-[var(--color-bg-base)] transition-colors hover:bg-[var(--color-accent-dim)] disabled:opacity-50">
+            <Check className="h-3.5 w-3.5" />{tr('ask|提交')}
+          </button>
+        </div>
+        {errorNote}
+      </>
+    )
+    return (
+      <div data-interaction={interaction.id} data-interaction-kind={kind} className="my-1 animate-fade-in space-y-0.5">
+        {viewQuestions.map((q, i) => (
+          <div key={q.id} data-interaction-question={questions ? q.id : undefined}>
+            <AskQuestionCard
+              question={q}
+              selected={picked[q.id] ?? []}
+              other={texts[q.id] ?? ''}
+              pending={busy}
+              disabled={disabled}
+              onSelectedChange={(next) => setPicked((prev) => ({ ...prev, [q.id]: next }))}
+              onOtherChange={(value) => setTexts((prev) => ({ ...prev, [q.id]: value }))}
+              onEnter={i === viewQuestions.length - 1 ? submitQuestion : undefined}
+              footer={i === viewQuestions.length - 1 ? footer : undefined}
+            />
+          </div>
+        ))}
+        {unsupportedNote}
+      </div>
+    )
+  }
+
+  const Icon = kind === 'permission' ? ShieldAlert : kind === 'plan' ? ListChecks : AlertTriangle
   const border = interaction.risk === 'high'
     ? 'border-[color:color-mix(in_srgb,var(--color-danger)_55%,transparent)]'
     : kind === 'permission' || kind === 'plan'
-      ? 'border-[color:color-mix(in_srgb,var(--color-warn)_50%,transparent)]'
+      ? 'border-[var(--color-border-default)]'
       : 'border-[var(--color-border-default)]'
+  const iconTone = kind === 'plan'
+    ? 'text-[var(--color-accent)]'
+    : interaction.risk === 'high' ? 'text-[var(--color-danger)]' : 'text-[var(--color-warn)]'
 
   return (
     <div data-interaction={interaction.id} data-interaction-kind={kind}
-      className={`my-2 rounded-lg border bg-[var(--color-bg-panel)] px-3 py-2.5 shadow-sm ${border} ${resolved ? 'opacity-75' : ''}`}>
-      <div className="flex items-start gap-2">
-        <Icon className="mt-0.5 h-4 w-4 shrink-0 text-[var(--color-warn)]" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[12.5px] font-semibold text-[var(--color-text-primary)]">{interaction.title || tr('需要确认')}</span>
-            {interaction.tool && <span className="rounded bg-[var(--color-bg-raised)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--color-text-secondary)]">{interaction.tool}</span>}
-            {interaction.risk === 'high' && <span className="rounded bg-[color:color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-1.5 py-0.5 text-[10.5px] text-[var(--color-danger)]">{tr('高风险')}</span>}
-            {resolved && <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-[var(--color-success)]"><Check className="h-3 w-3" />{resolvedLabel()}</span>}
+      className={`my-2 animate-fade-in ${resolved ? 'opacity-75' : ''}`}>
+      <div className={`overflow-hidden rounded-md border bg-[var(--color-bg-raised)] ${border}`}>
+        <div className="flex items-start gap-2 px-2.5 py-2">
+          <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${iconTone}`} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[12.5px] font-semibold text-[var(--color-text-primary)]">{interaction.title || tr('需要确认')}</span>
+              {interaction.tool && <span className="rounded bg-[var(--color-bg-base)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--color-text-secondary)]">{interaction.tool}</span>}
+              {interaction.risk === 'high' && <span className="rounded bg-[color:color-mix(in_srgb,var(--color-danger)_15%,transparent)] px-1.5 py-0.5 text-[10.5px] text-[var(--color-danger)]">{tr('高风险')}</span>}
+              {resolved && <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-[var(--color-success)]"><Check className="h-3 w-3" />{resolvedLabel()}</span>}
+            </div>
+            {interaction.message && <div className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-[var(--color-text-secondary)]">{interaction.message}</div>}
+            {interaction.detail && (
+              kind === 'plan'
+                ? <div className="mt-1.5 max-h-64 overflow-auto rounded-md bg-[var(--color-bg-base)] px-2.5 py-2 text-[12px]"><MarkdownBody text={interaction.detail} streaming={false} /></div>
+                : <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[var(--color-bg-base)] p-2 font-mono text-[11px] leading-relaxed text-[var(--color-text-primary)]">{interaction.detail}</pre>
+            )}
+
+            {!disabled && kind === 'permission' && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button disabled={busy} onClick={() => void respond({ decision: 'allow' })} data-interaction-allow
+                  className="flex items-center gap-1 rounded-md border border-transparent bg-[var(--color-accent)] px-3 py-1 text-[12px] font-medium text-[var(--color-bg-base)] transition-colors hover:bg-[var(--color-accent-dim)] disabled:opacity-50">
+                  <Check className="h-3.5 w-3.5" />{tr('允许一次')}
+                </button>
+                <button disabled={busy} onClick={() => void respond({ decision: 'allow_session' })} data-interaction-allow-session
+                  className="rounded-md border border-[var(--color-border-default)] px-3 py-1 text-[12px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-50">{tr('本会话内允许')}</button>
+                <button disabled={busy} onClick={() => void respond({ decision: 'deny' })} data-interaction-deny
+                  className="flex items-center gap-1 rounded-md border border-[var(--color-border-default)] px-3 py-1 text-[12px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
+                  <X className="h-3.5 w-3.5" />{tr('拒绝')}
+                </button>
+              </div>
+            )}
+            {!disabled && kind === 'plan' && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button disabled={busy} onClick={() => void respond({ decision: 'approve' })} data-interaction-approve
+                  className="flex items-center gap-1 rounded-md border border-transparent bg-[var(--color-accent)] px-3 py-1 text-[12px] font-medium text-[var(--color-bg-base)] transition-colors hover:bg-[var(--color-accent-dim)] disabled:opacity-50">
+                  <Check className="h-3.5 w-3.5" />{tr('批准执行')}
+                </button>
+                <button disabled={busy} onClick={() => void respond({ decision: 'reject' })} data-interaction-reject
+                  className="flex items-center gap-1 rounded-md border border-[var(--color-border-default)] px-3 py-1 text-[12px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-50">
+                  <X className="h-3.5 w-3.5" />{tr('拒绝')}
+                </button>
+              </div>
+            )}
+            {unsupportedNote}
+            {errorNote}
           </div>
-          {interaction.message && <div className="mt-1 whitespace-pre-wrap break-words text-[12px] leading-relaxed text-[var(--color-text-secondary)]">{interaction.message}</div>}
-          {interaction.detail && (
-            kind === 'plan'
-              ? <div className="mt-1.5 max-h-64 overflow-auto rounded-md bg-[var(--color-bg-base)] px-2.5 py-2 text-[12px]"><MarkdownBody text={interaction.detail} streaming={false} /></div>
-              : <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[var(--color-bg-base)] p-2 font-mono text-[11px] leading-relaxed text-[var(--color-text-primary)]">{interaction.detail}</pre>
-          )}
-
-          {!disabled && kind === 'permission' && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <button disabled={busy} onClick={() => void respond({ decision: 'allow' })} data-interaction-allow
-                className="rounded-md bg-[var(--color-accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--color-bg-base)] hover:bg-[var(--color-accent-dim)] disabled:opacity-40">{tr('允许一次')}</button>
-              <button disabled={busy} onClick={() => void respond({ decision: 'allow_session' })} data-interaction-allow-session
-                className="rounded-md border border-[var(--color-border-default)] px-2.5 py-1 text-[11.5px] text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)] disabled:opacity-40">{tr('本会话内允许')}</button>
-              <button disabled={busy} onClick={() => void respond({ decision: 'deny' })} data-interaction-deny
-                className="rounded-md border border-[color:color-mix(in_srgb,var(--color-danger)_45%,transparent)] px-2.5 py-1 text-[11.5px] text-[var(--color-danger)] hover:bg-[color:color-mix(in_srgb,var(--color-danger)_10%,transparent)] disabled:opacity-40">{tr('拒绝')}</button>
-            </div>
-          )}
-          {!disabled && kind === 'plan' && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5">
-              <button disabled={busy} onClick={() => void respond({ decision: 'approve' })} data-interaction-approve
-                className="rounded-md bg-[var(--color-accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--color-bg-base)] hover:bg-[var(--color-accent-dim)] disabled:opacity-40">{tr('批准计划')}</button>
-              <button disabled={busy} onClick={() => void respond({ decision: 'reject' })} data-interaction-reject
-                className="rounded-md border border-[color:color-mix(in_srgb,var(--color-danger)_45%,transparent)] px-2.5 py-1 text-[11.5px] text-[var(--color-danger)] hover:bg-[color:color-mix(in_srgb,var(--color-danger)_10%,transparent)] disabled:opacity-40">{tr('拒绝')}</button>
-            </div>
-          )}
-
-          {!disabled && kind === 'question' && questions && (
-            <div className="mt-2 space-y-2.5">
-              {questions.map((q) => {
-                const qOpts = q.options ?? []
-                const choose = q.multiSelect === true
-                const pickedIds = picked[q.id] ?? []
-                const qText = texts[q.id] ?? ''
-                const allowFree = q.allowFreeText !== false
-                return (
-                  <div key={q.id} data-interaction-question={q.id} className="space-y-1">
-                    {q.header && <div className="text-[10.5px] font-medium uppercase tracking-wide text-[var(--color-text-muted)]">{q.header}</div>}
-                    <div className="text-[12px] leading-relaxed text-[var(--color-text-primary)]">{q.question}</div>
-                    {qOpts.length > 0 && (
-                      <div className="space-y-1">
-                        {qOpts.map((o) => {
-                          const on = pickedIds.includes(o.id)
-                          return (
-                            <button key={o.id} disabled={busy}
-                              onClick={() => setPicked((prev) => {
-                                const cur = prev[q.id] ?? []
-                                const next = choose
-                                  ? (cur.includes(o.id) ? cur.filter((x) => x !== o.id) : [...cur, o.id])
-                                  : [o.id]
-                                return { ...prev, [q.id]: next }
-                              })}
-                              data-interaction-q-option={`${q.id}:${o.id}`}
-                              className={`flex w-full items-start gap-2 rounded-md border px-2 py-1.5 text-left transition-colors ${on
-                                ? 'border-[var(--color-accent)] bg-[var(--color-accent-bg)]'
-                                : 'border-[var(--color-border-subtle)] hover:bg-[var(--color-bg-hover)]'}`}>
-                              <span className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center border ${choose ? 'rounded-sm' : 'rounded-full'} ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border-default)]'}`}>
-                                {on && <Check className="h-2.5 w-2.5" />}
-                              </span>
-                              <span className="min-w-0 flex-1">
-                                <span className="block text-[12px] text-[var(--color-text-primary)]">{o.label}</span>
-                                {o.description && <span className="block text-[11px] leading-relaxed text-[var(--color-text-muted)]">{o.description}</span>}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    )}
-                    {allowFree && (
-                      <textarea value={qText} onChange={(e) => setTexts((prev) => ({ ...prev, [q.id]: e.target.value }))} rows={2} disabled={busy}
-                        placeholder={qOpts.length ? tr('自定义回答（可选）') : tr('输入回答…')} data-interaction-q-text={q.id}
-                        className="w-full resize-y rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-base)] px-2 py-1.5 text-[12px] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[color:color-mix(in_srgb,var(--color-accent)_60%,transparent)]" />
-                    )}
-                  </div>
-                )
-              })}
-              <button disabled={busy || !allQuestionsAnswered} onClick={submitQuestions} data-interaction-submit
-                className="rounded-md bg-[var(--color-accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--color-bg-base)] hover:bg-[var(--color-accent-dim)] disabled:opacity-40">{tr('提交回答')}</button>
-            </div>
-          )}
-
-          {!disabled && kind === 'question' && !questions && (
-            <div className="mt-2 space-y-1.5">
-              {options.length > 0 && (
-                <div className="space-y-1">
-                  {options.map((o) => {
-                    const on = selected.has(o.id)
-                    return (
-                      <button key={o.id} disabled={busy} onClick={() => { if (interaction.multiSelect) toggleOption(o.id); else setSelected(new Set([o.id])) }}
-                        data-interaction-option={o.id}
-                        className={`flex w-full items-start gap-2 rounded-md border px-2 py-1.5 text-left transition-colors ${on
-                          ? 'border-[var(--color-accent)] bg-[var(--color-accent-bg)]'
-                          : 'border-[var(--color-border-subtle)] hover:bg-[var(--color-bg-hover)]'}`}>
-                        <span className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center border ${interaction.multiSelect ? 'rounded-sm' : 'rounded-full'} ${on ? 'border-[var(--color-accent)] bg-[var(--color-accent)] text-white' : 'border-[var(--color-border-default)]'}`}>
-                          {on && <Check className="h-2.5 w-2.5" />}
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block text-[12px] text-[var(--color-text-primary)]">{o.label}</span>
-                          {o.description && <span className="block text-[11px] leading-relaxed text-[var(--color-text-muted)]">{o.description}</span>}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )}
-              {allowText && (
-                <textarea value={text} onChange={(e) => setText(e.target.value)} rows={2} disabled={busy}
-                  placeholder={tr('输入回答…')} data-interaction-text
-                  className="w-full resize-y rounded-md border border-[var(--color-border-default)] bg-[var(--color-bg-base)] px-2 py-1.5 text-[12px] text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[color:color-mix(in_srgb,var(--color-accent)_60%,transparent)]" />
-              )}
-              {canSendQuestion && (
-                <button disabled={busy || (!selected.size && !text.trim())} onClick={submitQuestion} data-interaction-submit
-                  className="rounded-md bg-[var(--color-accent)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--color-bg-base)] hover:bg-[var(--color-accent-dim)] disabled:opacity-40">{tr('提交回答')}</button>
-              )}
-            </div>
-          )}
-
-          {!resolved && (kind === 'unknown' || unsupported) && (
-            <div data-interaction-unsupported className="mt-2 text-[11.5px] leading-relaxed text-[var(--color-text-secondary)]">
-              {unsupported
-                ? tr('当前 CLI 协议不支持在对话中处理这类交互，可停止本次运行后重试。')
-                : tr('当前 CLI 发来的交互类型暂时无法处理，可停止本次运行后重试。')}
-            </div>
-          )}
-          {error && <div data-interaction-error className="mt-1.5 flex items-center gap-1 text-[11.5px] text-[var(--color-danger)]"><X className="h-3 w-3 shrink-0" />{tr('提交失败：{msg}', { msg: error })}</div>}
         </div>
       </div>
     </div>

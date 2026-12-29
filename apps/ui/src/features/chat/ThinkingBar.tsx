@@ -1,32 +1,47 @@
 import { useEffect, useRef } from 'react'
-import { tr, type ThinkingLevel } from '@lingshell/shared'
+import { tr } from '@lingshell/shared'
 import { useLook } from '../../lib/appearance.js'
 
 /** 档位显示名（模型面板与滑杆共用，避免两处各写一份） */
-export function thinkingLabel(lv: ThinkingLevel): string {
-  return lv === 'off' ? tr('关') : lv === 'low' ? tr('低') : lv === 'medium' ? tr('中') : tr('高')
+export function thinkingLabel(lv: string, fallback?: string): string {
+  if (lv === 'off' || lv === 'none' || lv === 'disabled') return tr('关')
+  if (lv === 'minimal') return tr('最低')
+  if (lv === 'low') return tr('低')
+  if (lv === 'medium') return tr('中')
+  if (lv === 'high') return tr('高')
+  if (lv === 'xhigh') return tr('超高')
+  if (lv === 'max') return tr('最高')
+  if (lv === 'ultra') return tr('极致')
+  if (lv === 'persistent') return tr('持续')
+  return fallback ?? lv
 }
 
 export type ElectricIntensity = 0 | 1 | 2 | 3
 
+const OFF_LEVELS = new Set(['off', 'none', 'disabled'])
+
 /** 外圈电流强度：高 3（快、密）> 中 2 > 低 1（慢、疏），关 0 */
-export function electricLevelOf(value: ThinkingLevel, levels: ThinkingLevel[]): ElectricIntensity {
-  if (levels.length < 2 || !levels.includes(value)) return 0
-  if (value === 'high') return 3
+export function electricLevelOf<T extends string>(value: T, levels: readonly T[]): ElectricIntensity {
+  if (levels.length < 2 || !levels.includes(value) || OFF_LEVELS.has(value)) return 0
+  if (value === 'high' || value === 'xhigh' || value === 'max' || value === 'ultra' || value === 'persistent') return 3
   if (value === 'medium') return 2
-  if (value === 'low') return 1
-  return 0
+  if (value === 'minimal' || value === 'low') return 1
+  const usable = levels.filter((lv) => !OFF_LEVELS.has(lv))
+  const idx = usable.indexOf(value)
+  if (idx < 0) return 0
+  const ratio = usable.length > 1 ? idx / (usable.length - 1) : 1
+  return ratio <= 1 / 3 ? 1 : ratio <= 2 / 3 ? 2 : 3
 }
 
 const isElectricLevel = (n: ElectricIntensity): n is 1 | 2 | 3 => n > 0
 
 /** 是否是该模型的最高推理档 */
-export const isMaxThinkingLevel = (value: ThinkingLevel, levels: ThinkingLevel[]): boolean =>
+export const isMaxThinkingLevel = (value: string, levels: readonly string[]): boolean =>
   levels.length > 1 && levels[levels.length - 1] === value
 
 // 档位越高粒子越快、越密；off 也留几颗，表示"还活着"而不是一根死条
-const SPEED: Record<ThinkingLevel, number> = { off: 0.12, low: 0.32, medium: 0.62, high: 1.15 }
-const COUNT: Record<ThinkingLevel, number> = { off: 8, low: 13, medium: 20, high: 30 }
+const SPEED: Record<ElectricIntensity, number> = { 0: 0.12, 1: 0.32, 2: 0.62, 3: 1.15 }
+const COUNT: Record<ElectricIntensity, number> = { 0: 8, 1: 13, 2: 20, 3: 30 }
 
 const TRACK_H = 22
 // 左右留出空间给逸散出来的电弧和电子（原来 10px 会贴着画布边缘裁掉）
@@ -273,11 +288,13 @@ function drawElectrons(ctx: CanvasRenderingContext2D, electrons: ElectricMote[],
  * 高 / 中 / 低档外圈都有环绕电流 + 随机逸散电弧 + 电子弥散（高 > 中 > 低：速度与密度递减）。
  * 只在模型面板打开时挂载，卸载即停 rAF；界面动效关掉时退化为静态渐变（不跟随系统「减少动画」）。
  */
-export function ThinkingBar({ value, levels, onChange, disabled }: {
-  value: ThinkingLevel
-  levels: ThinkingLevel[]   // 该模型可用的档位（升序），通常就是 THINKING_LEVELS
-  onChange: (lv: ThinkingLevel) => void
+export function ThinkingBar<T extends string>({ value, levels, onChange, disabled, labelOf }: {
+  value: T
+  levels: readonly T[]   // 该模型可用的档位（升序），通常就是 THINKING_LEVELS
+  onChange: (lv: T) => void
   disabled?: boolean
+  /** 档位名称；外部 CLI 可传入自己的文案 */
+  labelOf?: (lv: T) => string
 }) {
   const fx = useLook().look.uiEffects
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -387,12 +404,12 @@ export function ThinkingBar({ value, levels, onChange, disabled }: {
     const draw = (now: number, dt: number) => {
       const lv = levelRef.current
       const lvs = levelsRef.current
-      const speed = SPEED[lv] ?? 0.3
-      const count = Math.min(COUNT[lv] ?? 12, MAX_PARTICLES)
+      const lvElectric = electricLevelOf(lv, lvs)
+      const speed = SPEED[lvElectric] ?? 0.3
+      const count = Math.min(COUNT[lvElectric] ?? 12, MAX_PARTICLES)
       const usable = Math.max(1, w - PAD_X * 2)
       const fillW = Math.max(0, usable * fracRef.current)
       const top = (h - TRACK_H) / 2
-      const lvElectric = electricLevelOf(lv, lvs)
       const geo = ringGeometryOf(usable, top)
 
       ctx.clearRect(0, 0, w, h)
@@ -572,12 +589,13 @@ export function ThinkingBar({ value, levels, onChange, disabled }: {
     if (next && next !== value) onChange(next)
   }
 
+  const levelText = labelOf ? labelOf(value) : thinkingLabel(value)
   return (
     <div className={`px-3 pb-1.5 pt-1 select-none ${disabled ? 'opacity-50' : ''}`} data-thinking-bar data-thinking-max={electric === 3 ? 'true' : undefined} data-thinking-electric={electric > 0 ? String(electric) : undefined}>
       <div className="mb-1.5 flex items-center justify-between">
         <span className="text-[12px] text-[var(--color-text-secondary)]">{tr('推理等级')}</span>
         <span className="text-[12px] font-medium text-[var(--color-accent)]" data-thinking-level={value}>
-          {thinkingLabel(value)}
+          {levelText}
         </span>
       </div>
       <div
@@ -588,7 +606,7 @@ export function ThinkingBar({ value, levels, onChange, disabled }: {
         aria-valuemin={1}
         aria-valuemax={levels.length}
         aria-valuenow={idx + 1}
-        aria-valuetext={thinkingLabel(value)}
+        aria-valuetext={levelText}
         aria-disabled={disabled || undefined}
         data-thinking-track
         onKeyDown={onKey}

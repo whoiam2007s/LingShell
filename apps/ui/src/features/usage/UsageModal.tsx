@@ -1,7 +1,7 @@
 // 「用量统计」独立弹窗：左侧菜单（总览 / 按日趋势 / 按来源 / 按会话 / 按模型 / 单价设置），右侧内容，顶部时间范围 + 刷新。
 // 自挂载：App 里常驻 <UsageModal />，任何地方 openUsage(view) 打开（标题栏、命令面板、帮助链接、对话头部）。
 import { useEffect, useRef, useState } from 'react'
-import { X, RefreshCw, ChevronRight, LayoutDashboard, CalendarDays, ChartPie, MessagesSquare, Cpu, Coins } from 'lucide-react'
+import { X, RefreshCw, LayoutDashboard, CalendarDays, ChartPie, MessagesSquare, Cpu, Coins } from 'lucide-react'
 import { AskAiIcon } from '../../components/ui/AskAi.js'
 import { USAGE_RANGES, PROVIDERS, cacheHitRate, fmtTokens, fmtCost, totalTokens, tr, type UsageRange, type UsageSummary, type UsageTotals } from '@lingshell/shared'
 import { client } from '../../client/index.js'
@@ -10,6 +10,7 @@ import { HelpTip, BTN2 } from '../../components/ui/form.js'
 import { USAGE_VIEWS, USAGE_OPEN_EVENT, SOURCES, fillDays, shares, modelSeries, MODEL_METRICS, type UsageView, type ModelMetric } from './usageData.js'
 import { DailyChart, LineChart, Donut, BarList, SortTable, totalsCols, PALETTE, type Col } from './charts.js'
 import { PriceEditor, errText } from './PriceEditor.js'
+import { Card, Stat } from './primitives.js'
 import { usageDigest } from '@lingshell/shared'
 import { askAiChip } from '../../lib/askAi.js'
 
@@ -127,30 +128,6 @@ function UsageBody({ initial, onClose, onOpenSession }: { initial: UsageView; on
 
 const Muted = ({ children }: { children: React.ReactNode }) => <div className="py-8 text-center text-[12px] text-[var(--color-text-muted)]">{children}</div>
 const Empty = () => <Muted>{tr('该范围内没有记录')}</Muted>
-
-/** 卡片：标题 + 右侧「详情 ›」；给了 onMore 时整块可点，跳到对应详细菜单 */
-function Card({ title, tip, onMore, children, className }: { title: string; tip?: React.ReactNode; onMore?: () => void; children: React.ReactNode; className?: string }) {
-  return (
-    <section onClick={onMore} className={cn('rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-base)]', onMore && 'cursor-pointer transition-colors hover:border-[var(--color-border-default)]', className)}>
-      <div className="flex items-center gap-1.5 px-3.5 pb-1 pt-2.5">
-        <span className="text-[12px] font-semibold text-[var(--color-text-primary)]">{title}</span>
-        {tip && <span onClick={(e) => e.stopPropagation()}><HelpTip>{tip}</HelpTip></span>}
-        {onMore && <span className="ml-auto flex items-center text-[11px] text-[var(--color-text-muted)]">{tr('详情')}<ChevronRight className="h-3.5 w-3.5" /></span>}
-      </div>
-      <div className="px-3.5 pb-3 pt-1">{children}</div>
-    </section>
-  )
-}
-
-function Stat({ label, value, hint, muted, onClick }: { label: string; value: string; hint?: string; muted?: boolean; onClick?: () => void }) {
-  return (
-    <button onClick={onClick} title={hint} className="min-w-0 rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-base)] px-3 py-2.5 text-left transition-colors hover:border-[var(--color-border-default)]">
-      <div className="text-[11px] text-[var(--color-text-muted)]">{label}</div>
-      <div className={cn('mt-0.5 truncate tabular-nums', muted ? 'text-[13px] leading-[22px] text-[var(--color-text-muted)]' : 'text-[18px] font-medium leading-[22px] text-[var(--color-text-primary)]')}>{value}</div>
-      <div className="h-4 truncate text-[10.5px] text-[var(--color-text-muted)]">{hint}</div>
-    </button>
-  )
-}
 
 const sourceRows = (sum: UsageSummary): SourceRow[] => SOURCES.map(([k, label]) => ({ ...sum.bySource[k], key: k, label: tr(label) }))
 const sourceShares = (sum: UsageSummary) => shares(sourceRows(sum).map((r) => ({ label: r.label, value: totalTokens(r) }))).map((x, i) => ({ ...x, color: PALETTE[i] }))

@@ -162,6 +162,7 @@ docker:openTerminal
 docker:stats
 external:cancel
 external:clearCache
+external:deleteSessions
 external:diagnose
 external:getSession
 external:getUsage
@@ -170,9 +171,11 @@ external:openInteractive
 external:platforms
 external:refresh
 external:refreshModels
+external:renameSession
 external:respondInteraction
 external:saveConfig
 external:send
+external:setArchived
 external:setModel
 external:setPermissionMode
 external:setReasoningEffort

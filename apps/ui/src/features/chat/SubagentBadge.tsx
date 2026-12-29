@@ -35,46 +35,26 @@ const clockOf = (iso: string): string => {
   return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
 }
 
-export function SubagentBadge({ sessionId, live = false }: { sessionId: string; live?: boolean }) {
-  const [list, setList] = useState<SubagentView[]>([])
-  // 后台任务（start_background 起的）：只显示还在跑的，跑完自动消失（不持久化）
-  const [bg, setBg] = useState<{ jobId: string; command: string; startedAt: number }[]>([])
+export interface SubagentBadgeBackgroundTask {
+  jobId: string
+  command: string
+  startedAt: number
+}
+
+/** 标题栏子代理 / 后台任务浮层（原生与外部客户端共用同一套交互） */
+export function SubagentBadgeView({
+  list, bg = [], onStopOne, onStopAll, onCancelBg,
+}: {
+  list: SubagentView[]
+  bg?: SubagentBadgeBackgroundTask[]
+  onStopOne?: (id: string) => void
+  onStopAll?: () => void
+  onCancelBg?: (jobId: string) => void
+}) {
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const [detail, setDetail] = useState<string | undefined>()
   const rootRef = useRef<HTMLDivElement>(null)
-  // 刚点过停止、后端还没收尾的那几秒：先本地按「已停止」显示，别被轮询拉回转圈闪一下
-  const stopping = useRef(new Set<string>())
-
-  // live（回合进行中）时轮询密一点：子代理跑起来/结束时状态要跟着变。
-  // 常驻轮询（忙 3 秒 / 闲 8 秒）：只是读内存表，配合下面的内容比对不会引起重渲染；
-  // 之前只在「有东西在显示」时轮询，短回合起完任务就结束的话永远补不上（手测 A4/A5 就是如此）
-  const active = live || list.length > 0 || bg.length > 0
-  useEffect(() => {
-    let alive = true
-    // 内容没变就保持原引用，别让轮询把界面每几秒重渲一次
-    type Row = { jobId?: string; id?: string; status?: string; cancelled?: boolean; steps?: { at?: string }[]; elapsedMs?: number }
-    // 步骤内容变了也要刷新：文本合并后 steps.length 不变，只按长度比对会一直显示旧的那一行
-    const keyOf = (x: Row) => `${x.jobId ?? x.id ?? ''}|${x.status ?? ''}|${x.cancelled ? 'x' : ''}|${x.steps?.length ?? 0}|${x.steps?.at(-1)?.at ?? ''}|${x.elapsedMs ?? ''}`
-    const same = (a: Row[], b: Row[]) => a.length === b.length && a.every((x, i) => keyOf(x) === keyOf(b[i]))
-    const load = () => {
-      void client.subagent.list(sessionId).then((l: SubagentView[]) => {
-        if (!alive) return
-        // 刚点过停止、后端还在收尾的这几秒：先按「已停止」显示，别被轮询拉回「运行中」闪一下
-        const next = l.map((x) => {
-          if (!stopping.current.has(x.subagentId)) return x
-          if (x.status === 'running' && !x.cancelled) return { ...x, status: 'failed' as const, cancelled: true }
-          stopping.current.delete(x.subagentId)
-          return x
-        })
-        setList((cur) => (same(cur, next) ? cur : next))
-      }).catch(() => {})
-      void client.bg.list(sessionId).then((l) => { if (alive) setBg((cur) => (same(cur, l) ? cur : l)) }).catch(() => {})
-    }
-    load()
-    const t = setInterval(load, active ? 3000 : 8000)
-    return () => { alive = false; clearInterval(t) }
-  }, [sessionId, live, active])
 
   // 点外面关掉
   useEffect(() => {
@@ -86,21 +66,6 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
 
   if (!list.length && !bg.length) return null
   const running = list.filter((x) => x.status === 'running' && !x.cancelled).length
-
-  /** 停止单个子代理：本地先标「已停止」，后端收尾后以真实状态为准（见 stopping） */
-  const stopOne = (id: string) => {
-    stopping.current.add(id)
-    setList((cur) => cur.map((x) => x.subagentId === id ? { ...x, status: 'failed' as const, cancelled: true } : x))
-    void client.subagent.cancel(sessionId, id).catch(() => {})
-  }
-  /** 全部停止：本会话运行中的子代理 + 后台命令任务一起停（主会话本身不动） */
-  const stopAll = () => {
-    for (const x of list) if (x.status === 'running' && !x.cancelled) stopping.current.add(x.subagentId)
-    setList((cur) => cur.map((x) => x.status === 'running' && !x.cancelled ? { ...x, status: 'failed' as const, cancelled: true } : x))
-    setBg([])
-    void client.subagent.cancel(sessionId).catch(() => {})
-    void client.bg.cancel(sessionId).catch(() => {})
-  }
   const liveParts = [
     running > 0 ? tr('{n} 个子代理', { n: running }) : '',
     bg.length > 0 ? tr('{n} 个后台任务', { n: bg.length }) : '',
@@ -142,8 +107,10 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
             <div data-live-tasks className="mb-1 flex items-center gap-2 rounded-md border-b border-[var(--color-border-subtle)] px-2 py-1.5">
               <Loader2 className="h-3 w-3 shrink-0 animate-spin-slow text-[var(--color-warn)]" />
               <span className="min-w-0 flex-1 truncate text-[11px] text-[var(--color-text-muted)]">{tr('正在进行中：')}{liveParts}</span>
-              <button onClick={stopAll} title={tr('停止本会话所有运行中的子代理与后台任务')}
-                className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-danger)] transition-colors hover:bg-[color:color-mix(in_srgb,var(--color-danger)_14%,transparent)]">{tr('全部停止')}</button>
+              {onStopAll && (
+                <button onClick={onStopAll} title={tr('停止本会话所有运行中的子代理与后台任务')}
+                  className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-[var(--color-danger)] transition-colors hover:bg-[color:color-mix(in_srgb,var(--color-danger)_14%,transparent)]">{tr('全部停止')}</button>
+              )}
             </div>
           )}
           {/* 后台任务：只列还在跑的，跑完自动从列表消失（内存态，不落盘） */}
@@ -152,12 +119,10 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
               <span className="flex shrink-0 items-center gap-1 text-[11px] text-[var(--color-warn)]"><Loader2 className="h-3 w-3 animate-spin-slow" />{tr('后台')}</span>
               <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text-secondary)]" title={t.command}>{t.command}</span>
               <span className="shrink-0 font-mono text-[10.5px] text-[var(--color-text-muted)]">{fmtMs(Date.now() - t.startedAt)}</span>
-              <button onClick={() => {
-                // 先从本地列表摘掉这一行（否则要等下一轮轮询才消失，最多 3 秒，看着像没反应），再让主进程杀进程
-                setBg((cur) => cur.filter((x) => x.jobId !== t.jobId))
-                void client.bg.cancel(sessionId, t.jobId).catch(() => {})
-              }} title={tr('停止这个任务（进程会被杀掉）')}
-                className="shrink-0 rounded p-1 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-danger)]"><X className="h-3 w-3" /></button>
+              {onCancelBg && (
+                <button onClick={() => onCancelBg(t.jobId)} title={tr('停止这个任务（进程会被杀掉）')}
+                  className="shrink-0 rounded p-1 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-danger)]"><X className="h-3 w-3" /></button>
+              )}
             </div>
           ))}
           {list.map((x) => (
@@ -178,8 +143,8 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
                   <ChevronDown className={cn('h-3 w-3 shrink-0 text-[var(--color-text-muted)] transition-transform', detail === x.subagentId && 'rotate-180')} />
                 </button>
                 {/* 运行中才给停止：与后台任务行一致，点一下只停这一条（不碰父会话 / 其它子代理） */}
-                {x.status === 'running' && !x.cancelled && (
-                  <button onClick={() => stopOne(x.subagentId)} title={tr('停止这个子代理')}
+                {onStopOne && x.status === 'running' && !x.cancelled && (
+                  <button onClick={() => onStopOne(x.subagentId)} title={tr('停止这个子代理')}
                     className="shrink-0 rounded p-1 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-danger)]"><Square className="h-3 w-3 fill-current" /></button>
                 )}
               </div>
@@ -230,5 +195,72 @@ export function SubagentBadge({ sessionId, live = false }: { sessionId: string; 
         </div>
       )}
     </div>
+  )
+}
+
+export function SubagentBadge({ sessionId, live = false }: { sessionId: string; live?: boolean }) {
+  const [list, setList] = useState<SubagentView[]>([])
+  // 后台任务（start_background 起的）：只显示还在跑的，跑完自动消失（不持久化）
+  const [bg, setBg] = useState<SubagentBadgeBackgroundTask[]>([])
+  // 刚点过停止、后端还没收尾的那几秒：先本地按「已停止」显示，别被轮询拉回转圈闪一下
+  const stopping = useRef(new Set<string>())
+
+  // live（回合进行中）时轮询密一点：子代理跑起来/结束时状态要跟着变。
+  // 常驻轮询（忙 3 秒 / 闲 8 秒）：只是读内存表，配合下面的内容比对不会引起重渲染；
+  // 之前只在「有东西在显示」时轮询，短回合起完任务就结束的话永远补不上（手测 A4/A5 就是如此）
+  const active = live || list.length > 0 || bg.length > 0
+  useEffect(() => {
+    let alive = true
+    // 内容没变就保持原引用，别让轮询把界面每几秒重渲一次
+    type Row = { jobId?: string; id?: string; status?: string; cancelled?: boolean; steps?: { at?: string }[]; elapsedMs?: number }
+    // 步骤内容变了也要刷新：文本合并后 steps.length 不变，只按长度比对会一直显示旧的那一行
+    const keyOf = (x: Row) => `${x.jobId ?? x.id ?? ''}|${x.status ?? ''}|${x.cancelled ? 'x' : ''}|${x.steps?.length ?? 0}|${x.steps?.at(-1)?.at ?? ''}|${x.elapsedMs ?? ''}`
+    const same = (a: Row[], b: Row[]) => a.length === b.length && a.every((x, i) => keyOf(x) === keyOf(b[i]))
+    const load = () => {
+      void client.subagent.list(sessionId).then((l: SubagentView[]) => {
+        if (!alive) return
+        // 刚点过停止、后端还在收尾的这几秒：先按「已停止」显示，别被轮询拉回「运行中」闪一下
+        const next = l.map((x) => {
+          if (!stopping.current.has(x.subagentId)) return x
+          if (x.status === 'running' && !x.cancelled) return { ...x, status: 'failed' as const, cancelled: true }
+          stopping.current.delete(x.subagentId)
+          return x
+        })
+        setList((cur) => (same(cur, next) ? cur : next))
+      }).catch(() => {})
+      void client.bg.list(sessionId).then((l) => { if (alive) setBg((cur) => (same(cur, l) ? cur : l)) }).catch(() => {})
+    }
+    load()
+    const t = setInterval(load, active ? 3000 : 8000)
+    return () => { alive = false; clearInterval(t) }
+  }, [sessionId, live, active])
+
+  /** 停止单个子代理：本地先标「已停止」，后端收尾后以真实状态为准（见 stopping） */
+  const stopOne = (id: string) => {
+    stopping.current.add(id)
+    setList((cur) => cur.map((x) => x.subagentId === id ? { ...x, status: 'failed' as const, cancelled: true } : x))
+    void client.subagent.cancel(sessionId, id).catch(() => {})
+  }
+  /** 全部停止：本会话运行中的子代理 + 后台命令任务一起停（主会话本身不动） */
+  const stopAll = () => {
+    for (const x of list) if (x.status === 'running' && !x.cancelled) stopping.current.add(x.subagentId)
+    setList((cur) => cur.map((x) => x.status === 'running' && !x.cancelled ? { ...x, status: 'failed' as const, cancelled: true } : x))
+    setBg([])
+    void client.subagent.cancel(sessionId).catch(() => {})
+    void client.bg.cancel(sessionId).catch(() => {})
+  }
+
+  return (
+    <SubagentBadgeView
+      list={list}
+      bg={bg}
+      onStopOne={stopOne}
+      onStopAll={stopAll}
+      onCancelBg={(jobId) => {
+        // 先从本地列表摘掉这一行（否则要等下一轮轮询才消失，最多 3 秒，看着像没反应），再让主进程杀进程
+        setBg((cur) => cur.filter((x) => x.jobId !== jobId))
+        void client.bg.cancel(sessionId, jobId).catch(() => {})
+      }}
+    />
   )
 }

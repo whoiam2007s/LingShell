@@ -2,7 +2,7 @@
 // 只读写 LingShell 自己的配置和缓存，不修改客户端源文件；不保存模型 / 权限设置。
 import { useCallback, useEffect, useState } from 'react'
 import { CheckCircle2, FolderOpen, Loader2, RefreshCw, Save, Trash2, XCircle } from 'lucide-react'
-import { EXEC_MODES, tr, type ExternalPlatformInfo } from '@lingshell/shared'
+import { tr, type ExternalPlatformInfo } from '@lingshell/shared'
 import { client } from '../../../client/index.js'
 import { emitExternalPlatformsChanged } from '../../clients/index.js'
 import { BTN2, HelpTip, INPUT, Page, Row, Section, errText } from '../ui.js'
@@ -254,20 +254,19 @@ export function ExternalClientsSettings() {
                 })}
               </div>
             </Row>
-            <Row label={tr('执行模式映射')} tip={tr('四档执行模式与客户端原生权限模式的对应关系；不支持的档位会在输入框菜单里禁用并显示原因。')} wide>
+            <Row label={tr('原生执行模式')} tip={tr('直接使用客户端原生权限模式；不支持的项会在输入框菜单里禁用并显示原因。')} wide>
               <div className="space-y-1">
-                {EXEC_MODES.map((mode) => {
-                  const m = p.permissions.find((x) => x.mode === mode)
-                  return (
-                    <div key={mode} className="flex items-center gap-2 text-[11.5px]">
-                      <span className="w-[64px] shrink-0 text-[var(--color-text-secondary)]">{mode === 'preview' ? tr('预演') : mode === 'confirm' ? tr('逐条确认') : mode === 'auto' ? tr('确认一次') : tr('信任')}</span>
-                      <span className="w-[120px] shrink-0 truncate font-mono text-[var(--color-text-primary)]">{m?.cliMode ?? '—'}</span>
-                      {m?.supported
-                        ? <span className="inline-flex items-center gap-1 text-[var(--color-success)]"><CheckCircle2 className="h-3 w-3" />{m.needsRiskAck ? tr('可用，切换前需确认风险') : tr('可用')}</span>
-                        : <span className="min-w-0 truncate text-[var(--color-text-muted)]">{m?.reason || tr('不可用')}</span>}
-                    </div>
-                  )
-                })}
+                {p.permissions.map((m) => (
+                  <div key={m.id} className="flex items-start gap-2 text-[11.5px]">
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-mono text-[var(--color-text-primary)]">{m.label}</span>
+                      {m.description && <span className="block text-[11px] text-[var(--color-text-muted)]">{m.description}</span>}
+                    </span>
+                    {m.supported
+                      ? <span className="inline-flex shrink-0 items-center gap-1 pt-0.5 text-[var(--color-success)]"><CheckCircle2 className="h-3 w-3" />{m.needsRiskAck ? tr('可用，切换前需确认风险') : tr('可用')}</span>
+                      : <span className="min-w-0 shrink-0 pt-0.5 text-[var(--color-text-muted)]">{m.reason || tr('不可用')}</span>}
+                  </div>
+                ))}
               </div>
             </Row>
             <Row label={tr('模型列表')} hint={p.modelsAvailable ? tr('{n} 个模型（只来自 CLI）', { n: p.models.length }) : (p.modelsError || tr('不可用，界面将隐藏模型选择'))}

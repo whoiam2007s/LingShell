@@ -27,6 +27,9 @@ export interface ExternalApi {
     listSessions(platform: ExternalPlatformId, query?: ExternalSessionQuery): Promise<ExternalSessionSummary[]>
     getSession(platform: ExternalPlatformId, id: string): Promise<ExternalSessionDetail>
     refresh(platform: ExternalPlatformId): Promise<ExternalSessionSummary[]>
+    renameSession(platform: ExternalPlatformId, id: string, title: string): Promise<void>
+    setArchived(platform: ExternalPlatformId, ids: string[], archived: boolean): Promise<void>
+    deleteSessions(platform: ExternalPlatformId, ids: string[]): Promise<void>
     refreshModels(platform: ExternalPlatformId): Promise<ExternalPlatformInfo>
     saveConfig(patch: ExternalClientsConfigPatch): Promise<ExternalClientsConfig>
     clearCache(platform?: ExternalPlatformId): Promise<void>

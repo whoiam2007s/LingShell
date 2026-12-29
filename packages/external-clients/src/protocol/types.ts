@@ -1,13 +1,12 @@
 // 外部 CLI 实时协议宿主接口：由 Claude stream-json 与 Codex app-server 实现
 import type {
-  ExecMode,
   ExternalCapabilities,
   ExternalControlResult,
   ExternalControlState,
   ExternalInteraction,
   ExternalInteractionResponse,
   ExternalModelOption,
-  ExternalPermissionMapping,
+  ExternalPermissionMode,
   ExternalQuotaInfo,
   ExternalSessionUsage,
   ExternalTimelineItem,
@@ -31,7 +30,7 @@ export type LiveEvent =
   | { type: 'meta'; sessionId?: string; cwd?: string; model?: string }
   | { type: 'control'; state: ExternalControlState }
   | { type: 'usage'; session?: ExternalSessionUsage; quota?: ExternalQuotaInfo }
-  | { type: 'delta'; runId: string; itemId: string; kind: 'assistant' | 'thinking'; text: string }
+  | { type: 'delta'; runId: string; itemId: string; kind: 'assistant' | 'thinking'; text: string; parentId?: string }
   | { type: 'item'; runId: string; item: ExternalTimelineItem }
   | { type: 'interaction'; runId: string; interaction: ExternalInteraction }
   | { type: 'interactionResolved'; runId: string; interactionId: string; decision?: string }
@@ -45,11 +44,11 @@ export interface LiveHost {
   probe(): Promise<CliProbeResult>
   /** 立即调用 CLI 切换模型，返回 CLI 确认后的状态 */
   setModel(target: LiveTarget, model: string, models: ExternalModelOption[]): Promise<ExternalControlResult>
-  /** 立即调用 CLI 切换执行模式，返回 CLI 确认后的状态 */
+  /** 立即调用 CLI 切换原生执行模式，返回 CLI 确认后的状态 */
   setPermissionMode(
     target: LiveTarget,
-    mode: ExecMode,
-    mapping: ExternalPermissionMapping,
+    mode: string,
+    mapping: ExternalPermissionMode,
   ): Promise<ExternalControlResult>
   /** 调用原生协议切换思考等级 */
   setReasoningEffort(target: LiveTarget, effort: string, models: ExternalModelOption[]): Promise<ExternalControlResult>

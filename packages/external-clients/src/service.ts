@@ -65,6 +65,12 @@ interface ActiveRun {
   startedAt: number
 }
 
+interface ExternalSessionStateFile {
+  version: 1
+  archived: string[]
+  titles?: Record<string, string>
+}
+
 interface HostEntry {
   host: LiveHost
   cliPath: string
@@ -98,6 +104,9 @@ export class ExternalClientsService {
   private configDir: string
   private cacheDir: string
   private configFile: string
+  private sessionStateFile: string
+  private archivedKeys?: Set<string>
+  private titleOverrides?: Map<string, string>
   private sessionCacheDir: string
   private attachmentDir: string
   private onEvent?: (ev: AppEvent) => void
@@ -125,6 +134,7 @@ export class ExternalClientsService {
     this.sessionCacheDir = join(this.cacheDir, 'external-sessions')
     this.attachmentDir = join(this.cacheDir, 'external-attachments')
     this.configFile = join(this.configDir, 'external-clients.json')
+    this.sessionStateFile = join(this.configDir, 'external-session-state.json')
     this.homeDir = opts.homeDir ?? homedir()
     this.onEvent = opts.onEvent
     this.log = opts.log
@@ -415,19 +425,125 @@ export class ExternalClientsService {
     return idx
   }
 
+  private async ensureSessionState(): Promise<Set<string>> {
+    if (this.archivedKeys && this.titleOverrides) return this.archivedKeys
+    const archived = new Set<string>()
+    const titles = new Map<string, string>()
+    const loaded = await readJsonFile<ExternalSessionStateFile>(this.sessionStateFile)
+    if (loaded && loaded.version === 1) {
+      if (Array.isArray(loaded.archived)) {
+        for (const key of loaded.archived) if (typeof key === 'string' && key) archived.add(key)
+      }
+      if (loaded.titles && typeof loaded.titles === 'object' && !Array.isArray(loaded.titles)) {
+        for (const [key, title] of Object.entries(loaded.titles)) {
+          if (typeof title === 'string' && title.trim()) titles.set(key, title.trim())
+        }
+      }
+    }
+    this.archivedKeys = archived
+    this.titleOverrides = titles
+    return archived
+  }
+
+  private async saveSessionState(): Promise<void> {
+    const titles = Object.fromEntries(this.titleOverrides ?? [])
+    const state: ExternalSessionStateFile = {
+      version: 1,
+      archived: [...(this.archivedKeys ?? [])].sort(),
+      ...(Object.keys(titles).length ? { titles } : {}),
+    }
+    await writeJsonAtomic(this.sessionStateFile, state)
+  }
+
+  private applySessionMeta(platform: string, summary: ExternalSessionSummary): ExternalSessionSummary {
+    const key = `${platform}:${summary.id}`
+    const title = this.titleOverrides?.get(key)
+    return {
+      ...summary,
+      ...(title ? { title } : {}),
+      ...(this.archivedKeys?.has(key) ? { archived: true } : {}),
+    }
+  }
+
   async listSessions(platform: string, query?: ExternalSessionQuery): Promise<ExternalSessionSummary[]> {
     const idx = await this.getIndex(platform)
-    return idx.list(query)
+    await this.ensureSessionState()
+    const list = await idx.list(query)
+    return list.map((s) => this.applySessionMeta(platform, s))
+  }
+
+  async setArchived(platform: string, ids: string[], archived: boolean): Promise<void> {
+    this.descriptor(platform)
+    const keys = await this.ensureSessionState()
+    let changed = false
+    for (const id of ids) {
+      const key = `${platform}:${id}`
+      if (archived) {
+        if (!keys.has(key)) { keys.add(key); changed = true }
+      } else if (keys.delete(key)) {
+        changed = true
+      }
+    }
+    if (!changed) return
+    await this.saveSessionState()
+    this.emit({ type: 'external:sessionsChanged', platform, reason: 'refresh' })
+  }
+
+  async deleteSessions(platform: string, ids: string[]): Promise<void> {
+    this.descriptor(platform)
+    const idx = await this.getIndex(platform)
+    const targets: ExternalSessionSummary[] = []
+    for (const id of ids) {
+      if (this.activeRunBlocks(platform, id) || this.pendingSendBlocks(platform, id)) {
+        throw new Error('当前会话有正在运行的请求，请先停止或等待完成')
+      }
+      const summary = await idx.resolve(id)
+      if (summary) targets.push(summary)
+    }
+    if (!targets.length) return
+    const state = await this.ensureSessionState()
+    for (const summary of targets) {
+      await rm(summary.sourcePath, { force: true })
+      const key = `${platform}:${summary.id}`
+      state.delete(key)
+      this.titleOverrides?.delete(key)
+      this.sessionUsages.delete(this.usageKey(platform, summary.id))
+      for (const ck of [...this.controlStates.keys()]) {
+        if (ck === this.controlKey(platform, summary.id)) this.controlStates.delete(ck)
+      }
+    }
+    await this.saveSessionState()
+    await idx.refresh()
   }
 
   async getSession(platform: string, id: string): Promise<ExternalSessionDetail> {
     const idx = await this.getIndex(platform)
-    return idx.getDetail(id)
+    const detail = await idx.getDetail(id)
+    await this.ensureSessionState()
+    const title = this.titleOverrides?.get(`${platform}:${detail.id}`)
+    return title ? { ...detail, title } : detail
+  }
+
+  async renameSession(platform: string, id: string, title: string): Promise<void> {
+    this.descriptor(platform)
+    const idx = await this.getIndex(platform)
+    const summary = await idx.resolve(id)
+    if (!summary) throw new Error(`找不到外部会话：${id}`)
+    const next = title.trim()
+    if (!next) throw new Error('会话标题不能为空')
+    await this.ensureSessionState()
+    const key = `${platform}:${summary.id}`
+    if (this.titleOverrides!.get(key) === next) return
+    this.titleOverrides!.set(key, next)
+    await this.saveSessionState()
+    this.emit({ type: 'external:sessionsChanged', platform, reason: 'refresh' })
   }
 
   async refresh(platform: string): Promise<ExternalSessionSummary[]> {
     const idx = await this.getIndex(platform)
-    return idx.refresh()
+    const list = await idx.refresh()
+    await this.ensureSessionState()
+    return list.map((s) => this.applySessionMeta(platform, s))
   }
 
   async clearCache(platform?: string): Promise<void> {
@@ -546,18 +662,18 @@ export class ExternalClientsService {
       const fail = (error: string): ExternalControlResult => ({ ok: false, state, error })
       const info = await this.buildPlatformInfo(platform, false)
       if (!info.cli.found || !info.cli.path) return fail(info.cli.error || '未检测到 CLI')
-      const mapping = info.permissions.find((p) => p.mode === req.mode)
-      if (!mapping) return fail('不支持该执行模式')
-      if (!mapping.supported) return fail(mapping.reason || '当前 CLI 协议不支持切换该执行模式')
+      const mode = info.permissions.find((p) => p.id === req.mode)
+      if (!mode) return fail('不支持该执行模式')
+      if (!mode.supported) return fail(mode.reason || '当前 CLI 协议不支持切换该执行模式')
       if (!info.capabilities.setPermissionMode) return fail('当前 CLI 协议不支持直接切换执行模式')
-      if (mapping.needsRiskAck && req.riskAck !== true) return fail('该模式风险较高，需要先确认风险后才能切换')
+      if (mode.needsRiskAck && req.riskAck !== true) return fail('该模式风险较高，需要先确认风险后才能切换')
       const blocked = this.activeRunBlocks(platform, req.sessionId, req.draftId, req.cwd)
         || this.pendingSendBlocks(platform, req.sessionId, req.draftId, req.cwd)
       if (blocked) return fail('当前会话有正在运行或等待交互的请求，请先停止或等待完成')
       try {
         const host = await this.ensureHost(platform, info)
         const target = await this.resolveTarget(platform, req)
-        const r = await host.setPermissionMode(target, req.mode, mapping)
+        const r = await host.setPermissionMode(target, req.mode, mode)
         if (this.controlSeq.get(this.controlKey(platform, req.sessionId, req.draftId)) !== seq) {
           return fail(CONTROL_SUPERSEDED)
         }
@@ -566,7 +682,6 @@ export class ExternalClientsService {
           ...state,
           ...r.state,
           permissionMode: r.state.permissionMode ?? req.mode,
-          cliPermissionMode: r.state.cliPermissionMode ?? mapping.cliMode,
         }
         this.commitControlState(platform, req, next)
         return { ok: true, state: next }
@@ -876,7 +991,7 @@ export class ExternalClientsService {
       if (ev.type === 'delta') {
         this.emit({
           type: 'external:runEvent',
-          event: { type: 'delta', runId, itemId: ev.itemId, kind: ev.kind, text: ev.text, at: this.now() },
+          event: { type: 'delta', runId, itemId: ev.itemId, kind: ev.kind, text: ev.text, ...(ev.parentId ? { parentId: ev.parentId } : {}), at: this.now() },
         })
         return
       }
