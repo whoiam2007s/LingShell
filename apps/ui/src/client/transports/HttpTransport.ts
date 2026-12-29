@@ -109,8 +109,8 @@ export class HttpTransport implements AppClient {
   certs: AppClient['certs'] = { list: ni, save: ni, delete: ni, check: ni, setConfig: ni, discover: ni }
   external: AppClient['external'] = {
     platforms: ni, diagnose: ni, listSessions: ni, getSession: ni, refresh: ni, refreshModels: ni,
-    saveConfig: ni, clearCache: ni, setModel: ni, setPermissionMode: ni, send: ni, cancel: ni,
-    respondInteraction: ni, openInteractive: ni,
+    saveConfig: ni, clearCache: ni, setModel: ni, setPermissionMode: ni, setReasoningEffort: ni,
+    getUsage: ni, send: ni, cancel: ni, respondInteraction: ni, openInteractive: ni,
   }
   on(): () => void {
     void this.baseUrl   // 占位：未来用 baseUrl 建立 WebSocket

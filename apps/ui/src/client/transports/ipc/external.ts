@@ -6,7 +6,9 @@ import type {
   ExternalInteractionResponse,
   ExternalOpenInteractiveRequest,
   ExternalPermissionRequest,
+  ExternalReasoningEffortRequest,
   ExternalSendRequest,
+  ExternalUsageRequest,
 } from '@lingshell/shared'
 
 export function createExternalIpc(): Pick<AppClient, 'external'> {
@@ -22,6 +24,8 @@ export function createExternalIpc(): Pick<AppClient, 'external'> {
       clearCache: (platform?: string) => window.electronAPI.invoke('external:clearCache', platform) as ReturnType<AppClient['external']['clearCache']>,
       setModel: (req: ExternalControlRequest) => window.electronAPI.invoke('external:setModel', req) as ReturnType<AppClient['external']['setModel']>,
       setPermissionMode: (req: ExternalPermissionRequest) => window.electronAPI.invoke('external:setPermissionMode', req) as ReturnType<AppClient['external']['setPermissionMode']>,
+      setReasoningEffort: (req: ExternalReasoningEffortRequest) => window.electronAPI.invoke('external:setReasoningEffort', req) as ReturnType<AppClient['external']['setReasoningEffort']>,
+      getUsage: (req: ExternalUsageRequest) => window.electronAPI.invoke('external:getUsage', req) as ReturnType<AppClient['external']['getUsage']>,
       send: (req: ExternalSendRequest) => window.electronAPI.invoke('external:send', req) as ReturnType<AppClient['external']['send']>,
       cancel: (runId: string) => window.electronAPI.invoke('external:cancel', runId) as ReturnType<AppClient['external']['cancel']>,
       respondInteraction: (runId: string, response: ExternalInteractionResponse) => window.electronAPI.invoke('external:respondInteraction', runId, response) as ReturnType<AppClient['external']['respondInteraction']>,

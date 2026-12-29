@@ -12,10 +12,21 @@ export interface ExternalCliInfo {
   error?: string
 }
 
+export interface ExternalReasoningEffortOption {
+  id: string
+  label?: string
+  description?: string
+}
+
 export interface ExternalModelOption {
   id: string
   label: string
+  description?: string
   isDefault?: boolean
+  /** 模型支持的思考等级（Claude supportedEffortLevels / Codex supportedReasoningEfforts） */
+  reasoningEfforts?: ExternalReasoningEffortOption[]
+  /** 模型默认思考等级（Codex defaultReasoningEffort；Claude 未下发时省略） */
+  defaultReasoningEffort?: string
 }
 
 /** 四档执行模式与 CLi 原生权限模式的映射；supported=false 时界面禁用该项并展示原因 */
@@ -26,6 +37,9 @@ export interface ExternalPermissionMapping {
   reason?: string
   /** 映射到越权档位（如 bypassPermissions / danger-full-access）时切换前需要风险确认 */
   needsRiskAck?: boolean
+  /** Codex 等客户端需要同时指定审批策略与沙箱 */
+  approvalPolicy?: string
+  sandbox?: string
 }
 
 export interface ExternalCapabilities {
@@ -33,6 +47,7 @@ export interface ExternalCapabilities {
   resume: boolean
   setModel: boolean
   setPermissionMode: boolean
+  setReasoningEffort: boolean
   interactions: boolean
   modelsList: boolean
 }
@@ -41,6 +56,8 @@ export interface ExternalControlState {
   model?: string
   permissionMode?: ExecMode
   cliPermissionMode?: string
+  /** 当前思考等级（Claude effortLevel / Codex reasoningEffort） */
+  reasoningEffort?: string
 }
 
 export interface ExternalPlatformConfig {
@@ -103,9 +120,13 @@ export interface ExternalTimelineItem {
   id: string
   kind: ExternalTimelineKind
   text?: string
+  /** 工具名（tool_call / tool_result 用；不要放调用 ID） */
   name?: string
+  /** CLI 侧的调用 ID，用于把 tool_result 关联回 tool_call */
+  callId?: string
   input?: unknown
   output?: string
+  status?: 'in_progress' | 'completed' | 'failed'
   ts?: string
 }
 
@@ -188,10 +209,82 @@ export interface ExternalPermissionRequest {
   riskAck?: boolean
 }
 
+export interface ExternalReasoningEffortRequest {
+  platform: ExternalPlatformId
+  sessionId?: string
+  draftId?: string
+  cwd?: string
+  effort: string
+}
+
 export interface ExternalControlResult {
   ok: boolean
   state: ExternalControlState
   error?: string
+}
+
+/** 套餐额度窗口（Claude 5h/7d、Codex primary/secondary 等）；百分比均为 0-100 */
+export interface ExternalQuotaWindow {
+  id: string
+  label?: string
+  usedPercent: number
+  remainingPercent?: number
+  /** 重置时间（毫秒时间戳） */
+  resetsAt?: number
+  durationMins?: number
+  /** 额外用量金额（如 Claude extra_usage 或 Codex credits） */
+  usedAmount?: number
+  limitAmount?: number
+  currency?: string
+  status?: 'ok' | 'warning' | 'exhausted'
+}
+
+export interface ExternalQuotaCredits {
+  balance?: string
+  hasCredits?: boolean
+  unlimited?: boolean
+}
+
+export interface ExternalQuotaInfo {
+  available: boolean
+  plan?: string
+  windows: ExternalQuotaWindow[]
+  credits?: ExternalQuotaCredits
+  note?: string
+}
+
+/** 当前会话累计消耗与上下文剩余（来自原生协议） */
+export interface ExternalSessionUsage {
+  costUsd?: number
+  inputTokens?: number
+  outputTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  thinkingTokens?: number
+  totalTokens?: number
+  contextUsedTokens?: number
+  contextMaxTokens?: number
+  contextUsedPercent?: number
+  contextRemainingTokens?: number
+  updatedAt?: number
+}
+
+export interface ExternalUsageSnapshot {
+  platform: ExternalPlatformId
+  sessionId?: string
+  draftId?: string
+  quota?: ExternalQuotaInfo
+  session?: ExternalSessionUsage
+  error?: string
+  updatedAt: number
+}
+
+export interface ExternalUsageRequest {
+  platform: ExternalPlatformId
+  sessionId?: string
+  draftId?: string
+  cwd?: string
+  refresh?: boolean
 }
 
 export type ExternalInteractionKind = 'permission' | 'question' | 'plan' | 'unknown'
@@ -200,6 +293,15 @@ export interface ExternalInteractionOption {
   id: string
   label: string
   description?: string
+}
+
+export interface ExternalInteractionQuestion {
+  id: string
+  header?: string
+  question: string
+  options?: ExternalInteractionOption[]
+  multiSelect?: boolean
+  allowFreeText?: boolean
 }
 
 export interface ExternalInteraction {
@@ -213,6 +315,8 @@ export interface ExternalInteraction {
   options?: ExternalInteractionOption[]
   multiSelect?: boolean
   allowFreeText?: boolean
+  /** 多问题场景（Claude AskUserQuestion / Codex requestUserInput） */
+  questions?: ExternalInteractionQuestion[]
   createdAt: number
 }
 
@@ -220,6 +324,8 @@ export interface ExternalInteractionResponse {
   interactionId: string
   decision?: 'allow' | 'allow_session' | 'deny' | 'approve' | 'reject'
   answers?: string[]
+  /** 按问题 id 返回所选选项 id / 自由文本（支持多问题与多选） */
+  questionAnswers?: Record<string, string[]>
   text?: string
 }
 

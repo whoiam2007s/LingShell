@@ -15,9 +15,11 @@ import {
   type ExternalControlRequest,
   type ExternalInteractionResponse,
   type ExternalPermissionRequest,
+  type ExternalReasoningEffortRequest,
   type ExternalSendAttachment,
   type ExternalSendRequest,
   type ExternalTermBlock,
+  type ExternalUsageRequest,
   type ImageMediaType,
 } from '@lingshell/shared'
 import { log, type MainContext } from '../core/index.js'
@@ -261,6 +263,32 @@ export function registerExternalIpc(
     return service.setPermissionMode(request)
   })
 
+  ipcMain.handle('external:setReasoningEffort', (_e, req) => {
+    const r = (req ?? {}) as Record<string, unknown>
+    const request: ExternalReasoningEffortRequest = {
+      platform: str(r.platform, tr('arg|平台')),
+      effort: str(r.effort, tr('arg|思考等级')).slice(0, 64),
+      ...(typeof r.sessionId === 'string' && r.sessionId ? { sessionId: r.sessionId } : {}),
+      ...(typeof r.draftId === 'string' && r.draftId ? { draftId: r.draftId } : {}),
+      ...(typeof r.cwd === 'string' && r.cwd ? { cwd: r.cwd } : {}),
+    }
+    assertNoTerminal(request.platform, request.sessionId, request.draftId)
+    return service.setReasoningEffort(request)
+  })
+
+  ipcMain.handle('external:getUsage', (_e, req) => {
+    const r = (req ?? {}) as Record<string, unknown>
+    const request: ExternalUsageRequest = {
+      platform: str(r.platform, tr('arg|平台')),
+      ...(typeof r.sessionId === 'string' && r.sessionId ? { sessionId: r.sessionId } : {}),
+      ...(typeof r.draftId === 'string' && r.draftId ? { draftId: r.draftId } : {}),
+      ...(typeof r.cwd === 'string' && r.cwd ? { cwd: r.cwd } : {}),
+      ...(r.refresh === true ? { refresh: true } : {}),
+    }
+    assertNoTerminal(request.platform, request.sessionId, request.draftId)
+    return service.getUsage(request)
+  })
+
   ipcMain.handle('external:send', async (_e, raw) => {
     const r = (raw ?? {}) as Record<string, unknown>
     const platform = str(r.platform, tr('arg|平台'))
@@ -285,11 +313,22 @@ export function registerExternalIpc(
 
   ipcMain.handle('external:respondInteraction', (_e, runId, raw) => {
     const r = (raw ?? {}) as Record<string, unknown>
+    let questionAnswers: Record<string, string[]> | undefined
+    if (r.questionAnswers && typeof r.questionAnswers === 'object' && !Array.isArray(r.questionAnswers)) {
+      const entries = Object.entries(r.questionAnswers as Record<string, unknown>).slice(0, 50)
+      const parsed: Record<string, string[]> = {}
+      for (const [key, value] of entries) {
+        if (!Array.isArray(value)) continue
+        parsed[key.slice(0, 200)] = value.map(String).map((s) => s.slice(0, 4000)).slice(0, 50)
+      }
+      if (Object.keys(parsed).length) questionAnswers = parsed
+    }
     const response: ExternalInteractionResponse = {
       interactionId: str(r.interactionId, tr('arg|交互 id')),
       ...(typeof r.decision === 'string' && ['allow', 'allow_session', 'deny', 'approve', 'reject'].includes(r.decision)
         ? { decision: r.decision as ExternalInteractionResponse['decision'] } : {}),
       ...(Array.isArray(r.answers) ? { answers: r.answers.map(String).slice(0, 50) } : {}),
+      ...(questionAnswers ? { questionAnswers } : {}),
       ...(typeof r.text === 'string' ? { text: r.text.slice(0, 8000) } : {}),
     }
     return service.respondInteraction(str(runId, tr('arg|运行 id')), response)

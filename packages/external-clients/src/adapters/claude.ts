@@ -1,54 +1,17 @@
 // Claude Code 适配器：~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl
-import type {
-  ExternalCapabilities,
-  ExternalInteractionResponse,
-  ExternalPermissionMapping,
-  ExternalTimelineItem,
-  ExternalUsage,
-} from '@lingshell/shared'
+import type { ExternalTimelineItem, ExternalUsage } from '@lingshell/shared'
 import { readHeadLines, readJsonlLines } from '../fsUtil.js'
+import { CLAUDE_PERMISSIONS, createClaudeHost, probeClaude } from '../protocol/claude.js'
 import {
   asRecord,
   asString,
   clipTitle,
-  parseControlLine,
   parseJson,
-  parseModelsJson,
-  parseProbeJson,
   stringifyToolResult,
   textOfContent,
   toMs,
 } from './common.js'
-import type {
-  AdapterOutputEvent,
-  CliProbeResult,
-  ExternalAdapter,
-  OutputParseState,
-  ParsedDetail,
-  ParsedSummary,
-} from './types.js'
-
-const PERMISSIONS: ExternalPermissionMapping[] = [
-  { mode: 'preview', cliMode: 'plan', supported: true },
-  { mode: 'confirm', cliMode: 'default', supported: true },
-  { mode: 'auto', cliMode: 'acceptEdits', supported: true },
-  {
-    mode: 'trust',
-    cliMode: 'bypassPermissions',
-    supported: true,
-    needsRiskAck: true,
-    reason: '会跳过全部权限确认，CLI 可直接执行任意命令 / 删除文件',
-  },
-]
-
-const CAPABILITIES: ExternalCapabilities = {
-  send: true,
-  resume: true,
-  setModel: true,
-  setPermissionMode: true,
-  interactions: true,
-  modelsList: true,
-}
+import type { ExternalAdapter, ParsedDetail, ParsedSummary } from './types.js'
 
 function userTextOf(content: unknown): { text: string; hasToolResult: boolean } {
   if (typeof content === 'string') return { text: content, hasToolResult: false }
@@ -77,37 +40,21 @@ function addUsage(acc: ExternalUsage | undefined, u: Record<string, unknown>): E
   return next
 }
 
+function titleOf(r: Record<string, unknown>): string | undefined {
+  if (r.type === 'summary' && asString(r.summary)) return asString(r.summary)
+  if (r.type === 'custom-title' || r.type === 'ai-title') {
+    return asString(r.title) ?? asString(r.customTitle) ?? asString(r.aiTitle)
+  }
+  return undefined
+}
+
 export const claudeAdapter: ExternalAdapter = {
   id: 'claude',
   label: 'Claude Code',
-  staticCapabilities: CAPABILITIES,
 
-  probeArgs: () => ['capabilities', '--json'],
-  parseProbe(stdout: string): CliProbeResult | undefined {
-    const o = parseProbeJson(stdout)
-    if (!o) return undefined
-    const bool = (v: unknown) => v === true
-    return {
-      interactions: bool(o.interactions),
-      modelsList: bool(o.modelsList ?? o.models),
-      setModel: bool(o.setModel),
-      setPermissionMode: bool(o.setPermissionMode),
-      resume: o.resume !== false,
-    }
-  },
-
-  permissions: () => PERMISSIONS,
-  modelsArgs: () => ['models', 'list', '--json'],
-  parseModels: (stdout) => parseModelsJson(stdout),
-
-  controlArgs(kind, value) {
-    return ['config', 'set', kind === 'model' ? 'model' : 'permissionMode', value]
-  },
-
-  buildRunArgs({ prompt, sessionId }) {
-    const base = ['-p', prompt, '--output-format', 'stream-json', '--verbose']
-    return sessionId ? ['--resume', sessionId, ...base] : base
-  },
+  permissions: () => CLAUDE_PERMISSIONS,
+  createHost: (opts) => createClaudeHost(opts),
+  probe: (opts) => probeClaude(opts),
 
   async readSummary(filePath, fileId, mtimeMs): Promise<ParsedSummary> {
     const { lines } = await readHeadLines(filePath, 64 * 1024, 100)
@@ -124,30 +71,31 @@ export const claudeAdapter: ExternalAdapter = {
       if (!r) continue
       if (asString(r.sessionId)) id = r.sessionId as string
       if (asString(r.cwd)) cwd = r.cwd as string
-      const ts = toMs(r.timestamp)
-      if (ts !== undefined) {
-        createdAt = createdAt === undefined ? ts : Math.min(createdAt, ts)
-        updatedAt = updatedAt === undefined ? ts : Math.max(updatedAt, ts)
+      const tsMs = toMs(r.timestamp)
+      if (tsMs !== undefined) {
+        createdAt = createdAt === undefined ? tsMs : Math.min(createdAt, tsMs)
+        updatedAt = updatedAt === undefined ? tsMs : Math.max(updatedAt, tsMs)
       }
       const msg = asRecord(r.message)
       if (asString(msg?.model)) model = msg?.model as string
       if (asString(r.model)) model = r.model as string
-      if (r.type === 'summary' && asString(r.summary)) summaryTitle = r.summary as string
-      if (r.type === 'user' && r.isMeta !== true && !firstUser) {
-        const { text, hasToolResult } = userTextOf(msg?.content ?? r.content)
-        if (!hasToolResult && text.trim()) firstUser = text.trim()
+      const t = titleOf(r)
+      if (t) summaryTitle = t
+      if (r.type === 'user' && !firstUser) {
+        const u = userTextOf(msg?.content ?? r.content)
+        const text = u.text.trim()
+        if (text && !u.hasToolResult) firstUser = clipTitle(text, 160)
       }
     }
 
-    const title = clipTitle(summaryTitle ?? firstUser ?? id, 80)
     return {
       id,
-      title,
+      title: clipTitle(summaryTitle ?? firstUser ?? '未命名会话', 80),
       ...(cwd ? { cwd } : {}),
       ...(createdAt !== undefined ? { createdAt } : {}),
       updatedAt: Math.max(mtimeMs, updatedAt ?? 0),
       ...(model ? { model } : {}),
-      ...(firstUser ? { preview: clipTitle(firstUser, 160) } : {}),
+      ...(firstUser ? { preview: firstUser } : summaryTitle ? { preview: clipTitle(summaryTitle, 160) } : {}),
     }
   },
 
@@ -161,6 +109,7 @@ export const claudeAdapter: ExternalAdapter = {
     let updatedAt: number | undefined
     let title: string | undefined
     let usage: ExternalUsage | undefined
+    const toolNames = new Map<string, string>()
 
     for await (const rec of readJsonlLines(filePath)) {
       if (rec.bad) { warnings++; continue }
@@ -177,6 +126,8 @@ export const claudeAdapter: ExternalAdapter = {
       const msg = asRecord(r.message)
       if (asString(msg?.model)) model = msg?.model as string
       if (asString(r.model)) model = r.model as string
+      const titleCandidate = titleOf(r)
+      if (titleCandidate) title = titleCandidate
       if (r.type === 'summary' && asString(r.summary)) {
         items.push({
           id: `summary:${rec.lineNo}`,
@@ -199,7 +150,7 @@ export const claudeAdapter: ExternalAdapter = {
         if (typeof content === 'string') {
           if (content.trim()) {
             items.push({ id: `${asString(r.uuid) ?? `l${rec.lineNo}`}:u`, kind: 'user', text: content, ...(ts ? { ts } : {}) })
-            if (!title && !r.isMeta) title = clipTitle(content, 80)
+            if (!title) title = clipTitle(content, 80)
           }
           continue
         }
@@ -209,10 +160,13 @@ export const claudeAdapter: ExternalAdapter = {
             if (!blk) return
             const bid = `${asString(r.uuid) ?? `l${rec.lineNo}`}:u${i}`
             if (blk.type === 'tool_result') {
+              const callId = asString(blk.tool_use_id)
+              const name = callId ? toolNames.get(callId) : undefined
               items.push({
                 id: bid,
                 kind: 'tool_result',
-                name: asString(blk.tool_use_id),
+                ...(name ? { name } : {}),
+                ...(callId ? { callId } : {}),
                 output: stringifyToolResult(blk.content ?? blk.output),
                 ...(ts ? { ts } : {}),
               })
@@ -242,11 +196,16 @@ export const claudeAdapter: ExternalAdapter = {
             } else if (blk.type === 'thinking' && typeof blk.thinking === 'string' && blk.thinking.trim()) {
               items.push({ id: bid, kind: 'thinking', text: blk.thinking, ...(ts ? { ts } : {}) })
             } else if (blk.type === 'tool_use') {
+              const callId = asString(blk.id) ?? bid
+              const name = asString(blk.name)
+              if (name) toolNames.set(callId, name)
               items.push({
-                id: asString(blk.id) ?? bid,
+                id: callId,
                 kind: 'tool_call',
-                name: asString(blk.name),
+                ...(name ? { name } : {}),
+                callId,
                 input: blk.input,
+                status: 'completed',
                 ...(ts ? { ts } : {}),
               })
             }
@@ -266,101 +225,5 @@ export const claudeAdapter: ExternalAdapter = {
       warnings,
       ...(usage ? { usage } : {}),
     }
-  },
-
-  parseOutputLine(line: string, state: OutputParseState): AdapterOutputEvent[] {
-    const ctrl = parseControlLine(line, state)
-    if (ctrl) return ctrl
-    const j = asRecord(parseJson(line))
-    if (!j) {
-      const text = line.trim()
-      if (!text) return []
-      state.textSeen = true
-      return [{ type: 'delta', kind: 'assistant', itemId: 'stdout', text: `${line}\n` }]
-    }
-    if (j.type === 'system' && j.subtype === 'init') {
-      const out: AdapterOutputEvent = { type: 'meta' }
-      if (asString(j.session_id)) { out.sessionId = j.session_id as string; state.sessionId = out.sessionId }
-      if (asString(j.cwd)) { out.cwd = j.cwd as string; state.cwd = out.cwd }
-      if (asString(j.model)) { out.model = j.model as string; state.model = out.model }
-      return [out]
-    }
-    if (j.type === 'stream_event') {
-      const ev = asRecord(j.event)
-      if (!ev) return []
-      const idx = typeof ev.index === 'number' ? ev.index : 0
-      if (ev.type === 'message_start') {
-        state.streamMessageSeq = (state.streamMessageSeq ?? 0) + 1
-        const msg = asRecord(ev.message)
-        state.streamMessageId = asString(msg?.id) ?? undefined
-        return []
-      }
-      if (ev.type === 'content_block_delta') {
-        const d = asRecord(ev.delta)
-        if (!d) return []
-        const text = asString(d.text) ?? asString(d.thinking) ?? ''
-        if (!text) return []
-        const kind = d.type === 'thinking_delta' || d.thinking ? 'thinking' : 'assistant'
-        if (kind === 'assistant') state.textSeen = true
-        const mid = state.streamMessageId ?? (state.streamMessageSeq ? `m${state.streamMessageSeq}` : '')
-        return [{ type: 'delta', kind, itemId: mid ? `claude:${mid}:${idx}` : `claude:${idx}`, text }]
-      }
-      return []
-    }
-    if (j.type === 'assistant') {
-      const msg = asRecord(j.message)
-      const content = msg?.content ?? j.content
-      const mid = asString(msg?.id) ?? asString(j.uuid) ?? 'assistant'
-      const out: AdapterOutputEvent[] = []
-      if (asString(msg?.model)) {
-        state.model = msg?.model as string
-      }
-      if (typeof content === 'string') {
-        if (content.trim()) { state.textSeen = true; out.push({ type: 'item', item: { id: `${mid}:text`, kind: 'assistant', text: content } }) }
-        return out
-      }
-      if (Array.isArray(content)) {
-        content.forEach((b, i) => {
-          const blk = asRecord(b)
-          if (!blk) return
-          if (blk.type === 'text' && typeof blk.text === 'string' && blk.text.trim()) {
-            state.textSeen = true
-            out.push({ type: 'item', item: { id: `${mid}:t${i}`, kind: 'assistant', text: blk.text } })
-          } else if (blk.type === 'thinking' && typeof blk.thinking === 'string' && blk.thinking.trim()) {
-            out.push({ type: 'item', item: { id: `${mid}:th${i}`, kind: 'thinking', text: blk.thinking } })
-          } else if (blk.type === 'tool_use') {
-            out.push({
-              type: 'item',
-              item: {
-                id: asString(blk.id) ?? `${mid}:tool${i}`,
-                kind: 'tool_call',
-                name: asString(blk.name),
-                input: blk.input,
-              },
-            })
-          }
-        })
-      }
-      return out
-    }
-    if (j.type === 'result') {
-      const out: AdapterOutputEvent[] = []
-      if (asString(j.session_id)) { state.sessionId = j.session_id as string; out.push({ type: 'meta', sessionId: state.sessionId }) }
-      const resultText = asString(j.result)
-      if (j.is_error === true) {
-        state.errorSeen = true
-        if (resultText) state.errorMessage = resultText
-        out.push({ type: 'item', item: { id: 'result:error', kind: 'system', text: resultText || 'CLI 返回错误' } })
-      } else if (resultText && !state.textSeen) {
-        state.textSeen = true
-        out.push({ type: 'item', item: { id: 'result', kind: 'assistant', text: resultText } })
-      }
-      return out
-    }
-    return []
-  },
-
-  formatInteractionResponse(response: ExternalInteractionResponse): string {
-    return `${JSON.stringify({ type: 'lingshell.interactionResponse', ...response })}\n`
   },
 }

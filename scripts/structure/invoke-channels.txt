@@ -164,6 +164,7 @@ external:cancel
 external:clearCache
 external:diagnose
 external:getSession
+external:getUsage
 external:listSessions
 external:openInteractive
 external:platforms
@@ -174,6 +175,7 @@ external:saveConfig
 external:send
 external:setModel
 external:setPermissionMode
+external:setReasoningEffort
 fileLinks:open
 fileLinks:vscodeOpen
 fileLinks:vscodePlan
