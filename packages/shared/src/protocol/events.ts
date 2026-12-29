@@ -331,7 +331,7 @@ export type AppEvent =
   | SafetyChangedEvent
   | TrayActionEvent | BallQuickEvent | WatchdogPausedEvent | BackgroundChangedEvent
   | SpeechStatusEvent
-  | ExternalSessionsChangedEvent | ExternalRunEventMessage | ExternalControlStateChangedEvent | ExternalTerminalLinkEvent
+  | ExternalSessionsChangedEvent | ExternalRunEventMessage | ExternalControlStateChangedEvent | ExternalUsageChangedEvent | ExternalTerminalLinkEvent
 
 // ── 外部客户端（Claude Code / Codex 等）────────────────────────────
 // 会话列表 / 索引发生变化（watch 或主动刷新），列表据此重拉
@@ -352,6 +352,14 @@ export type ExternalControlStateChangedEvent = {
   sessionId?: string
   draftId?: string
   state: import('./external.js').ExternalControlState
+}
+// 原生协议推送的额度 / 会话用量更新（运行中的结果、rate-limit 通知等）
+export type ExternalUsageChangedEvent = {
+  type: 'external:usageChanged'
+  platform: import('./external.js').ExternalPlatformId
+  sessionId?: string
+  draftId?: string
+  snapshot: import('./external.js').ExternalUsageSnapshot
 }
 // 在本地终端打开交互式 CLI 的绑定状态（active=false 表示终端退出 / 已结束）
 export type ExternalTerminalLinkEvent = {

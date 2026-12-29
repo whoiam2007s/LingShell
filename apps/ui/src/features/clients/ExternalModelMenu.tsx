@@ -25,7 +25,7 @@ export function ExternalModelMenu({ models, current, pending, disabledReason, on
   return (
     <div ref={ref} className="relative shrink-0">
       <button data-external-model-picker disabled={!!disabledReason} onClick={() => setOpen((v) => !v)}
-        title={disabledReason ?? tr('切换模型（直接调用 {label} 的配置入口）', { label: 'CLI' })}
+        title={disabledReason ?? tr('切换模型（通过 {label} 原生协议立即生效）', { label: 'CLI' })}
         className="flex h-7 max-w-[190px] items-center gap-1 rounded-md px-1.5 text-[11.5px] text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-bg-hover)] disabled:opacity-45">
         {pending ? <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--color-accent)]" /> : <Cpu className="h-3.5 w-3.5 shrink-0" />}
         <span className="min-w-0 truncate">{label}</span>
@@ -38,10 +38,13 @@ export function ExternalModelMenu({ models, current, pending, disabledReason, on
               const on = m.id === (pending ?? current ?? cur?.id)
               return (
                 <button key={m.id} data-external-model={m.id} onClick={() => { setOpen(false); onPick(m.id) }}
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]">
-                  <span className={`min-w-0 flex-1 truncate ${on ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-text-primary)]'}`}>{m.label}</span>
-                  {m.isDefault && <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">{tr('默认')}</span>}
-                  {on && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />}
+                  className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-[12px] transition-colors hover:bg-[var(--color-bg-hover)]">
+                  <span className="min-w-0 flex-1">
+                    <span className={`block truncate ${on ? 'font-medium text-[var(--color-accent)]' : 'text-[var(--color-text-primary)]'}`}>{m.label}</span>
+                    {m.description && <span className="mt-0.5 block text-[10.5px] leading-snug text-[var(--color-text-muted)]">{m.description}</span>}
+                  </span>
+                  {m.isDefault && <span className="mt-0.5 shrink-0 text-[10px] text-[var(--color-text-muted)]">{tr('默认')}</span>}
+                  {on && <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />}
                 </button>
               )
             })}

@@ -21,6 +21,7 @@ interface Draft { cliPath: string; dataDir: string }
 export function ExternalClientsSettings() {
   const [infos, setInfos] = useState<ExternalPlatformInfo[]>([])
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
+  const [activeId, setActiveId] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string>('')
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
@@ -53,6 +54,10 @@ export function ExternalClientsSettings() {
   }, [])
 
   useEffect(() => { void load(false) }, [load])
+  useEffect(() => {
+    if (!infos.length) return
+    if (!activeId || !infos.some((p) => p.id === activeId)) setActiveId(infos[0].id)
+  }, [infos, activeId])
 
   const updateDraft = (id: string, patch: Partial<Draft>) => {
     setDrafts((prev) => ({ ...prev, [id]: { cliPath: prev[id]?.cliPath ?? '', dataDir: prev[id]?.dataDir ?? '', ...patch } }))
@@ -139,12 +144,14 @@ export function ExternalClientsSettings() {
     }
   }
 
+  const effectiveId = activeId || infos[0]?.id || ''
+
   return (
     <Page>
       <div className="flex flex-wrap items-center gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] text-[var(--color-text-secondary)]">
           <span>{tr('实时读取 Claude Code / Codex 等客户端的本地会话与历史，不导入、不改写源文件。')}</span>
-          <HelpTip>{tr('模型与执行模式切换会直接调用对应 CLI 的控制入口；模型列表只从 CLI 查询。配置只保存 CLI 路径 / 数据目录覆盖，以及会话索引缓存，不保存模型、权限或凭据。')}</HelpTip>
+          <HelpTip>{tr('模型列表、执行模式切换与交互都在对话内通过 CLI 原生协议完成；配置只保存 CLI 路径 / 数据目录覆盖，以及会话索引缓存，不保存模型、权限或凭据。')}</HelpTip>
         </div>
         <button onClick={() => { void load(true) }} disabled={loading || !!busy} className={BTN2}>
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />{tr('重新检测全部')}
@@ -165,7 +172,29 @@ export function ExternalClientsSettings() {
         </div>
       )}
 
-      {infos.map((p) => {
+      {infos.length > 0 && (
+        <div role="tablist" data-client-tabs
+          className="flex items-center gap-1 overflow-x-auto rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-base)] p-1">
+          {infos.map((p) => {
+            const on = p.id === effectiveId
+            return (
+              <button key={p.id} role="tab" aria-selected={on} data-client-tab={p.id}
+                onClick={() => setActiveId(p.id)}
+                className={`flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px] transition-colors ${on
+                  ? 'bg-[var(--color-bg-panel)] font-medium text-[var(--color-text-primary)] shadow-sm'
+                  : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-bg-hover)]'}`}>
+                {p.cli.found
+                  ? <CheckCircle2 className="h-3.5 w-3.5 text-[var(--color-success)]" />
+                  : <XCircle className="h-3.5 w-3.5 text-[var(--color-warn)]" />}
+                <span>{p.label}</span>
+                {p.cli.found && p.cli.version && <span className="text-[10px] text-[var(--color-text-muted)]">v{p.cli.version.replace(/^v/, '')}</span>}
+              </button>
+            )
+          })}
+        </div>
+      )}
+
+      {infos.filter((p) => p.id === effectiveId).map((p) => {
         const d = drafts[p.id] ?? { cliPath: '', dataDir: '' }
         const dirty = d.cliPath !== (p.config.cliPath ?? '') || d.dataDir !== (p.config.dataDir ?? '')
         const saving = busy === `save:${p.id}` || busy === `reset:${p.id}`
@@ -211,7 +240,7 @@ export function ExternalClientsSettings() {
                 {tr('恢复默认')}
               </button>
             </Row>
-            <Row label={tr('能力检测')} tip={tr('通过 CLI 的能力探测接口确认；不支持的项会在界面隐藏或禁用，并给出原因，不会在发送时偷偷回退。')} wide>
+            <Row label={tr('能力检测')} tip={tr('通过 CLI 原生协议握手确认；不支持的项会在界面隐藏或禁用，并给出原因，不会在发送时偷偷回退。')} wide>
               <div className="flex flex-wrap gap-1.5">
                 {capLabels().map((c) => {
                   const ok = p.capabilities[c.key]

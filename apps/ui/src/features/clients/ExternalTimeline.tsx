@@ -1,82 +1,211 @@
-// 外部会话时间线：用户消息 / 助手回复 / 思考 / 工具调用与输出 / 系统与摘要
-import { Bot, Brain, FileText, Info, TerminalSquare, User, Wrench } from 'lucide-react'
+// 外部会话时间线：用灵壳原生消息 / 思考 / 工具组件渲染，工具结果按 callId 合并回工具卡
+import { FileText, Info } from 'lucide-react'
 import { tr, type ExternalTimelineItem } from '@lingshell/shared'
+import {
+  ChatWorkDirContext, MessageItem, ReasoningItem, ToolItem,
+  type ConvItem,
+} from '../chat/index.js'
 
-const MAX_PREVIEW = 12_000
+const MAX_OUTPUT = 12_000
 
-function clip(s: string): string {
-  return s.length > MAX_PREVIEW ? `${s.slice(0, MAX_PREVIEW)}\n…` : s
+function clipOutput(s: string): string {
+  return s.length > MAX_OUTPUT ? `${s.slice(0, MAX_OUTPUT)}\n…` : s
 }
 
-function fmtInput(input: unknown): string {
-  if (input === undefined || input === null) return ''
-  if (typeof input === 'string') return clip(input)
-  try { return clip(JSON.stringify(input, null, 2)) } catch { return clip(String(input)) }
+function looksLikeCallId(name: string | undefined, callId?: string): boolean {
+  if (!name) return true
+  if (callId && name === callId) return true
+  return /^(call_[A-Za-z0-9_]+|toolu_[A-Za-z0-9_]+)$/.test(name)
 }
 
-export function ExternalTimeline({ items }: { items: ExternalTimelineItem[] }) {
+function toolDisplayName(name: string | undefined, callId?: string, fallback?: string): string {
+  if (name && !looksLikeCallId(name, callId)) return name
+  if (fallback && !looksLikeCallId(fallback, callId)) return fallback
+  return tr('工具')
+}
+
+interface Row {
+  item: ExternalTimelineItem
+  result?: ExternalTimelineItem
+  standaloneResult?: boolean
+}
+
+/** 把 tool_result 配对回对应 tool_call（优先 callId，旧数据无 callId 时按顺序 + 工具名兜底） */
+function pairRows(items: ExternalTimelineItem[]): Row[] {
+  const rows: Row[] = []
+  const byCallId = new Map<string, Row>()
+  const unmatchedCalls: Row[] = []
+
+  for (const raw of items) {
+    const item: ExternalTimelineItem = { ...raw }
+    if (item.kind === 'tool_result') {
+      const callId = item.callId
+      const exact = callId ? byCallId.get(callId) : undefined
+      if (exact && !exact.result) {
+        exact.result = item
+        if (!exact.item.name && item.name) exact.item.name = item.name
+        continue
+      }
+      const fallback = [...unmatchedCalls].reverse().find((r) => {
+        if (r.result) return false
+        if (callId && r.item.callId && r.item.callId !== callId) return false
+        if (item.name && r.item.name && item.name !== r.item.name) return false
+        return true
+      })
+      if (fallback) {
+        fallback.result = item
+        if (!fallback.item.name && item.name) fallback.item.name = item.name
+        continue
+      }
+      const name = item.name && !looksLikeCallId(item.name, item.callId)
+        ? item.name
+        : tr('工具输出')
+      rows.push({
+        item: {
+          id: item.id,
+          kind: 'tool_call',
+          name,
+          ...(item.callId ? { callId: item.callId } : {}),
+          ...(item.output ? { output: item.output } : {}),
+          ...(item.status ? { status: item.status } : {}),
+          ...(item.ts ? { ts: item.ts } : {}),
+        },
+        standaloneResult: true,
+      })
+      continue
+    }
+    const row: Row = { item }
+    rows.push(row)
+    if (item.kind === 'tool_call') {
+      unmatchedCalls.push(row)
+      if (item.callId) byCallId.set(item.callId, row)
+    }
+  }
+  return rows
+}
+
+function rowStatus(row: Row, live?: boolean): ConvItem['status'] {
+  const it = row.item
+  const res = row.result
+  if (res?.status === 'failed' || it.status === 'failed') return 'failed'
+  if (res || it.output || it.status === 'completed') return 'completed'
+  if (it.status === 'in_progress') return 'in_progress'
+  return live ? 'in_progress' : 'completed'
+}
+
+function renderRow(row: Row, live: boolean) {
+  const it = row.item
+  const status = rowStatus(row, live)
+  if (it.kind === 'user') {
+    const conv: ConvItem = {
+      itemId: it.id,
+      kind: 'user_message',
+      status: 'completed',
+      text: it.text ?? '',
+    }
+    return (
+      <div key={it.id} data-timeline-kind="user" data-item-id={it.id}>
+        <MessageItem item={conv} streaming={false} />
+      </div>
+    )
+  }
+  if (it.kind === 'assistant') {
+    const conv: ConvItem = {
+      itemId: it.id,
+      kind: 'agent_message',
+      status,
+      text: it.text ?? '',
+    }
+    const streaming = live && status === 'in_progress'
+    return (
+      <div key={it.id} data-timeline-kind="assistant" data-item-id={it.id}>
+        <MessageItem item={conv} streaming={streaming} />
+      </div>
+    )
+  }
+  if (it.kind === 'thinking') {
+    const conv: ConvItem = {
+      itemId: it.id,
+      kind: 'agent_reasoning',
+      status,
+      text: it.text ?? '',
+    }
+    const streaming = live && status === 'in_progress'
+    return (
+      <div key={it.id} data-timeline-kind="thinking" data-item-id={it.id}>
+        <ReasoningItem item={conv} streaming={streaming} live={streaming} />
+      </div>
+    )
+  }
+  if (it.kind === 'tool_call') {
+    const output = it.output ?? row.result?.output
+    const name = toolDisplayName(it.name, it.callId, row.result?.name)
+    const conv: ConvItem = {
+      itemId: it.id,
+      kind: 'tool_call',
+      status,
+      text: '',
+      tool: {
+        toolId: it.callId ?? it.id,
+        name,
+        input: it.input,
+        ...(output ? { output: clipOutput(output) } : {}),
+      },
+    }
+    return (
+      <div key={it.id} data-timeline-kind="tool_call" data-item-id={it.id}>
+        <ToolItem item={conv} live={live && status === 'in_progress'} />
+      </div>
+    )
+  }
+  const Icon = it.kind === 'summary' ? FileText : Info
   return (
-    <div data-external-timeline className="space-y-2">
-      {items.map((it) => <TimelineRow key={it.id} item={it} />)}
+    <div key={it.id} data-timeline-kind={it.kind} className="mx-3 my-1 flex items-start gap-1.5 px-1 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">
+      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+      <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">{it.text || it.name || ''}</div>
     </div>
   )
 }
 
-function TimelineRow({ item }: { item: ExternalTimelineItem }) {
-  if (item.kind === 'user') {
-    return (
-      <div className="flex justify-end">
-        <div data-timeline-kind="user" className="max-w-[88%] rounded-lg border border-[color:color-mix(in_srgb,var(--color-accent)_35%,transparent)] bg-[color:color-mix(in_srgb,var(--color-accent)_10%,transparent)] px-3 py-2">
-          <div className="mb-1 flex items-center gap-1.5 text-[10.5px] text-[var(--color-text-muted)]"><User className="h-3 w-3" />{tr('你')}</div>
-          <div className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-[var(--color-text-primary)]">{item.text || ''}</div>
-        </div>
-      </div>
-    )
+export function ExternalTimeline({ items, cwd, live = false }: {
+  items: ExternalTimelineItem[]
+  cwd?: string
+  live?: boolean
+}) {
+  const rows = pairRows(items)
+  const blocks: ({ type: 'user'; row: Row } | { type: 'ai'; rows: Row[] } | { type: 'system'; row: Row })[] = []
+  for (const row of rows) {
+    if (row.item.kind === 'user') {
+      blocks.push({ type: 'user', row })
+    } else if (row.item.kind === 'system' || row.item.kind === 'summary') {
+      blocks.push({ type: 'system', row })
+    } else {
+      const last = blocks[blocks.length - 1]
+      if (last && last.type === 'ai') last.rows.push(row)
+      else blocks.push({ type: 'ai', rows: [row] })
+    }
   }
-  if (item.kind === 'assistant') {
-    return (
-      <div data-timeline-kind="assistant" className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-base)] px-3 py-2">
-        <div className="mb-1 flex items-center gap-1.5 text-[10.5px] text-[var(--color-text-muted)]"><Bot className="h-3 w-3" />{tr('助手')}</div>
-        <div className="whitespace-pre-wrap break-words text-[12.5px] leading-relaxed text-[var(--color-text-primary)]">{item.text || ''}</div>
-      </div>
-    )
-  }
-  if (item.kind === 'thinking') {
-    return (
-      <div data-timeline-kind="thinking" className="rounded-md border border-dashed border-[var(--color-border-subtle)] px-3 py-2 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">
-        <div className="mb-1 flex items-center gap-1.5"><Brain className="h-3 w-3" />{tr('思考过程')}</div>
-        <div className="whitespace-pre-wrap break-words">{item.text || ''}</div>
-      </div>
-    )
-  }
-  if (item.kind === 'tool_call') {
-    const body = fmtInput(item.input)
-    return (
-      <div data-timeline-kind="tool_call" className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-3 py-2">
-        <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--color-text-secondary)]">
-          <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-          <span className="font-medium text-[var(--color-text-primary)]">{item.name || tr('工具调用')}</span>
-        </div>
-        {body && <pre className="mt-1.5 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-md bg-[var(--color-bg-base)] p-2 font-mono text-[11px] leading-relaxed text-[var(--color-text-secondary)]">{body}</pre>}
-      </div>
-    )
-  }
-  if (item.kind === 'tool_result') {
-    return (
-      <div data-timeline-kind="tool_result" className="rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-3 py-2">
-        <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--color-text-secondary)]">
-          <TerminalSquare className="h-3.5 w-3.5 shrink-0 text-[var(--color-text-muted)]" />
-          <span className="font-medium text-[var(--color-text-primary)]">{item.name ? tr('{name} 输出', { name: item.name }) : tr('工具输出')}</span>
-        </div>
-        {item.output && <pre className="mt-1.5 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--color-bg-base)] p-2 font-mono text-[11px] leading-relaxed text-[var(--color-text-secondary)]">{clip(item.output)}</pre>}
-      </div>
-    )
-  }
-  const Icon = item.kind === 'summary' ? FileText : Info
   return (
-    <div data-timeline-kind={item.kind} className="flex items-start gap-1.5 rounded-md bg-[var(--color-bg-panel)] px-2.5 py-1.5 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">
-      <Icon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-      <div className="min-w-0 flex-1 whitespace-pre-wrap break-words">{item.text || item.name || ''}</div>
-    </div>
+    <ChatWorkDirContext.Provider value={cwd}>
+      <div data-external-timeline className="space-y-0.5">
+        {blocks.map((block, bi) => {
+          if (block.type === 'user') return renderRow(block.row, live)
+          if (block.type === 'system') return renderRow(block.row, live)
+          return (
+            <div key={`ai-${bi}`} data-ai-turn className="flex pl-3">
+              <div data-ai-avatar className="mt-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:color-mix(in_srgb,var(--color-accent)_30%,transparent)] text-[var(--color-accent)]">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3.5 w-3.5" aria-hidden="true">
+                  <rect x="4" y="8" width="16" height="11" rx="3" />
+                  <path d="M9 13h.01M15 13h.01M9 5l1.5 3M15 5l-1.5 3" strokeLinecap="round" />
+                </svg>
+              </div>
+              <div className="min-w-0 flex-1">
+                {block.rows.map((row) => renderRow(row, live))}
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </ChatWorkDirContext.Provider>
   )
 }

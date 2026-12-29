@@ -1,101 +1,29 @@
 // Codex 适配器：~/.codex/sessions/YYYY/MM/DD/*.jsonl（以及 legacy 平铺目录）
-import type {
-  ExternalCapabilities,
-  ExternalInteractionResponse,
-  ExternalPermissionMapping,
-  ExternalTimelineItem,
-} from '@lingshell/shared'
+import type { ExternalTimelineItem } from '@lingshell/shared'
 import { readHeadLines, readJsonlLines } from '../fsUtil.js'
+import { CODEX_PERMISSIONS, createCodexHost, probeCodex } from '../protocol/codex.js'
 import {
   asRecord,
   asString,
   clipTitle,
-  parseControlLine,
   parseJson,
-  parseModelsJson,
-  parseProbeJson,
   stringifyToolResult,
   textOfContent,
   toMs,
 } from './common.js'
-import type {
-  AdapterOutputEvent,
-  CliProbeResult,
-  ExternalAdapter,
-  OutputParseState,
-  ParsedDetail,
-  ParsedSummary,
-} from './types.js'
-
-const PERMISSIONS: ExternalPermissionMapping[] = [
-  { mode: 'preview', cliMode: 'read-only', supported: true },
-  { mode: 'confirm', cliMode: 'on-request', supported: true },
-  { mode: 'auto', cliMode: 'workspace-write', supported: true },
-  {
-    mode: 'trust',
-    cliMode: 'danger-full-access',
-    supported: true,
-    needsRiskAck: true,
-    reason: '会关闭沙箱与确认，CLI 可直接读写任意目录并执行任意命令',
-  },
-]
-
-const CAPABILITIES: ExternalCapabilities = {
-  send: true,
-  resume: true,
-  setModel: true,
-  setPermissionMode: true,
-  interactions: true,
-  modelsList: true,
-}
+import type { ExternalAdapter, ParsedDetail, ParsedSummary } from './types.js'
 
 function messageText(content: unknown): string {
   return textOfContent(content)
 }
 
-function codexToolName(type: string): string {
-  if (type === 'command_execution') return 'shell'
-  if (type === 'file_change') return 'edit'
-  if (type === 'mcp_tool_call') return 'mcp'
-  return type
-}
-
-function itemTypeOf(r: Record<string, unknown>): string {
-  return asString(r.type) ?? ''
-}
-
 export const codexAdapter: ExternalAdapter = {
   id: 'codex',
   label: 'Codex',
-  staticCapabilities: CAPABILITIES,
 
-  probeArgs: () => ['capabilities', '--json'],
-  parseProbe(stdout: string): CliProbeResult | undefined {
-    const o = parseProbeJson(stdout)
-    if (!o) return undefined
-    const bool = (v: unknown) => v === true
-    return {
-      interactions: bool(o.interactions),
-      modelsList: bool(o.modelsList ?? o.models),
-      setModel: bool(o.setModel),
-      setPermissionMode: bool(o.setPermissionMode),
-      resume: o.resume !== false,
-    }
-  },
-
-  permissions: () => PERMISSIONS,
-  modelsArgs: () => ['models', 'list', '--json'],
-  parseModels: (stdout) => parseModelsJson(stdout),
-
-  controlArgs(kind, value) {
-    return ['config', 'set', kind === 'model' ? 'model' : 'permissionMode', value]
-  },
-
-  buildRunArgs({ prompt, sessionId }) {
-    return sessionId
-      ? ['exec', 'resume', sessionId, '--json', prompt]
-      : ['exec', '--json', prompt]
-  },
+  permissions: () => CODEX_PERMISSIONS,
+  createHost: (opts) => createCodexHost(opts),
+  probe: (opts) => probeCodex(opts),
 
   async readSummary(filePath, fileId, mtimeMs): Promise<ParsedSummary> {
     const { lines } = await readHeadLines(filePath, 64 * 1024, 100)
@@ -125,6 +53,9 @@ export const codexAdapter: ExternalAdapter = {
         if (p?.type === 'message' && p.role === 'user' && !firstUser) {
           const t = messageText(p.content).trim()
           if (t) firstUser = t
+        } else if (p?.type === 'message' && p.role === 'assistant' && !preview) {
+          const t = messageText(p.content).trim()
+          if (t) preview = t
         }
       } else if (r.type === 'event_msg') {
         const p = asRecord(r.payload)
@@ -137,14 +68,15 @@ export const codexAdapter: ExternalAdapter = {
       }
     }
 
+    const first = firstUser ? clipTitle(firstUser, 160) : undefined
     return {
       id,
-      title: clipTitle(firstUser ?? id, 80),
+      title: clipTitle(firstUser ?? preview ?? '未命名会话', 80),
       ...(cwd ? { cwd } : {}),
       ...(createdAt !== undefined ? { createdAt } : {}),
       updatedAt: mtimeMs,
       ...(model ? { model } : {}),
-      ...(firstUser ? { preview: clipTitle(preview ?? firstUser, 160) } : preview ? { preview: clipTitle(preview, 160) } : {}),
+      ...(first ? { preview: first } : preview ? { preview: clipTitle(preview, 160) } : {}),
     }
   },
 
@@ -159,6 +91,7 @@ export const codexAdapter: ExternalAdapter = {
     let title: string | undefined
     let sawResponseUser = false
     let sawResponseAssistant = false
+    const toolNames = new Map<string, string>()
 
     for await (const rec of readJsonlLines(filePath)) {
       if (rec.bad) { warnings++; continue }
@@ -199,7 +132,10 @@ export const codexAdapter: ExternalAdapter = {
             }
           } else if (role === 'assistant') {
             sawResponseAssistant = true
-            if (text.trim()) items.push({ id: `${baseId}:a`, kind: 'assistant', text, ...(ts ? { ts } : {}) })
+            if (text.trim()) {
+              items.push({ id: `${baseId}:a`, kind: 'assistant', text, ...(ts ? { ts } : {}) })
+              if (!title) title = clipTitle(text, 80)
+            }
           } else if (text.trim()) {
             items.push({ id: `${baseId}:m`, kind: 'system', text, ...(ts ? { ts } : {}) })
           }
@@ -208,18 +144,24 @@ export const codexAdapter: ExternalAdapter = {
           if (typeof p.arguments === 'string') {
             try { input = JSON.parse(p.arguments) } catch { input = p.arguments }
           }
+          const name = asString(p.name) ?? 'tool'
+          toolNames.set(baseId, name)
           items.push({
             id: baseId,
             kind: 'tool_call',
-            name: asString(p.name) ?? 'tool',
+            name,
+            callId: baseId,
             input,
+            status: 'completed',
             ...(ts ? { ts } : {}),
           })
         } else if (pt === 'function_call_output') {
+          const name = toolNames.get(baseId)
           items.push({
             id: `${baseId}:out`,
             kind: 'tool_result',
-            name: baseId,
+            ...(name ? { name } : {}),
+            callId: baseId,
             output: stringifyToolResult(p.output),
             ...(ts ? { ts } : {}),
           })
@@ -241,7 +183,10 @@ export const codexAdapter: ExternalAdapter = {
           }
         } else if (pt === 'agent_message' && !sawResponseAssistant) {
           const t = asString(p.message)?.trim()
-          if (t) items.push({ id: `l${rec.lineNo}:a`, kind: 'assistant', text: t, ...(ts ? { ts } : {}) })
+          if (t) {
+            items.push({ id: `l${rec.lineNo}:a`, kind: 'assistant', text: t, ...(ts ? { ts } : {}) })
+            if (!title) title = clipTitle(t, 80)
+          }
         }
       }
     }
@@ -256,76 +201,5 @@ export const codexAdapter: ExternalAdapter = {
       items,
       warnings,
     }
-  },
-
-  parseOutputLine(line: string, state: OutputParseState): AdapterOutputEvent[] {
-    const ctrl = parseControlLine(line, state)
-    if (ctrl) return ctrl
-    const j = asRecord(parseJson(line))
-    if (!j) {
-      const text = line.trim()
-      if (!text) return []
-      state.textSeen = true
-      return [{ type: 'delta', kind: 'assistant', itemId: 'stdout', text: `${line}\n` }]
-    }
-    const type = asString(j.type) ?? ''
-    if (type === 'thread.started' || type === 'session.started') {
-      const out: AdapterOutputEvent = { type: 'meta' }
-      if (asString(j.thread_id)) { out.sessionId = j.thread_id as string; state.sessionId = out.sessionId }
-      if (asString(j.session_id)) { out.sessionId = j.session_id as string; state.sessionId = out.sessionId }
-      if (asString(j.cwd)) { out.cwd = j.cwd as string; state.cwd = out.cwd }
-      if (asString(j.model)) { out.model = j.model as string; state.model = out.model }
-      return [out]
-    }
-    if (type === 'item.completed') {
-      const item = asRecord(j.item)
-      if (!item) return []
-      const it = itemTypeOf(item)
-      const id = asString(item.id) ?? `item-${Date.now()}`
-      const text = asString(item.text) ?? messageText(item.content) ?? asString(item.command) ?? ''
-      if (it === 'agent_message' || it === 'assistant_message') {
-        if (!text.trim()) return []
-        state.textSeen = true
-        return [{ type: 'item', item: { id, kind: 'assistant', text } }]
-      }
-      if (it === 'reasoning') {
-        const thinking = asString(item.text) ?? messageText(item.content) ?? messageText(item.summary)
-        return thinking.trim() ? [{ type: 'item', item: { id, kind: 'thinking', text: thinking } }] : []
-      }
-      if (it === 'error') {
-        state.errorSeen = true
-        state.errorMessage = text || 'CLI 返回错误'
-        return [{ type: 'item', item: { id, kind: 'system', text: state.errorMessage } }]
-      }
-      return [{
-        type: 'item',
-        item: {
-          id,
-          kind: 'tool_call',
-          name: codexToolName(it),
-          input: item.command ?? item.commands ?? item.changes ?? item,
-        },
-      }]
-    }
-    if (type === 'item.updated' || type === 'item.delta') {
-      const delta = asString(j.delta) ?? asString(asRecord(j.item)?.delta)
-      if (delta) {
-        state.textSeen = true
-        return [{ type: 'delta', kind: 'assistant', itemId: asString(asRecord(j.item)?.id) ?? 'codex', text: delta }]
-      }
-      return []
-    }
-    if (type === 'turn.failed' || type === 'error') {
-      const errObj = asRecord(j.error)
-      const msg = asString(errObj?.message) ?? asString(j.message) ?? 'CLI 返回错误'
-      state.errorSeen = true
-      state.errorMessage = msg
-      return [{ type: 'item', item: { id: `err-${Date.now()}`, kind: 'system', text: msg } }]
-    }
-    return []
-  },
-
-  formatInteractionResponse(response: ExternalInteractionResponse): string {
-    return `${JSON.stringify({ type: 'lingshell.interactionResponse', ...response })}\n`
   },
 }

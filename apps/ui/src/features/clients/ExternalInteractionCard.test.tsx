@@ -49,9 +49,46 @@ describe('ExternalInteractionCard', () => {
     expect(onRespond.mock.calls[0][0]).toMatchObject({ answers: ['补充回答'], text: '补充回答' })
   })
 
-  it('不支持结构化交互时禁用卡片操作并提示终端兜底', () => {
+  it('不支持结构化交互时禁用卡片操作并给出可重试提示（不再要求改用终端）', () => {
     const { container } = render(<ExternalInteractionCard interaction={base({})} onRespond={vi.fn()} unsupported />)
     expect(container.querySelector('[data-interaction-allow]')).toBeNull()
-    expect(container.querySelector('[data-interaction-unsupported]')).not.toBeNull()
+    const note = container.querySelector('[data-interaction-unsupported]')
+    expect(note).not.toBeNull()
+    expect(note?.textContent).not.toContain('终端')
+  })
+
+  it('多问题交互按问题收集回答并通过 questionAnswers 提交', async () => {
+    const onRespond = vi.fn().mockResolvedValue(undefined)
+    const { container } = render(
+      <ExternalInteractionCard
+        interaction={base({
+          kind: 'question',
+          title: '需要回答',
+          questions: [
+            {
+              id: 'env',
+              header: '部署环境',
+              question: '要部署到哪个环境？',
+              options: [{ id: 'staging', label: 'staging' }, { id: 'prod', label: 'prod' }],
+              allowFreeText: false,
+            },
+            {
+              id: 'note',
+              question: '备注？',
+              allowFreeText: true,
+            },
+          ],
+        })}
+        onRespond={onRespond}
+      />,
+    )
+    fireEvent.click(container.querySelector('[data-interaction-q-option="env:staging"]')!)
+    fireEvent.change(container.querySelector('[data-interaction-q-text="note"]')!, { target: { value: '先发测试环境' } })
+    fireEvent.click(container.querySelector('[data-interaction-submit]')!)
+    await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1))
+    expect(onRespond.mock.calls[0][0]).toMatchObject({
+      interactionId: 'i1',
+      questionAnswers: { env: ['staging'], note: ['先发测试环境'] },
+    })
   })
 })

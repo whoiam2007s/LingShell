@@ -8,8 +8,13 @@ export { WorkDirPicker } from './WorkDirPicker.js'
 export { TemplatePicker } from './TemplatePicker.js'
 export { ModeChip, type ModeChipOption } from './ModeChip.js'
 export { errMsg } from './attachments.js'
+export { composeSkillPrompt } from './skillPrompt.js'
 export type { SelectedSkill } from './skillPrompt.js'
+export { MessageItem, MarkdownBody, ChatWorkDirContext } from './items/MessageItem.js'
+export { ReasoningItem } from './items/ReasoningItem.js'
+export { ToolItem } from './items/ToolItem.js'
 
+export type { ConvItem } from './useConversation.js'
 export type { SessionPhase } from './useConversation.js'
 export { errToPhase, logSessionFailure, needsApiKeySetup } from './sessionPhase.js'
 

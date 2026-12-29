@@ -10,11 +10,14 @@ import type {
   ExternalPermissionRequest,
   ExternalPlatformId,
   ExternalPlatformInfo,
+  ExternalReasoningEffortRequest,
   ExternalSendRequest,
   ExternalSendResult,
   ExternalSessionDetail,
   ExternalSessionQuery,
   ExternalSessionSummary,
+  ExternalUsageRequest,
+  ExternalUsageSnapshot,
 } from '../external.js'
 
 export interface ExternalApi {
@@ -29,6 +32,8 @@ export interface ExternalApi {
     clearCache(platform?: ExternalPlatformId): Promise<void>
     setModel(req: ExternalControlRequest): Promise<ExternalControlResult>
     setPermissionMode(req: ExternalPermissionRequest): Promise<ExternalControlResult>
+    setReasoningEffort(req: ExternalReasoningEffortRequest): Promise<ExternalControlResult>
+    getUsage(req: ExternalUsageRequest): Promise<ExternalUsageSnapshot>
     send(req: ExternalSendRequest): Promise<ExternalSendResult>
     cancel(runId: string): Promise<void>
     respondInteraction(runId: string, response: ExternalInteractionResponse): Promise<void>

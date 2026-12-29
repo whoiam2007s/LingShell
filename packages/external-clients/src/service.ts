@@ -1,11 +1,9 @@
-// 外部客户端主服务：平台检测、配置、会话索引、CLI 模型 / 权限直接切换、发送与交互桥
+// 外部客户端主服务：平台检测、配置、会话索引、真实 CLI 协议宿主（模型 / 权限 / 交互）
 import { createHash, randomBytes } from 'node:crypto'
-import type { ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, rm, stat as statPath, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createInterface } from 'node:readline'
 import {
   buildExternalPromptText,
   splitExternalAttachments,
@@ -22,18 +20,24 @@ import {
   type ExternalModelOption,
   type ExternalPermissionRequest,
   type ExternalPlatformInfo,
+  type ExternalQuotaInfo,
+  type ExternalReasoningEffortRequest,
   type ExternalRunEvent,
   type ExternalSendRequest,
   type ExternalSendResult,
   type ExternalSessionDetail,
   type ExternalSessionQuery,
   type ExternalSessionSummary,
+  type ExternalSessionUsage,
+  type ExternalUsageRequest,
+  type ExternalUsageSnapshot,
 } from '@lingshell/shared'
 import { getAdapter } from './adapters/index.js'
-import type { ExternalAdapter, OutputParseState } from './adapters/types.js'
-import { killChildTree, resolveExecutable, runCli, spawnCli } from './cliExec.js'
+import type { ExternalAdapter } from './adapters/types.js'
+import { resolveExecutable, runCli } from './cliExec.js'
 import { isDirectory, readJsonFile, writeJsonAtomic } from './fsUtil.js'
 import { EXTERNAL_PLATFORMS, platformDescriptor, type ExternalPlatformDescriptor } from './platforms.js'
+import type { LiveEvent, LiveHost, LiveTarget } from './protocol/types.js'
 import { ExternalSessionIndex } from './sessionIndex.js'
 
 export interface ExternalClientsServiceOptions {
@@ -51,22 +55,42 @@ interface ActiveRun {
   runId: string
   platform: string
   adapter: ExternalAdapter
+  host: LiveHost
   sessionId?: string
   draftId?: string
   cwd: string
-  child: ChildProcess
-  state: OutputParseState
   pending: Map<string, ExternalInteraction>
-  stderr: string
   cancelled: boolean
   finished: boolean
   startedAt: number
+}
+
+interface HostEntry {
+  host: LiveHost
+  cliPath: string
+  dataDir: string
 }
 
 const STALE_ATTACHMENT_MS = 7 * 24 * 60 * 60 * 1000
 const ATTACHMENT_CACHE_MAX_BYTES = 200 * 1024 * 1024
 const MAX_CONCURRENT_RUNS = 4
 const CONTROL_SUPERSEDED = '切换请求已被更新的操作取代'
+const NO_CAPS: ExternalCapabilities = {
+  send: false,
+  resume: false,
+  setModel: false,
+  setPermissionMode: false,
+  setReasoningEffort: false,
+  interactions: false,
+  modelsList: false,
+}
+
+const QUOTA_CACHE_TTL_MS = 30_000
+const SESSION_USAGE_CACHE_TTL_MS = 15_000
+
+function errText(e: unknown): string {
+  return String((e as Error)?.message ?? e)
+}
 
 export class ExternalClientsService {
   readonly homeDir: string
@@ -86,7 +110,10 @@ export class ExternalClientsService {
   private controlChains = new Map<string, Promise<void>>()
   private controlSeq = new Map<string, number>()
   private indexes = new Map<string, ExternalSessionIndex>()
+  private hosts = new Map<string, HostEntry>()
   private runs = new Map<string, ActiveRun>()
+  private quotas = new Map<string, { value: ExternalQuotaInfo; at: number }>()
+  private sessionUsages = new Map<string, { value: ExternalSessionUsage; at: number }>()
   private pendingSends = new Set<string>()
   private disposed = false
   private lastAttachmentCleanup = 0
@@ -142,6 +169,33 @@ export class ExternalClientsService {
     return custom?.trim() ? custom.trim() : descriptor.defaultDataDir(this.homeDir)
   }
 
+  private hostEnv(platform: string, cfg: ExternalClientsConfig): NodeJS.ProcessEnv {
+    const custom = cfg.platforms[platform]?.dataDir?.trim()
+    if (!custom) return {}
+    if (platform === 'claude') return { CLAUDE_CONFIG_DIR: custom }
+    if (platform === 'codex') return { CODEX_HOME: custom }
+    return {}
+  }
+
+  private hostLog(): (level: 'debug' | 'info' | 'warn', msg: string, data?: Record<string, unknown>) => void {
+    return (level, msg, data) => {
+      this.log?.(level === 'debug' ? 'info' : level, msg, data)
+    }
+  }
+
+  private async probePlatform(
+    platform: string,
+    exe: string,
+    cfg: ExternalClientsConfig,
+  ) {
+    return this.adapter(platform).probe({
+      cliPath: exe,
+      homeDir: this.homeDir,
+      env: this.hostEnv(platform, cfg),
+      log: this.hostLog(),
+    })
+  }
+
   async saveConfig(patch: ExternalClientsConfigPatch): Promise<ExternalClientsConfig> {
     const cfg = await this.ensureConfig()
     const next: ExternalClientsConfig = { platforms: { ...cfg.platforms } }
@@ -165,8 +219,10 @@ export class ExternalClientsService {
     await writeJsonAtomic(this.configFile, next)
     this.config = next
     for (const id of changed) {
+      this.disposeHost(id)
       this.platformCache.delete(id)
       this.detectedPaths.delete(id)
+      this.clearControlStates(id)
       const idx = this.indexes.get(id)
       if (idx) {
         const d = platformDescriptor(id)
@@ -175,6 +231,41 @@ export class ExternalClientsService {
       this.emit({ type: 'external:sessionsChanged', platform: id, reason: 'refresh' })
     }
     return next
+  }
+
+  private clearControlStates(platform: string): void {
+    for (const k of [...this.controlStates.keys()]) {
+      if (k.startsWith(`${platform}:`)) this.controlStates.delete(k)
+    }
+  }
+
+  private disposeHost(platform: string): void {
+    const entry = this.hosts.get(platform)
+    if (!entry) return
+    this.hosts.delete(platform)
+    this.quotas.delete(platform)
+    for (const k of [...this.sessionUsages.keys()]) {
+      if (k.startsWith(`${platform}:`)) this.sessionUsages.delete(k)
+    }
+    try { entry.host.close() } catch { /* ignore */ }
+  }
+
+  private async ensureHost(platform: string, info?: ExternalPlatformInfo): Promise<LiveHost> {
+    const p = info ?? await this.buildPlatformInfo(platform, false)
+    if (!p.cli.found || !p.cli.path) throw new Error(p.cli.error || '未检测到 CLI')
+    const cfg = await this.ensureConfig()
+    const dataDir = this.effectiveDataDir(this.descriptor(platform), cfg)
+    const existing = this.hosts.get(platform)
+    if (existing && existing.cliPath === p.cli.path && existing.dataDir === dataDir) return existing.host
+    if (existing) this.disposeHost(platform)
+    const host = this.adapter(platform).createHost({
+      cliPath: p.cli.path,
+      homeDir: this.homeDir,
+      env: this.hostEnv(platform, cfg),
+      log: this.hostLog(),
+    })
+    this.hosts.set(platform, { host, cliPath: p.cli.path, dataDir })
+    return host
   }
 
   private controlKey(platform: string, sessionId?: string, draftId?: string): string {
@@ -204,59 +295,55 @@ export class ExternalClientsService {
     const command = custom.cliPath?.trim() || d.defaultCli
     const exe = resolveExecutable(command)
     let cli: ExternalCliInfo
-    let probe: ReturnType<ExternalAdapter['parseProbe']>
+    let probe: Awaited<ReturnType<ExternalAdapter['probe']>> | undefined
     if (!exe) {
       cli = { found: false, error: `未找到 ${command}` }
-      probe = undefined
     } else {
-      const ver = await runCli(exe, ['--version'], { timeoutMs: 4000, cwd: this.homeDir })
+      const ver = await runCli(exe, ['--version'], { timeoutMs: 5000, cwd: this.homeDir, env: this.hostEnv(platform, cfg) })
       if (ver.error || ver.code === null) {
         cli = { found: false, error: ver.error ?? '执行 --version 失败' }
-        probe = undefined
       } else {
         const version = (ver.stdout || ver.stderr).split(/\r?\n/).map((s) => s.trim()).find(Boolean)
         cli = { found: true, path: exe, ...(version ? { version } : {}) }
         this.detectedPaths.set(platform, exe)
-        const capRes = await runCli(exe, adapter.probeArgs(), { timeoutMs: 4000, cwd: this.homeDir })
-        probe = capRes.code === 0 && !capRes.error ? adapter.parseProbe(capRes.stdout) : undefined
+        probe = await this.probePlatform(platform, exe, cfg).catch((e) => ({
+          capabilities: NO_CAPS,
+          models: [] as ExternalModelOption[],
+          error: errText(e),
+        }))
       }
     }
 
     const found = cli.found
+    const rawCaps = probe?.capabilities ?? NO_CAPS
+    const models = probe?.models ?? []
+    const modelsAvailable = models.length > 0
     const capabilities: ExternalCapabilities = {
-      send: found,
-      resume: found,
-      setModel: found && probe?.setModel === true,
-      setPermissionMode: found && probe?.setPermissionMode === true,
-      interactions: found && probe?.interactions === true,
-      modelsList: found && probe?.modelsList === true,
+      send: found && rawCaps.send === true,
+      resume: found && rawCaps.resume === true,
+      setModel: found && rawCaps.setModel === true && modelsAvailable,
+      setPermissionMode: found && rawCaps.setPermissionMode === true,
+      setReasoningEffort: found && rawCaps.setReasoningEffort === true && modelsAvailable,
+      interactions: found && rawCaps.interactions === true,
+      modelsList: found && rawCaps.modelsList === true && modelsAvailable,
     }
 
-    let models: ExternalModelOption[] = []
-    let modelsAvailable = false
     let modelsError: string | undefined
-    if (capabilities.modelsList && cli.path) {
-      const mr = await runCli(cli.path, adapter.modelsArgs(), { timeoutMs: 5000, cwd: this.homeDir })
-      if (mr.code === 0 && !mr.error) {
-        models = adapter.parseModels(mr.stdout)
-        modelsAvailable = models.length > 0
-        if (!modelsAvailable) modelsError = 'CLI 未返回模型列表'
-      } else {
-        modelsError = (mr.stderr || mr.error || '读取模型列表失败').trim().slice(0, 300)
-      }
-    } else if (!found) {
-      modelsError = '未检测到 CLI'
+    if (!found) modelsError = '未检测到 CLI'
+    else if (!modelsAvailable) {
+      modelsError = probe?.modelsError ?? probe?.error ?? 'CLI 未返回模型列表'
     }
 
     const permissions = adapter.permissions().map((p) => {
       if (!p.supported) return p
+      if (!found) {
+        return { ...p, supported: false, reason: '未检测到 CLI' }
+      }
       if (!capabilities.setPermissionMode) {
         return {
           ...p,
           supported: false,
-          reason: found
-            ? '当前 CLI 版本不支持直接切换执行模式，可使用「在终端中打开」'
-            : '未检测到 CLI',
+          reason: probe?.error ?? '当前 CLI 的协议不支持在对话中切换执行模式',
         }
       }
       return p
@@ -398,71 +485,198 @@ export class ExternalClientsService {
     }
   }
 
+  private resolveTarget(platform: string, req: { sessionId?: string; draftId?: string; cwd?: string }): Promise<LiveTarget> {
+    return (async () => {
+      const cwd = req.cwd && (await isDirectory(req.cwd)) ? req.cwd : this.homeDir
+      return {
+        cwd,
+        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+        ...(req.draftId ? { draftId: req.draftId } : {}),
+      }
+    })()
+  }
+
+  private commitControlState(
+    platform: string,
+    req: { sessionId?: string; draftId?: string; mode?: string },
+    state: ExternalControlState,
+  ): void {
+    this.setControlState(platform, req.sessionId, req.draftId, state)
+    this.emit({
+      type: 'external:controlStateChanged',
+      platform,
+      ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+      ...(req.draftId ? { draftId: req.draftId } : {}),
+      state,
+    })
+  }
+
   async setModel(req: ExternalControlRequest): Promise<ExternalControlResult> {
     const platform = req.platform
-    const adapter = this.adapter(platform)
-    return this.queueControl(platform, req, async (seq, key, state) => {
-      const info = await this.buildPlatformInfo(platform, false)
+    return this.queueControl(platform, req, async (seq, _key, state) => {
       const fail = (error: string): ExternalControlResult => ({ ok: false, state, error })
+      const info = await this.buildPlatformInfo(platform, false)
       if (!info.cli.found || !info.cli.path) return fail(info.cli.error || '未检测到 CLI')
-      if (!info.capabilities.setModel) return fail('当前 CLI 版本不支持直接切换模型')
+      if (!info.capabilities.setModel) return fail('当前 CLI 协议不支持直接切换模型')
       if (!info.modelsAvailable || !info.models.length) return fail(info.modelsError || '当前 CLI 未提供模型列表，无法切换模型')
       if (!info.models.some((m) => m.id === req.model)) return fail('该模型不在 CLI 返回的模型列表中')
       const blocked = this.activeRunBlocks(platform, req.sessionId, req.draftId, req.cwd)
         || this.pendingSendBlocks(platform, req.sessionId, req.draftId, req.cwd)
       if (blocked) return fail('当前会话有正在运行或等待交互的请求，请先停止或等待完成')
-      const cwd = req.cwd && (await isDirectory(req.cwd)) ? req.cwd : this.homeDir
-      const r = await runCli(info.cli.path, adapter.controlArgs('model', req.model), { cwd, timeoutMs: 10_000 })
-      if (this.controlSeq.get(key) !== seq) return fail(CONTROL_SUPERSEDED)
-      if (r.error || r.code !== 0) {
-        return fail((r.stderr || r.error || `CLI 退出码 ${r.code}`).trim().slice(0, 500))
+      try {
+        const host = await this.ensureHost(platform, info)
+        const target = await this.resolveTarget(platform, req)
+        const r = await host.setModel(target, req.model, info.models)
+        if (this.controlSeq.get(this.controlKey(platform, req.sessionId, req.draftId)) !== seq) {
+          return fail(CONTROL_SUPERSEDED)
+        }
+        if (!r.ok) return fail(r.error || 'CLI 切换模型失败')
+        const next: ExternalControlState = { ...state, ...r.state, model: r.state.model ?? req.model }
+        this.commitControlState(platform, req, next)
+        return { ok: true, state: next }
+      } catch (e) {
+        return fail(errText(e))
       }
-      state.model = req.model
-      this.setControlState(platform, req.sessionId, req.draftId, state)
-      this.emit({
-        type: 'external:controlStateChanged',
-        platform,
-        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
-        ...(req.draftId ? { draftId: req.draftId } : {}),
-        state,
-      })
-      return { ok: true, state }
     })
   }
 
   async setPermissionMode(req: ExternalPermissionRequest): Promise<ExternalControlResult> {
     const platform = req.platform
-    const adapter = this.adapter(platform)
-    return this.queueControl(platform, req, async (seq, key, state) => {
-      const info = await this.buildPlatformInfo(platform, false)
+    return this.queueControl(platform, req, async (seq, _key, state) => {
       const fail = (error: string): ExternalControlResult => ({ ok: false, state, error })
+      const info = await this.buildPlatformInfo(platform, false)
       if (!info.cli.found || !info.cli.path) return fail(info.cli.error || '未检测到 CLI')
       const mapping = info.permissions.find((p) => p.mode === req.mode)
       if (!mapping) return fail('不支持该执行模式')
-      if (!mapping.supported) return fail(mapping.reason || '当前 CLI 版本不支持直接切换该执行模式')
-      if (!info.capabilities.setPermissionMode) return fail('当前 CLI 版本不支持直接切换执行模式')
+      if (!mapping.supported) return fail(mapping.reason || '当前 CLI 协议不支持切换该执行模式')
+      if (!info.capabilities.setPermissionMode) return fail('当前 CLI 协议不支持直接切换执行模式')
       if (mapping.needsRiskAck && req.riskAck !== true) return fail('该模式风险较高，需要先确认风险后才能切换')
       const blocked = this.activeRunBlocks(platform, req.sessionId, req.draftId, req.cwd)
         || this.pendingSendBlocks(platform, req.sessionId, req.draftId, req.cwd)
       if (blocked) return fail('当前会话有正在运行或等待交互的请求，请先停止或等待完成')
-      const cwd = req.cwd && (await isDirectory(req.cwd)) ? req.cwd : this.homeDir
-      const r = await runCli(info.cli.path, adapter.controlArgs('permission', mapping.cliMode), { cwd, timeoutMs: 10_000 })
-      if (this.controlSeq.get(key) !== seq) return fail(CONTROL_SUPERSEDED)
-      if (r.error || r.code !== 0) {
-        return fail((r.stderr || r.error || `CLI 退出码 ${r.code}`).trim().slice(0, 500))
+      try {
+        const host = await this.ensureHost(platform, info)
+        const target = await this.resolveTarget(platform, req)
+        const r = await host.setPermissionMode(target, req.mode, mapping)
+        if (this.controlSeq.get(this.controlKey(platform, req.sessionId, req.draftId)) !== seq) {
+          return fail(CONTROL_SUPERSEDED)
+        }
+        if (!r.ok) return fail(r.error || 'CLI 切换执行模式失败')
+        const next: ExternalControlState = {
+          ...state,
+          ...r.state,
+          permissionMode: r.state.permissionMode ?? req.mode,
+          cliPermissionMode: r.state.cliPermissionMode ?? mapping.cliMode,
+        }
+        this.commitControlState(platform, req, next)
+        return { ok: true, state: next }
+      } catch (e) {
+        return fail(errText(e))
       }
-      state.permissionMode = req.mode
-      state.cliPermissionMode = mapping.cliMode
-      this.setControlState(platform, req.sessionId, req.draftId, state)
-      this.emit({
-        type: 'external:controlStateChanged',
+    })
+  }
+
+  async setReasoningEffort(req: ExternalReasoningEffortRequest): Promise<ExternalControlResult> {
+    const platform = req.platform
+    return this.queueControl(platform, req, async (seq, _key, state) => {
+      const fail = (error: string): ExternalControlResult => ({ ok: false, state, error })
+      const info = await this.buildPlatformInfo(platform, false)
+      if (!info.cli.found || !info.cli.path) return fail(info.cli.error || '未检测到 CLI')
+      if (!info.capabilities.setReasoningEffort) return fail('当前 CLI 协议不支持直接切换思考等级')
+      if (!info.modelsAvailable || !info.models.length) return fail(info.modelsError || '当前 CLI 未提供模型列表，无法切换思考等级')
+      const currentModel = state.model ?? info.models.find((m) => m.isDefault)?.id
+      const modelOption = info.models.find((m) => m.id === currentModel)
+      const efforts = modelOption?.reasoningEfforts ?? []
+      if (!modelOption || !efforts.length) return fail('当前模型不支持调整思考等级')
+      if (!efforts.some((e) => e.id === req.effort)) return fail('该思考等级不在当前模型支持的范围内')
+      const blocked = this.activeRunBlocks(platform, req.sessionId, req.draftId, req.cwd)
+        || this.pendingSendBlocks(platform, req.sessionId, req.draftId, req.cwd)
+      if (blocked) return fail('当前会话有正在运行或等待交互的请求，请先停止或等待完成')
+      try {
+        const host = await this.ensureHost(platform, info)
+        const target = await this.resolveTarget(platform, req)
+        const r = await host.setReasoningEffort(target, req.effort, info.models)
+        if (this.controlSeq.get(this.controlKey(platform, req.sessionId, req.draftId)) !== seq) {
+          return fail(CONTROL_SUPERSEDED)
+        }
+        if (!r.ok) return fail(r.error || 'CLI 切换思考等级失败')
+        const next: ExternalControlState = {
+          ...state,
+          ...r.state,
+          ...(currentModel ? { model: r.state.model ?? currentModel } : {}),
+          reasoningEffort: r.state.reasoningEffort ?? req.effort,
+        }
+        this.commitControlState(platform, req, next)
+        return { ok: true, state: next }
+      } catch (e) {
+        return fail(errText(e))
+      }
+    })
+  }
+
+  private usageKey(platform: string, sessionId: string): string {
+    return `${platform}:${sessionId}`
+  }
+
+  async getUsage(req: ExternalUsageRequest): Promise<ExternalUsageSnapshot> {
+    const platform = req.platform
+    const info = await this.buildPlatformInfo(platform, false)
+    if (!info.cli.found || !info.cli.path) throw new Error(info.cli.error || '未检测到 CLI')
+    const now = this.now()
+    const cachedQuota = this.quotas.get(platform)
+    const quotaFresh = cachedQuota && now - cachedQuota.at <= QUOTA_CACHE_TTL_MS
+    const cachedSession = req.sessionId ? this.sessionUsages.get(this.usageKey(platform, req.sessionId)) : undefined
+    const sessionFresh = cachedSession && now - cachedSession.at <= SESSION_USAGE_CACHE_TTL_MS
+    if (!req.refresh && quotaFresh && (!req.sessionId || sessionFresh)) {
+      return {
         platform,
         ...(req.sessionId ? { sessionId: req.sessionId } : {}),
         ...(req.draftId ? { draftId: req.draftId } : {}),
-        state,
-      })
-      return { ok: true, state }
-    })
+        ...(cachedQuota ? { quota: cachedQuota.value } : {}),
+        ...(cachedSession ? { session: cachedSession.value } : {}),
+        updatedAt: now,
+      }
+    }
+    const cwd = req.cwd && (await isDirectory(req.cwd)) ? req.cwd : this.homeDir
+    const target: LiveTarget = {
+      cwd,
+      ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+      ...(req.draftId ? { draftId: req.draftId } : {}),
+    }
+    try {
+      const host = await this.ensureHost(platform, info)
+      const raw = await host.getUsage(target)
+      const at = this.now()
+      if (raw.quota) this.quotas.set(platform, { value: raw.quota, at })
+      const quota = raw.quota ?? this.quotas.get(platform)?.value
+      let session = raw.session
+      if (session && req.sessionId) {
+        const key = this.usageKey(platform, req.sessionId)
+        const prev = this.sessionUsages.get(key)?.value
+        session = prev ? { ...prev, ...session } : session
+        this.sessionUsages.set(key, { value: session, at })
+      }
+      return {
+        platform,
+        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+        ...(req.draftId ? { draftId: req.draftId } : {}),
+        ...(quota ? { quota } : {}),
+        ...(session ? { session } : {}),
+        updatedAt: at,
+      }
+    } catch (e) {
+      const quota = cachedQuota?.value
+      const session = cachedSession?.value
+      return {
+        platform,
+        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+        ...(req.draftId ? { draftId: req.draftId } : {}),
+        ...(quota ? { quota } : {}),
+        ...(session ? { session } : {}),
+        error: errText(e),
+        updatedAt: this.now(),
+      }
+    }
   }
 
   private async cleanOldAttachments(): Promise<void> {
@@ -494,10 +708,9 @@ export class ExternalClientsService {
   async send(req: ExternalSendRequest): Promise<ExternalSendResult> {
     const platform = req.platform
     const d = this.descriptor(platform)
-    const adapter = this.adapter(platform)
     const info = await this.buildPlatformInfo(platform, false)
     if (!info.cli.found || !info.cli.path) throw new Error(info.cli.error || `未检测到 ${d.label} CLI`)
-    if (!info.capabilities.send) throw new Error(`当前 ${d.label} CLI 不支持发送对话`)
+    if (!info.capabilities.send) throw new Error(`当前 ${d.label} CLI 的协议不可用，无法在对话中发送`)
 
     const idx = await this.getIndex(platform)
     const sessionId = req.sessionId?.trim() || undefined
@@ -525,7 +738,8 @@ export class ExternalClientsService {
     }
     this.pendingSends.add(targetKey)
     const runId = `ext_${randomBytes(4).toString('hex')}`
-    let child: ChildProcess
+    let host: LiveHost
+    let prompt: string
     try {
       const { contexts, paths, images } = splitExternalAttachments(req.attachments)
       if (images.length) {
@@ -536,14 +750,14 @@ export class ExternalClientsService {
           const buf = Buffer.from(img.data, 'base64')
           if (!buf.length) throw new Error(`图片内容为空：${img.name}`)
           const rawExt = (img.name.match(/\.[A-Za-z0-9]{1,8}$/)?.[0] ?? '').toLowerCase()
-          const ext = /^\.(png|jpe?g|webp|gif)$/.test(rawExt) ? rawExt : (extByMedia[img.mediaType] ?? '.png')
+          const ext = /\.(png|jpe?g|webp|gif)$/.test(rawExt) ? rawExt : (extByMedia[img.mediaType] ?? '.png')
           const hash = createHash('sha256').update(buf).digest('hex').slice(0, 32)
           const filePath = join(this.attachmentDir, `${hash}${ext}`)
           if (!existsSync(filePath)) await writeFile(filePath, buf)
           paths.push({ kind: 'file', path: filePath })
         }
       }
-      const prompt = buildExternalPromptText({
+      prompt = buildExternalPromptText({
         text,
         skills: req.skills?.filter((s) => s.name?.trim()),
         contexts,
@@ -552,12 +766,7 @@ export class ExternalClientsService {
         platform: process.platform,
       })
       if (!prompt.trim()) throw new Error('消息内容为空')
-      const args = adapter.buildRunArgs({ prompt, sessionId, cwd })
-      try {
-        child = spawnCli(info.cli.path, args, { cwd, detachedGroup: true })
-      } catch (e) {
-        throw new Error(`启动 CLI 失败：${String((e as Error)?.message ?? e)}`, { cause: e })
-      }
+      host = await this.ensureHost(platform, info)
     } catch (e) {
       this.pendingSends.delete(targetKey)
       throw e
@@ -566,14 +775,12 @@ export class ExternalClientsService {
     const run: ActiveRun = {
       runId,
       platform,
-      adapter,
+      adapter: this.adapter(platform),
+      host,
       ...(sessionId ? { sessionId } : {}),
       ...(draftId ? { draftId } : {}),
       cwd,
-      child,
-      state: { textSeen: false },
       pending: new Map(),
-      stderr: '',
       cancelled: false,
       finished: false,
       startedAt: this.now(),
@@ -589,107 +796,149 @@ export class ExternalClientsService {
     const finish = (ev: ExternalRunEvent): void => {
       if (run.finished) return
       run.finished = true
+      run.pending.clear()
       this.runs.delete(runId)
       this.emit({ type: 'external:runEvent', event: ev })
-    }
-
-    const handleLine = (line: string): void => {
-      let events
-      try {
-        events = adapter.parseOutputLine(line, run.state)
-      } catch (e) {
-        this.log?.('warn', 'external output parse failed', { platform, runId, err: String(e) })
-        return
-      }
-      for (const ev of events) {
-        if (run.finished) return
-        if (ev.type === 'meta') {
-          if (ev.sessionId) run.sessionId = ev.sessionId
-          if (ev.cwd) run.cwd = ev.cwd
-          continue
+      if (ev.type === 'completed') {
+        if (run.sessionId && run.draftId) {
+          const draftState = this.getControlState(platform, undefined, run.draftId)
+          if (Object.keys(draftState).length) {
+            this.setControlState(platform, run.sessionId, undefined, draftState)
+            this.emit({ type: 'external:controlStateChanged', platform, sessionId: run.sessionId, state: draftState })
+          }
         }
-        if (ev.type === 'delta') {
-          this.emit({
-            type: 'external:runEvent',
-            event: {
-              type: 'delta',
-              runId,
-              itemId: ev.itemId ?? (ev.kind === 'thinking' ? 'thinking' : 'assistant'),
-              kind: ev.kind,
-              text: ev.text,
-              at: this.now(),
-            },
-          })
-        } else if (ev.type === 'item') {
-          this.emit({ type: 'external:runEvent', event: { type: 'item', runId, item: ev.item, at: this.now() } })
-        } else if (ev.type === 'interaction') {
-          const it = ev.interaction
-          run.pending.set(it.id, it)
-          this.emit({ type: 'external:runEvent', event: { type: 'status', runId, status: 'waiting_interaction', at: this.now() } })
-          this.emit({ type: 'external:runEvent', event: { type: 'interaction', runId, interaction: it, at: this.now() } })
-        }
+        this.emit({ type: 'external:sessionsChanged', platform, reason: 'run' })
       }
     }
 
-    if (child.stdout) {
-      const rl = createInterface({ input: child.stdout, crlfDelay: Infinity })
-      rl.on('line', handleLine)
-    }
-    child.stderr?.on('data', (d: Buffer | string) => {
-      run.stderr = (run.stderr + d.toString()).slice(-8000)
-    })
-    child.on('error', (e: Error) => {
-      const err = String(e?.message ?? e)
-      this.log?.('warn', 'external cli spawn error', { platform, runId, err })
-      finish({ type: 'failed', runId, error: err, at: this.now() })
-    })
-    child.on('close', (code) => {
+    const emitLive = (ev: LiveEvent): void => {
       if (run.finished) return
-      if (run.cancelled) {
-        finish({ type: 'cancelled', runId, at: this.now() })
-        return
-      }
-      if (run.state.errorSeen) {
-        finish({
-          type: 'failed',
-          runId,
-          error: run.state.errorMessage || run.stderr.trim() || `CLI 返回错误（退出码 ${code ?? '未知'}）`,
-          ...(code !== null ? { exitCode: code } : {}),
-          at: this.now(),
-        })
-        return
-      }
-      if (code !== 0) {
-        finish({
-          type: 'failed',
-          runId,
-          error: (run.stderr.trim() || `CLI 退出码 ${code ?? '未知'}`).slice(0, 2000),
-          ...(code !== null ? { exitCode: code } : {}),
-          at: this.now(),
-        })
-        return
-      }
-      finish({
-        type: 'completed',
-        runId,
-        ...(run.sessionId ? { sessionId: run.sessionId } : {}),
-        ...(code !== null ? { exitCode: code } : {}),
-        at: this.now(),
-      })
-      if (run.sessionId && run.draftId) {
-        const draftState = this.getControlState(platform, undefined, run.draftId)
-        if (Object.keys(draftState).length) {
-          this.setControlState(platform, run.sessionId, undefined, draftState)
-          this.emit({ type: 'external:controlStateChanged', platform, sessionId: run.sessionId, state: draftState })
+      if (ev.type === 'meta') {
+        if (ev.sessionId) run.sessionId = ev.sessionId
+        if (ev.cwd) run.cwd = ev.cwd
+        if (ev.sessionId && run.draftId) {
+          const draftState = this.getControlState(platform, undefined, run.draftId)
+          if (Object.keys(draftState).length) {
+            this.setControlState(platform, run.sessionId, undefined, draftState)
+          }
         }
+        return
       }
-      this.emit({ type: 'external:sessionsChanged', platform, reason: 'run' })
-    })
+      if (ev.type === 'control') {
+        const state: ExternalControlState = { ...ev.state }
+        if (run.sessionId) this.setControlState(platform, run.sessionId, undefined, state)
+        if (run.draftId) this.setControlState(platform, undefined, run.draftId, state)
+        this.emit({
+          type: 'external:controlStateChanged',
+          platform,
+          ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          ...(run.draftId ? { draftId: run.draftId } : {}),
+          state,
+        })
+        return
+      }
+      if (ev.type === 'usage') {
+        const at = this.now()
+        if (ev.quota) this.quotas.set(platform, { value: ev.quota, at })
+        const quota = ev.quota ?? this.quotas.get(platform)?.value
+        const sessionKey = run.sessionId ? this.usageKey(platform, run.sessionId) : undefined
+        const cachedSession = sessionKey ? this.sessionUsages.get(sessionKey)?.value : undefined
+        let session = ev.session ?? cachedSession
+        if (ev.session && sessionKey) {
+          const prev = cachedSession
+          session = prev ? { ...prev, ...ev.session } : ev.session
+          this.sessionUsages.set(sessionKey, { value: session, at })
+        }
+        const snapshot: ExternalUsageSnapshot = {
+          platform,
+          ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          ...(run.draftId ? { draftId: run.draftId } : {}),
+          ...(quota ? { quota } : {}),
+          ...(session ? { session } : {}),
+          updatedAt: at,
+        }
+        this.emit({
+          type: 'external:usageChanged',
+          platform,
+          ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          ...(run.draftId ? { draftId: run.draftId } : {}),
+          snapshot,
+        })
+        return
+      }
+      if (ev.type === 'status') {
+        this.emit({
+          type: 'external:runEvent',
+          event: { type: 'status', runId, status: ev.status, ...(ev.message ? { message: ev.message } : {}), at: this.now() },
+        })
+        return
+      }
+      if (ev.type === 'delta') {
+        this.emit({
+          type: 'external:runEvent',
+          event: { type: 'delta', runId, itemId: ev.itemId, kind: ev.kind, text: ev.text, at: this.now() },
+        })
+        return
+      }
+      if (ev.type === 'item') {
+        this.emit({ type: 'external:runEvent', event: { type: 'item', runId, item: ev.item, at: this.now() } })
+        return
+      }
+      if (ev.type === 'interaction') {
+        run.pending.set(ev.interaction.id, ev.interaction)
+        this.emit({ type: 'external:runEvent', event: { type: 'interaction', runId, interaction: ev.interaction, at: this.now() } })
+        return
+      }
+      if (ev.type === 'interactionResolved') {
+        run.pending.delete(ev.interactionId)
+        this.emit({
+          type: 'external:runEvent',
+          event: {
+            type: 'interactionResolved',
+            runId,
+            interactionId: ev.interactionId,
+            ...(ev.decision ? { decision: ev.decision } : {}),
+            at: this.now(),
+          },
+        })
+        return
+      }
+      if (ev.type === 'completed') {
+        if (ev.sessionId) run.sessionId = ev.sessionId
+        finish({
+          type: 'completed',
+          runId,
+          ...(run.sessionId ? { sessionId: run.sessionId } : {}),
+          at: this.now(),
+        })
+        return
+      }
+      if (ev.type === 'failed') {
+        finish({ type: 'failed', runId, error: ev.error, at: this.now() })
+        return
+      }
+      if (ev.type === 'cancelled') {
+        finish({ type: 'cancelled', runId, at: this.now() })
+      }
+    }
+
+    const target: LiveTarget = {
+      cwd,
+      ...(sessionId ? { sessionId } : {}),
+      ...(draftId ? { draftId } : {}),
+    }
+    try {
+      await host.send(target, prompt, runId, emitLive)
+    } catch (e) {
+      const message = errText(e)
+      if (!run.finished) finish({ type: 'failed', runId, error: message, at: this.now() })
+      throw new Error(message, { cause: e })
+    }
 
     return {
       runId,
       platform,
-      ...(sessionId ? { sessionId } : {}),
+      ...(run.sessionId && !sessionId ? { sessionId: run.sessionId } : sessionId ? { sessionId } : {}),
       ...(draftId ? { draftId } : {}),
       cwd,
     }
@@ -700,12 +949,16 @@ export class ExternalClientsService {
     if (!run || run.finished) return
     run.cancelled = true
     run.pending.clear()
-    killChildTree(run.child)
+    const host = run.host
+    const done = host.cancel(runId).catch((e) => {
+      this.log?.('warn', 'external run cancel failed', { platform: run.platform, runId, err: errText(e) })
+    })
     if (!run.finished) {
       run.finished = true
       this.runs.delete(runId)
       this.emit({ type: 'external:runEvent', event: { type: 'cancelled', runId, at: this.now() } })
     }
+    await done
   }
 
   async respondInteraction(runId: string, response: ExternalInteractionResponse): Promise<void> {
@@ -724,30 +977,13 @@ export class ExternalClientsService {
     if (pending.kind === 'question') {
       const answers = Array.isArray(response.answers) ? response.answers.filter((a) => typeof a === 'string' && a.trim()) : []
       const text = typeof response.text === 'string' ? response.text.trim() : ''
-      if (answers.length === 0 && !text) throw new Error('请填写或选择回答')
+      const perQuestion = response.questionAnswers && Object.values(response.questionAnswers)
+        .some((arr) => Array.isArray(arr) && arr.some((v) => typeof v === 'string' && v.trim()))
+      if (answers.length === 0 && !text && !perQuestion) throw new Error('请填写或选择回答')
     } else if (!response.decision) {
       throw new Error('缺少审批决定')
     }
-    const stdin = run.child.stdin
-    if (!stdin || stdin.destroyed || !stdin.writable) throw new Error('CLI 的交互输入通道不可用')
-    const line = run.adapter.formatInteractionResponse(response)
-    await new Promise<void>((resolve, reject) => {
-      const onError = (e: Error): void => {
-        stdin.off('error', onError)
-        reject(new Error(`写回 CLI 失败：${String(e?.message ?? e)}`, { cause: e }))
-      }
-      stdin.once('error', onError)
-      try {
-        stdin.write(line, (err?: Error | null) => {
-          stdin.off('error', onError)
-          if (err) reject(new Error(`写回 CLI 失败：${String(err.message ?? err)}`, { cause: err }))
-          else resolve()
-        })
-      } catch (e) {
-        stdin.off('error', onError)
-        reject(new Error(`写回 CLI 失败：${String((e as Error)?.message ?? e)}`, { cause: e }))
-      }
-    })
+    await run.host.respond(runId, response)
     if (run.finished || run.pending.get(id) !== pending) return
     run.pending.delete(id)
     this.emit({
@@ -765,7 +1001,7 @@ export class ExternalClientsService {
     }
   }
 
-  /** 为「在终端中打开」准备交互式 CLI 命令与工作目录 */
+  /** 为可选的「在终端中打开」准备交互式 CLI 命令与工作目录 */
   async interactiveInvocation(req: { platform: string; sessionId?: string; cwd?: string }): Promise<{ commandLine: string; cwd: string }> {
     const platform = req.platform
     const d = this.descriptor(platform)
@@ -793,7 +1029,11 @@ export class ExternalClientsService {
     this.disposed = true
     for (const run of [...this.runs.values()]) {
       run.cancelled = true
-      killChildTree(run.child)
+      run.finished = true
+    }
+    for (const platform of [...this.hosts.keys()]) this.disposeHost(platform)
+    for (const run of [...this.runs.values()]) {
+      run.host.close()
       run.finished = true
     }
     this.runs.clear()
