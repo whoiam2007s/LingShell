@@ -1,4 +1,5 @@
 // 外部会话时间线：用灵壳原生消息 / 思考 / 工具组件渲染，工具结果按 callId 合并回工具卡
+// 子代理内部过程不内联展开，统一放到标题栏右上角「子代理」下拉（与原生一致）
 import { FileText, Info } from 'lucide-react'
 import { tr, type ExternalTimelineItem } from '@lingshell/shared'
 import {
@@ -28,10 +29,12 @@ interface Row {
   item: ExternalTimelineItem
   result?: ExternalTimelineItem
   standaloneResult?: boolean
+  /** 子代理内部对话 / 工具调用，挂在这个 tool_call 卡片下 */
+  children?: Row[]
 }
 
 /** 把 tool_result 配对回对应 tool_call（优先 callId，旧数据无 callId 时按顺序 + 工具名兜底） */
-function pairRows(items: ExternalTimelineItem[]): Row[] {
+function pairRowsSingle(items: ExternalTimelineItem[]): Row[] {
   const rows: Row[] = []
   const byCallId = new Map<string, Row>()
   const unmatchedCalls: Row[] = []
@@ -84,13 +87,53 @@ function pairRows(items: ExternalTimelineItem[]): Row[] {
   return rows
 }
 
+/** 根级条目正常配对；带 parentId 的条目按父 callId 挂成子行（递归支持多层） */
+function pairRows(items: ExternalTimelineItem[]): Row[] {
+  const root = pairRowsSingle(items.filter((x) => !x.parentId))
+  const grouped = new Map<string, ExternalTimelineItem[]>()
+  for (const it of items) {
+    if (!it.parentId) continue
+    const arr = grouped.get(it.parentId)
+    if (arr) arr.push(it)
+    else grouped.set(it.parentId, [it])
+  }
+  const attached = new Set<string>()
+  const attach = (rows: Row[]) => {
+    const byCall = new Map<string, Row>()
+    for (const row of rows) {
+      if (row.item.kind === 'tool_call' && row.item.callId) byCall.set(row.item.callId, row)
+    }
+    for (const row of rows) {
+      const key = row.item.callId
+      if (!row.item.parentId && !key) continue
+      const childItems = key ? grouped.get(key) : undefined
+      if (!childItems?.length) continue
+      if (key) attached.add(key)
+      const childRows = pairRowsSingle(childItems)
+      row.children = [...(row.children ?? []), ...childRows]
+      attach(childRows)
+    }
+  }
+  attach(root)
+  for (const [parentId, childItems] of grouped) {
+    if (attached.has(parentId)) continue
+    root.push(...pairRowsSingle(childItems))
+  }
+  return root
+}
+
 function rowStatus(row: Row, live?: boolean): ConvItem['status'] {
   const it = row.item
   const res = row.result
   if (res?.status === 'failed' || it.status === 'failed') return 'failed'
+  if (res?.status === 'in_progress' || it.status === 'in_progress') return 'in_progress'
   if (res || it.output || it.status === 'completed') return 'completed'
-  if (it.status === 'in_progress') return 'in_progress'
   return live ? 'in_progress' : 'completed'
+}
+
+/** 后台子代理完成通知是 Claude 注入的 user 记录，不是用户发言，不应出现在对话时间线里 */
+function isTaskNotificationUser(item: ExternalTimelineItem): boolean {
+  return item.kind === 'user' && /^\s*<task-notification[\s>]/.test(item.text ?? '')
 }
 
 function renderRow(row: Row, live: boolean) {
@@ -138,7 +181,7 @@ function renderRow(row: Row, live: boolean) {
     )
   }
   if (it.kind === 'tool_call') {
-    const output = it.output ?? row.result?.output
+    const output = row.result?.output ?? it.output
     const name = toolDisplayName(it.name, it.callId, row.result?.name)
     const conv: ConvItem = {
       itemId: it.id,
@@ -158,6 +201,7 @@ function renderRow(row: Row, live: boolean) {
       </div>
     )
   }
+  if (it.kind === 'subagent') return null
   const Icon = it.kind === 'summary' ? FileText : Info
   return (
     <div key={it.id} data-timeline-kind={it.kind} className="mx-3 my-1 flex items-start gap-1.5 px-1 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">
@@ -175,6 +219,7 @@ export function ExternalTimeline({ items, cwd, live = false }: {
   const rows = pairRows(items)
   const blocks: ({ type: 'user'; row: Row } | { type: 'ai'; rows: Row[] } | { type: 'system'; row: Row })[] = []
   for (const row of rows) {
+    if (row.item.kind === 'subagent' || isTaskNotificationUser(row.item)) continue
     if (row.item.kind === 'user') {
       blocks.push({ type: 'user', row })
     } else if (row.item.kind === 'system' || row.item.kind === 'summary') {

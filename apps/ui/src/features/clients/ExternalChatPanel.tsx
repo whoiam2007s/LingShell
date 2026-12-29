@@ -2,19 +2,16 @@
 // 发送只经 external.send（不带模型 / 权限），模型与执行模式切换走直接控制入口，交互请求用卡片处理
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle, ArrowDown, Bot, Loader2, RefreshCw, X,
+  AlertTriangle, ArrowDown, Loader2, RefreshCw, Sparkles, X,
 } from 'lucide-react'
 import {
-  EXEC_MODES,
   bangCommand, capInput, planCompose, pasteLine, shellBlockText,
   hostRefText, sessionRefText, terminalRefText,
   tr,
-  type ExecMode,
   type ExternalControlState,
   type ExternalInteractionResponse,
   type ExternalPlatformId,
   type ExternalPlatformInfo,
-  type ExternalPermissionMapping,
   type ExternalSendAttachment,
   type ExternalSendRequest,
   type ExternalSessionDetail,
@@ -26,17 +23,19 @@ import { getActiveTerminal } from '../../lib/activeTerminal.js'
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog.js'
 import { PasteConfirmDialog } from '../../components/PasteConfirm.js'
 import {
-  Composer, InputActionsMenu, MessageItem, ModeChip, TemplatePicker, WorkDirPicker,
+  Composer, EmptyState, InputActionsMenu, MessageItem, SubagentBadgeView, TemplatePicker, WorkDirPicker,
   composeSkillPrompt, errMsg, useAtMenu, useAttachments,
-  type AtPick, type ModeChipOption, type SelectedSkill,
+  type AtPick, type SelectedSkill,
 } from '../chat/index.js'
 import { RunbookPicker } from '../runbooks/index.js'
 import type { SettingsTab } from '../settings/index.js'
-import { ExternalEffortMenu } from './ExternalEffortMenu.js'
 import { ExternalInteractionCard } from './ExternalInteractionCard.js'
-import { ExternalModelMenu } from './ExternalModelMenu.js'
+import { ExternalModeChip } from './ExternalModeChip.js'
+import { ExternalModelPicker } from './ExternalModelPicker.js'
 import { ExternalTimeline } from './ExternalTimeline.js'
-import { ExternalUsageMenu } from './ExternalUsageMenu.js'
+import { ExternalUsageModal } from './ExternalUsageModal.js'
+import { ExternalUsageStrip, useExternalUsage } from './ExternalUsageMenu.js'
+import { deriveExternalSubagents } from './externalSubagents.js'
 import { mergeExternalRunMeta, useExternalRuns, type ExternalRunView } from './runStore.js'
 
 const ACTIVE_STATUSES = new Set(['starting', 'running', 'waiting_interaction'])
@@ -45,40 +44,13 @@ function newDraftId(): string {
   return `draft_${Math.random().toString(36).slice(2, 10)}`
 }
 
-function baseName(p?: string): string {
-  if (!p) return ''
-  return p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
-}
-
 function toExternalAttachment(a: TurnAttachment): ExternalSendAttachment {
   if (a.kind === 'context') return { kind: 'context', ctx: a.ctx, name: a.name, text: a.text }
   if (a.kind === 'image') return { kind: 'image', name: a.name, mediaType: a.mediaType, data: a.data }
   return { kind: a.kind, path: a.path }
 }
 
-function ModeChipMeta(permissions: ExternalPermissionMapping[], info: ExternalPlatformInfo | undefined, disabledAll: boolean): Partial<Record<ExecMode, ModeChipOption>> {
-  const labels: Record<ExecMode, string> = {
-    preview: tr('预演'),
-    confirm: tr('逐条确认'),
-    auto: tr('确认一次'),
-    trust: tr('信任'),
-  }
-  const out: Partial<Record<ExecMode, ModeChipOption>> = {}
-  for (const mode of EXEC_MODES) {
-    const p = permissions.find((x) => x.mode === mode)
-    if (!p) {
-      out[mode] = { label: labels[mode], tip: tr('当前 CLI 不支持直接切换该执行模式'), disabled: true }
-      continue
-    }
-    const supported = p.supported && !!info?.capabilities.setPermissionMode
-    let tip = p.supported
-      ? tr('映射到 CLI 权限模式：{cli}', { cli: p.cliMode })
-      : tr('当前 CLI 不支持该模式：{reason}', { reason: p.reason ?? tr('版本不支持') })
-    if (p.needsRiskAck) tip += `\n${tr('切换到该模式前需要确认风险')}`
-    out[mode] = { label: labels[mode], tip, disabled: !supported || disabledAll }
-  }
-  return out
-}
+
 
 export function ExternalChatPanel({
   platform, info, active, sessionId, newChatSeq, defaultCwd,
@@ -214,6 +186,16 @@ export function ExternalChatPanel({
 
   const effectiveCwd = sessionId ? detail?.cwd : draftCwd
   const runs = useExternalRuns(platform)
+  const [usageOpen, setUsageOpen] = useState(false)
+  const usage = useExternalUsage({
+    platform,
+    sessionId: sessionId ?? undefined,
+    draftId,
+    cwd: effectiveCwd,
+    detailUsage: detail?.usage,
+    enabled: active && !!info,
+  })
+  useEffect(() => { setUsageOpen(false) }, [platform, sessionId, draftId])
 
   const matchesTarget = useCallback((r: ExternalRunView) => (
     r.targetKey === targetKey || (!!sessionId && r.sessionId === sessionId)
@@ -238,6 +220,12 @@ export function ExternalChatPanel({
     return undefined
   }, [runs, matchesTarget, sessionId, detail, detailFetchedAt])
 
+  const subagents = useMemo(() => {
+    const items = [...(detail?.items ?? []), ...(viewRun?.items ?? [])]
+    if (!items.length) return []
+    return deriveExternalSubagents(items, { live: !!viewRun && ACTIVE_STATUSES.has(viewRun.status) })
+  }, [detail?.items, viewRun])
+
   // 新对话运行完成后：绑定到 CLI 返回的新会话，并刷新会话列表
   const notifiedRuns = useRef(new Set<string>())
   useEffect(() => {
@@ -246,8 +234,7 @@ export function ExternalChatPanel({
     if (notifiedRuns.current.has(viewRun.runId)) return
     notifiedRuns.current.add(viewRun.runId)
     onSessionCreated(viewRun.sessionId)
-    void client.external.refresh(platform).then(() => onPlatformsChanged()).catch(() => onPlatformsChanged())
-  }, [sessionId, viewRun, onSessionCreated, onPlatformsChanged, platform])
+  }, [sessionId, viewRun, onSessionCreated])
 
   // 运行结束后稍等文件落盘再重新读取会话详情
   const endedRunId = viewRun?.endedAt ? viewRun.runId : ''
@@ -268,17 +255,17 @@ export function ExternalChatPanel({
     if (viewRun.userSkills?.length) setSelectedSkills((cur) => (cur.length ? cur : viewRun.userSkills || []))
   }, [sessionId, viewRun])
 
-  // 会话文件变化 / 切回页签时刷新当前详情
+  // 会话文件变化 / 切回页签时刷新当前详情；运行中的事件流已经实时展示，不必反复重读文件
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const off = client.on((ev) => {
       if (ev.type !== 'external:sessionsChanged' || ev.platform !== platform) return
-      if (!active || !sessionId) return
+      if (!active || !sessionId || activeRun) return
       if (timer) clearTimeout(timer)
       timer = setTimeout(() => { void loadDetail() }, 350)
     })
     return () => { off(); if (timer) clearTimeout(timer) }
-  }, [platform, active, sessionId, loadDetail])
+  }, [platform, active, sessionId, activeRun, loadDetail])
 
   const wasActiveRef = useRef(active)
   useEffect(() => {
@@ -292,7 +279,7 @@ export function ExternalChatPanel({
   const [controlBusy, setControlBusy] = useState<'model' | 'mode' | 'effort' | ''>('')
   const [pendingModel, setPendingModel] = useState<string>()
   const [pendingEffort, setPendingEffort] = useState<string>()
-  const [riskMode, setRiskMode] = useState<ExecMode | null>(null)
+  const [riskMode, setRiskMode] = useState<string | null>(null)
 
   const prevSessionRef = useRef<string | null>(sessionId)
   useEffect(() => {
@@ -403,15 +390,6 @@ export function ExternalChatPanel({
     void client.external.refresh(platform).then(() => onPlatformsChanged()).catch(() => {})
   }
 
-  const refreshModels = async () => {
-    try {
-      await client.external.refreshModels(platform)
-      onPlatformsChanged()
-    } catch (e) {
-      setPanelError(tr('刷新模型列表失败：{msg}', { msg: errMsg(e) }))
-    }
-  }
-
   const targetPayload = () => ({
     platform,
     ...(sessionId ? { sessionId } : { draftId }),
@@ -450,7 +428,7 @@ export function ExternalChatPanel({
     }
   }
 
-  const applyMode = async (mode: ExecMode, riskAck: boolean) => {
+  const applyMode = async (mode: string, riskAck: boolean) => {
     if (!info || controlBusy || activeRun) return
     const prev = control
     setControlBusy('mode'); setPanelError('')
@@ -468,11 +446,11 @@ export function ExternalChatPanel({
     }
   }
 
-  const pickMode = (mode: ExecMode) => {
+  const pickMode = (mode: string) => {
     if (!info || controlBusy || activeRun) return
-    const mapping = info.permissions.find((p) => p.mode === mode)
-    if (!mapping || !mapping.supported || !info.capabilities.setPermissionMode) return
-    if (mapping.needsRiskAck) { setRiskMode(mode); return }
+    const m = info.permissions.find((p) => p.id === mode)
+    if (!m || !m.supported || !info.capabilities.setPermissionMode) return
+    if (m.needsRiskAck) { setRiskMode(mode); return }
     void applyMode(mode, false)
   }
 
@@ -573,15 +551,15 @@ export function ExternalChatPanel({
   const busy = submitting || !!activeRun
   const showSend = !busy || !!input.trim() || selectedSkills.length > 0 || att.items.length > 0
   const noPreview = useMemo(() => ({ on: false, set: () => {} }), [])
-  const modeMeta = useMemo(() => ModeChipMeta(info?.permissions ?? [], info, !!activeRun || controlBusy === 'mode'), [info, activeRun, controlBusy])
-  const currentMode = control.permissionMode ?? 'confirm'
+  const permissionModes = info?.permissions ?? []
+  const defaultModeId = permissionModes.find((m) => m.isDefault)?.id ?? permissionModes[0]?.id ?? ''
+  const currentMode = control.permissionMode ?? defaultModeId
   const models = info?.models ?? []
   const showModel = !!info && info.modelsAvailable && models.length > 0
   const defaultModel = models.find((m) => m.isDefault) ?? models[0]
   const curModel = control.model ?? defaultModel?.id
   const curModelOption = models.find((m) => m.id === curModel) ?? defaultModel
   const effortOptions = curModelOption?.reasoningEfforts ?? []
-  const showEffort = !!info?.capabilities.setReasoningEffort && effortOptions.length > 0
   const curEffort = control.reasoningEffort ?? curModelOption?.defaultReasoningEffort
   const modelDisabledReason = info && !info.capabilities.setModel
     ? tr('当前 CLI 协议不支持直接切换模型')
@@ -669,22 +647,15 @@ export function ExternalChatPanel({
 
   return (
     <div data-external-chat={platform} className="flex h-full flex-col bg-[var(--color-bg-base)]">
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-4">
-        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[var(--color-accent-bg)] text-[var(--color-accent)]">
-          <Bot className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
-            <span data-external-title className="truncate text-[13px] font-semibold text-[var(--color-text-primary)]">{title}</span>
-            <span className="shrink-0 rounded bg-[var(--color-bg-raised)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-secondary)]">{info.label}</span>
-            {!!detail?.warnings && <span title={tr('{n} 行数据无法解析，已跳过', { n: detail.warnings })} className="shrink-0 text-[10px] text-[var(--color-warn)]">{tr('{n} 行异常', { n: detail.warnings })}</span>}
-            {detail?.large && <span title={tr('会话文件超过 50MB，已按需流式读取')} className="shrink-0 rounded bg-[var(--color-bg-raised)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-muted)]">{tr('大文件')}</span>}
-          </div>
-          <div className="truncate text-[10.5px] text-[var(--color-text-muted)]" title={effectiveCwd}>
-            {baseName(effectiveCwd) || tr('未选择工作目录')}{effectiveCwd ? ` · ${effectiveCwd}` : ''}
-            {detail?.model ? ` · ${detail.model}` : ''}
-          </div>
+      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b border-[var(--color-border-subtle)] bg-[var(--color-bg-panel)] px-2 pl-3">
+        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--color-text-primary)]">
+          <span data-external-title className="truncate" title={effectiveCwd ? `${title} · ${effectiveCwd}` : title}>{title}</span>
+          <span className="shrink-0 rounded bg-[var(--color-bg-raised)] px-1.5 py-0.5 text-[10px] font-normal text-[var(--color-text-secondary)]">{info.label}</span>
+          {!!detail?.warnings && <span title={tr('{n} 行数据无法解析，已跳过', { n: detail.warnings })} className="shrink-0 text-[10px] font-normal text-[var(--color-warn)]">{tr('{n} 行异常', { n: detail.warnings })}</span>}
+          {detail?.large && <span title={tr('会话文件超过 50MB，已按需流式读取')} className="shrink-0 rounded bg-[var(--color-bg-raised)] px-1.5 py-0.5 text-[10px] font-normal text-[var(--color-text-muted)]">{tr('大文件')}</span>}
         </div>
+        {!!subagents.length && <SubagentBadgeView list={subagents} />}
         {detail && (
           <button onClick={refreshDetail} disabled={detailLoading} title={tr('刷新会话内容')} data-external-refresh-detail
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-accent)] disabled:opacity-40">
@@ -725,20 +696,16 @@ export function ExternalChatPanel({
             <ExternalTimeline items={detail.items} cwd={detail.cwd ?? effectiveCwd} />
           )}
           {runBlock}
-          {!detailLoading && !hasVisibleContent && (
-            <div className="mx-auto mt-10 max-w-[520px] rounded-lg border border-dashed border-[var(--color-border-subtle)] px-5 py-6 text-center">
-              <Bot className="mx-auto mb-2 h-5 w-5 text-[var(--color-text-muted)]" />
-              <div className="text-[13px] font-medium text-[var(--color-text-primary)]">
-                {info.cli.found ? tr('和 {label} 开始新对话', { label: info.label }) : tr('浏览 {label} 会话', { label: info.label })}
-              </div>
-              <div className="mt-1.5 text-[11.5px] leading-relaxed text-[var(--color-text-muted)]">
-                {info.cli.found
-                  ? tr('直接读取 {label} 的本地会话，不会导入或改写源文件；发送时通过原生协议交给本机常驻 CLI，并复用灵壳的附件、@ 引用、Skill、模板/手册和 !命令。', { label: info.label })
-                  : tr('可从左侧列表选择已有会话查看详情；检测到 CLI 后即可在这里继续对话。')}
-              </div>
-            </div>
-          )}
         </div>
+        {!detailLoading && !hasVisibleContent && (
+          <div className="h-full">
+            <EmptyState onPick={(text) => {
+              if (!info.cli.found) return
+              setInput(capInput(text).value)
+              requestAnimationFrame(() => taRef.current?.focus())
+            }} />
+          </div>
+        )}
         {!atBottom && (
           <button onClick={toBottom} title={tr('回到底部')} data-external-to-bottom
             className="sticky bottom-2 ml-auto flex h-7 w-7 items-center justify-center rounded-full border border-[var(--color-border-default)] bg-[var(--color-bg-panel)] text-[var(--color-text-secondary)] shadow-lg hover:text-[var(--color-accent)]">
@@ -770,28 +737,43 @@ export function ExternalChatPanel({
           showSend={showSend}
           menus={menus}
           model={showModel ? (
-            <>
-              <ExternalModelMenu models={models} current={curModel} pending={pendingModel}
-                disabledReason={modelDisabledReason} onPick={(id) => { void pickModel(id) }} onRefresh={() => { void refreshModels() }} />
-              {showEffort && (
-                <ExternalEffortMenu efforts={effortOptions} current={curEffort} pending={pendingEffort}
-                  disabledReason={effortDisabledReason} onPick={(id) => { void pickEffort(id) }} />
-              )}
-            </>
+            <ExternalModelPicker
+              models={models}
+              current={curModel}
+              pending={pendingModel}
+              efforts={effortOptions}
+              currentEffort={curEffort}
+              pendingEffort={pendingEffort}
+              defaultEffort={curModelOption?.defaultReasoningEffort}
+              disabledReason={modelDisabledReason}
+              effortDisabledReason={effortDisabledReason}
+              onPick={(id) => { void pickModel(id) }}
+              onPickEffort={(id) => { void pickEffort(id) }}
+              onManage={() => onOpenSettings('clients')}
+              onViewUsage={() => setUsageOpen(true)}
+            />
           ) : null}
-          usage={<ExternalUsageMenu platform={platform} sessionId={sessionId ?? undefined} draftId={draftId}
-            cwd={effectiveCwd} detailUsage={detail?.usage} />}
-          mode={<ModeChip mode={currentMode} meta={modeMeta} onPick={pickMode} />}
+          usage={<ExternalUsageStrip usage={usage} onOpen={() => setUsageOpen(true)} />}
+          mode={permissionModes.length ? (
+            <ExternalModeChip
+              modes={permissionModes}
+              mode={currentMode}
+              disabled={!!activeRun || controlBusy === 'mode'}
+              canSwitch={!!info?.capabilities.setPermissionMode}
+              onPick={pickMode}
+            />
+          ) : null}
         />
       ) : null}
+
+      <ExternalUsageModal open={usageOpen} onClose={() => setUsageOpen(false)} platform={info} usage={usage} />
 
       <ConfirmDialog open={!!riskMode} title={tr('切换到高风险执行模式？')}
         message={(() => {
           if (!riskMode) return ''
-          const m = info.permissions.find((p) => p.mode === riskMode)
-          const label = riskMode === 'trust' ? tr('信任') : riskMode === 'auto' ? tr('确认一次') : riskMode === 'preview' ? tr('预演') : tr('逐条确认')
+          const m = info.permissions.find((p) => p.id === riskMode)
           return tr('切换到「{mode}」会通过 {label} 原生协议把权限模式设为 {cli}，可能放宽写文件或命令执行限制。确认继续吗？', {
-            mode: label, label: info.label, cli: m?.cliMode ?? '',
+            mode: m?.label ?? riskMode, label: info.label, cli: m?.label ?? riskMode,
           })
         })()}
         confirmText={tr('仍要切换')}

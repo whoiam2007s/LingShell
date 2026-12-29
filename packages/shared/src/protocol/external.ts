@@ -1,6 +1,5 @@
 // 外部客户端（Claude Code / Codex 等）的协议类型：平台能力、会话、时间线、控制与运行事件。
 // 只描述契约；具体读取与 CLI 调用在主进程 / @lingshell/external-clients 里实现。
-import type { ExecMode } from '../ai/execMode.js'
 import type { ContextAttachment, ImageMediaType } from '../ai/attachments.js'
 
 export type ExternalPlatformId = string
@@ -29,15 +28,17 @@ export interface ExternalModelOption {
   defaultReasoningEffort?: string
 }
 
-/** 四档执行模式与 CLi 原生权限模式的映射；supported=false 时界面禁用该项并展示原因 */
-export interface ExternalPermissionMapping {
-  mode: ExecMode
-  cliMode: string
+/** 客户端原生执行模式（Claude permission mode / Codex sandbox + approvalPolicy）；supported=false 时界面禁用该项并展示原因 */
+export interface ExternalPermissionMode {
+  id: string
+  label: string
+  description?: string
   supported: boolean
   reason?: string
-  /** 映射到越权档位（如 bypassPermissions / danger-full-access）时切换前需要风险确认 */
+  /** 切到越权模式（如 bypassPermissions / danger-full-access）前需要风险确认 */
   needsRiskAck?: boolean
-  /** Codex 等客户端需要同时指定审批策略与沙箱 */
+  isDefault?: boolean
+  /** Codex 原生双参数 */
   approvalPolicy?: string
   sandbox?: string
 }
@@ -54,8 +55,7 @@ export interface ExternalCapabilities {
 
 export interface ExternalControlState {
   model?: string
-  permissionMode?: ExecMode
-  cliPermissionMode?: string
+  permissionMode?: string
   /** 当前思考等级（Claude effortLevel / Codex reasoningEffort） */
   reasoningEffort?: string
 }
@@ -82,7 +82,7 @@ export interface ExternalPlatformInfo {
   modelsAvailable: boolean
   models: ExternalModelOption[]
   modelsError?: string
-  permissions: ExternalPermissionMapping[]
+  permissions: ExternalPermissionMode[]
   capabilities: ExternalCapabilities
   config: ExternalPlatformConfig
   control: ExternalControlState
@@ -99,6 +99,8 @@ export interface ExternalSessionSummary {
   model?: string
   resumable: boolean
   preview?: string
+  /** 已归档：只存灵壳本地状态，不修改客户端会话文件 */
+  archived?: boolean
 }
 
 export interface ExternalSessionQuery {
@@ -115,6 +117,7 @@ export type ExternalTimelineKind =
   | 'tool_result'
   | 'system'
   | 'summary'
+  | 'subagent'
 
 export interface ExternalTimelineItem {
   id: string
@@ -124,6 +127,8 @@ export interface ExternalTimelineItem {
   name?: string
   /** CLI 侧的调用 ID，用于把 tool_result 关联回 tool_call */
   callId?: string
+  /** 子代理内部的条目：指向父工具调用的 callId，界面折叠到对应子代理卡片里 */
+  parentId?: string
   input?: unknown
   output?: string
   status?: 'in_progress' | 'completed' | 'failed'
@@ -205,7 +210,7 @@ export interface ExternalPermissionRequest {
   sessionId?: string
   draftId?: string
   cwd?: string
-  mode: ExecMode
+  mode: string
   riskAck?: boolean
 }
 
@@ -266,6 +271,13 @@ export interface ExternalSessionUsage {
   contextMaxTokens?: number
   contextUsedPercent?: number
   contextRemainingTokens?: number
+  /** 最近一次请求的统计（用于输入框底部的 UsageStrip） */
+  lastInputTokens?: number
+  lastOutputTokens?: number
+  lastCacheReadTokens?: number
+  lastCacheWriteTokens?: number
+  lastThinkingTokens?: number
+  lastDurationMs?: number
   updatedAt?: number
 }
 
@@ -354,6 +366,7 @@ export type ExternalRunEvent =
       itemId: string
       kind: 'assistant' | 'thinking'
       text: string
+      parentId?: string
       at: number
     }
   | { type: 'item'; runId: string; item: ExternalTimelineItem; at: number }

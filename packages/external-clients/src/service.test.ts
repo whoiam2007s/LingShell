@@ -3,7 +3,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rm
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { AppEvent, ExternalRunEvent } from '@lingshell/shared'
+import type { AppEvent, ExternalRunEvent, ExternalTimelineItem } from '@lingshell/shared'
 import { ExternalClientsService } from './service.js'
 
 const FAKE_CLI = fileURLToPath(new URL('../fixtures/fake-cli.mjs', import.meta.url))
@@ -129,8 +129,11 @@ describe('ExternalClientsService', () => {
       })
       expect(p.models.map((m) => m.id)).toEqual(['fake-model-a', 'fake-model-b'])
       expect(p.modelsAvailable).toBe(true)
-      expect(p.permissions).toHaveLength(4)
     }
+    expect(claude.permissions).toHaveLength(6)
+    expect(codex.permissions).toHaveLength(9)
+    expect(claude.permissions.map((p) => p.id)).toContain('acceptEdits')
+    expect(codex.permissions.map((p) => p.id)).toContain('read-only / on-request')
     expect(claude.models[0].description).toBe('测试模型 A')
 
     const modelOk = await svc.setModel({ platform: 'claude', draftId: 'd1', cwd: tmp, model: 'fake-model-b' })
@@ -141,13 +144,14 @@ describe('ExternalClientsService', () => {
     expect(modelBad.ok).toBe(false)
     expect(modelBad.error).toBeTruthy()
 
-    const trustNoAck = await svc.setPermissionMode({ platform: 'claude', draftId: 'd1', cwd: tmp, mode: 'trust' })
+    const trustNoAck = await svc.setPermissionMode({ platform: 'claude', draftId: 'd1', cwd: tmp, mode: 'bypassPermissions' })
     expect(trustNoAck.ok).toBe(false)
-    expect(trustNoAck.state.permissionMode).not.toBe('trust')
+    expect(trustNoAck.state.permissionMode).not.toBe('bypassPermissions')
 
-    const trustAck = await svc.setPermissionMode({ platform: 'claude', draftId: 'd1', cwd: tmp, mode: 'trust', riskAck: true })
+    const trustAck = await svc.setPermissionMode({ platform: 'claude', draftId: 'd1', cwd: tmp, mode: 'bypassPermissions', riskAck: true })
     expect(trustAck.ok).toBe(true)
-    expect(trustAck.state).toMatchObject({ model: 'fake-model-b', permissionMode: 'trust', cliPermissionMode: 'bypassPermissions' })
+    expect(trustAck.state).toMatchObject({ model: 'fake-model-b', permissionMode: 'bypassPermissions' })
+    expect('cliPermissionMode' in trustAck.state).toBe(false)
 
     const controls = readJsonl(logFile).filter((e) => e.kind === 'control' && e.platform === 'claude')
     expect(controls.some((e) => e.key === 'model' && e.value === 'fake-model-b')).toBe(true)
@@ -208,6 +212,77 @@ describe('ExternalClientsService', () => {
     expect(argv).not.toContain('--permission-mode')
     expect(argv.join(' ')).not.toContain('fake-model-b')
     expect(argv.join(' ')).not.toContain('acceptEdits')
+  })
+
+  it('Claude 实时子代理：归一 spawn_subagent、转发子代理内部消息并汇总结果', async () => {
+    const { service: svc, events, logFile, tmp } = await setup({ FAKE_CLI_SESSION_ID: 'sess_fake_sub' })
+    await svc.platforms(true)
+    const sent = await svc.send({ platform: 'claude', draftId: 'draft-sub', cwd: tmp, text: '[subagent]' })
+    expect(await waitFor(() => runEvents(events).some((e) => e.type === 'completed' && e.runId === sent.runId))).toBe(true)
+
+    const items = runEvents(events)
+      .filter((e): e is Extract<ExternalRunEvent, { type: 'item' }> => e.type === 'item' && e.runId === sent.runId)
+      .map((e) => e.item)
+    const parent = items.filter((it) => it.id === 'claude:tool:toolu_sub_1').pop()
+    expect(parent).toMatchObject({
+      kind: 'tool_call',
+      name: 'spawn_subagent',
+      callId: 'toolu_sub_1',
+      input: { title: '检查目录', task: '统计目录大小', subagent_type: 'Explore' },
+      status: 'completed',
+    })
+    expect(JSON.parse(parent?.output ?? '{}')).toMatchObject({
+      subagentId: 'toolu_sub_1', status: 'done', summary: '目录共 12M', tokens: 100, toolUses: 1, elapsedMs: 1200,
+    })
+    const childText = items.find((it) => it.kind === 'assistant' && it.parentId === 'toolu_sub_1')
+    expect(childText?.text).toContain('子代理处理中')
+    const childTool = items.find((it) => it.kind === 'tool_call' && it.parentId === 'toolu_sub_1')
+    expect(childTool).toMatchObject({ name: 'Bash', callId: 'toolu_child_1' })
+    const childResult = items.find((it) => it.kind === 'tool_result' && it.parentId === 'toolu_sub_1')
+    expect(childResult).toMatchObject({ name: 'Bash', callId: 'toolu_child_1', output: '12M' })
+    const parentResult = items.find((it) => it.kind === 'tool_result' && it.callId === 'toolu_sub_1')
+    expect(parentResult).toMatchObject({ name: 'spawn_subagent' })
+    expect(JSON.parse(parentResult?.output ?? '{}')).toMatchObject({
+      subagentId: 'a1', status: 'done', summary: '子代理完成', toolUses: 1,
+    })
+    const deltas = runEvents(events)
+      .filter((e): e is Extract<ExternalRunEvent, { type: 'delta' }> => e.type === 'delta' && e.runId === sent.runId)
+    expect(deltas.some((d) => d.parentId === 'toolu_sub_1' && d.kind === 'assistant')).toBe(true)
+    const usageEv = events.find((e): e is Extract<AppEvent, { type: 'external:usageChanged' }> =>
+      e.type === 'external:usageChanged' && e.platform === 'claude')
+    expect(usageEv?.snapshot.session).toMatchObject({
+      lastInputTokens: 120, lastOutputTokens: 30,
+    })
+
+    const run = readJsonl(logFile).find((e) => e.kind === 'run' && e.platform === 'claude')!
+    expect(run.argv as string[]).toContain('--forward-subagent-text')
+  })
+
+  it('Claude 异步子代理：启动后先运行中，完成通知更新子代理结果且不产生用户消息', async () => {
+    const { service: svc, events, tmp } = await setup({ FAKE_CLI_SESSION_ID: 'sess_fake_sub_async' })
+    await svc.platforms(true)
+    const sent = await svc.send({ platform: 'claude', draftId: 'draft-sub-async', cwd: tmp, text: '[subagent-async]' })
+    expect(await waitFor(() => runEvents(events).some((e) => e.type === 'completed' && e.runId === sent.runId))).toBe(true)
+
+    const allItemEvents = runEvents(events)
+      .filter((e): e is Extract<ExternalRunEvent, { type: 'item' }> => e.type === 'item' && e.runId === sent.runId)
+      .map((e) => e.item)
+    expect(allItemEvents.some((it) => it.kind === 'user' && (it.text ?? '').includes('<task-notification>'))).toBe(false)
+    const launchResult = allItemEvents.find((it) => it.kind === 'tool_result' && it.callId === 'toolu_sub_async')
+    expect(launchResult?.status).toBe('in_progress')
+    expect(JSON.parse(launchResult?.output ?? '{}')).toMatchObject({ status: 'running', subagentId: 'agent_async' })
+
+    const latest = new Map<string, ExternalTimelineItem>()
+    for (const it of allItemEvents) latest.set(it.id, it)
+    const parent = [...latest.values()].find((it) => it.id === 'claude:tool:toolu_sub_async')
+    expect(parent).toMatchObject({ kind: 'tool_call', name: 'spawn_subagent', status: 'completed' })
+    expect(JSON.parse(parent?.output ?? '{}')).toMatchObject({
+      subagentId: 'agent_async', status: 'done', summary: '暂时无法联网获取天气。', elapsedMs: 2000, tokens: 200, toolUses: 3,
+    })
+    const finalResult = [...latest.values()].find((it) => it.kind === 'tool_result' && it.callId === 'toolu_sub_async')
+    expect(finalResult?.status).toBe('completed')
+    expect(JSON.parse(finalResult?.output ?? '{}')).toMatchObject({ status: 'done', elapsedMs: 2000 })
+    expect(allItemEvents.some((it) => it.kind === 'assistant' && it.parentId === 'toolu_sub_async')).toBe(true)
   })
 
   it('Claude 权限 / 提问 / 计划交互经真实 control_request 往返，失败与停止有明确事件', async () => {
@@ -306,9 +381,10 @@ describe('ExternalClientsService', () => {
     const modelSwitch = await svc.setModel({ platform: 'codex', draftId: 'cx-ctrl', cwd: tmp, model: 'fake-model-b' })
     expect(modelSwitch.ok).toBe(true)
     expect(modelSwitch.state.model).toBe('fake-model-b')
-    const modeSwitch = await svc.setPermissionMode({ platform: 'codex', draftId: 'cx-ctrl', cwd: tmp, mode: 'auto' })
+    const modeSwitch = await svc.setPermissionMode({ platform: 'codex', draftId: 'cx-ctrl', cwd: tmp, mode: 'workspace-write / on-request' })
     expect(modeSwitch.ok).toBe(true)
-    expect(modeSwitch.state).toMatchObject({ permissionMode: 'auto', cliPermissionMode: 'workspace-write / on-request' })
+    expect(modeSwitch.state).toMatchObject({ permissionMode: 'workspace-write / on-request' })
+    expect('cliPermissionMode' in modeSwitch.state).toBe(false)
     const controls = readJsonl(logFile).filter((e) => e.kind === 'control' && e.platform === 'codex')
     expect(controls.some((e) => e.key === 'model' && e.value === 'fake-model-b')).toBe(true)
     expect(controls.some((e) => e.key === 'permissionMode' && e.value === 'on-request/workspace-write')).toBe(true)
@@ -483,7 +559,7 @@ describe('ExternalClientsService', () => {
     expect(usage.quota?.credits).toMatchObject({ hasCredits: true, unlimited: false, balance: '12.50' })
     expect(usage.session).toMatchObject({
       totalTokens: 170,
-      inputTokens: 120,
+      inputTokens: 70,
       outputTokens: 50,
       cacheReadTokens: 40,
       cacheWriteTokens: 10,
@@ -506,6 +582,43 @@ describe('ExternalClientsService', () => {
     expect(u2.session?.totalTokens).toBe(170)
   })
 
+  it('外部会话可归档 / 取消归档并持久化；删除会删源文件并从列表移除', async () => {
+    const { service: svc, tmp, root } = await setup()
+    const list = await svc.listSessions('claude')
+    expect(list.length).toBeGreaterThan(0)
+    const target = list[0]
+    expect(target.archived).toBeUndefined()
+
+    await svc.setArchived('claude', [target.id], true)
+    expect((await svc.listSessions('claude')).find((s) => s.id === target.id)?.archived).toBe(true)
+    expect((await svc.refresh('claude')).find((s) => s.id === target.id)?.archived).toBe(true)
+
+    await svc.close()
+    service = undefined
+    const reopened = new ExternalClientsService({
+      rootDir: root,
+      configDir: join(root, 'config'),
+      homeDir: join(tmp, 'home'),
+    })
+    service = reopened
+    expect((await reopened.listSessions('claude')).find((s) => s.id === target.id)?.archived).toBe(true)
+
+    await reopened.renameSession('claude', target.id, '重命名后的会话')
+    expect((await reopened.listSessions('claude')).find((s) => s.id === target.id)?.title).toBe('重命名后的会话')
+    expect((await reopened.getSession('claude', target.id)).title).toBe('重命名后的会话')
+
+    await reopened.setArchived('claude', [target.id], false)
+    const unarchived = (await reopened.listSessions('claude')).find((s) => s.id === target.id)
+    expect(unarchived?.archived).toBeUndefined()
+    expect(unarchived?.title).toBe('重命名后的会话')
+
+    const sourcePath = target.sourcePath
+    expect(existsSync(sourcePath)).toBe(true)
+    await reopened.deleteSessions('claude', [target.id])
+    expect(existsSync(sourcePath)).toBe(false)
+    expect((await reopened.listSessions('claude')).some((s) => s.id === target.id)).toBe(false)
+  })
+
   it('CLI 协议握手失败时禁用直接控制并在界面信息里给出原因', async () => {
     const { service: svc, tmp } = await setup({ FAKE_CLI_NO_SET_MODEL: '1', FAKE_CLI_NO_PERMISSION: '1', FAKE_CLI_NO_MODELS: '1' })
     const info = (await svc.platforms(true)).find((p) => p.id === 'claude')!
@@ -517,7 +630,7 @@ describe('ExternalClientsService', () => {
     expect(info.permissions.every((p) => !p.supported && p.reason)).toBe(true)
     const r = await svc.setModel({ platform: 'claude', draftId: 'x', cwd: tmp, model: 'fake-model-a' })
     expect(r.ok).toBe(false)
-    const p = await svc.setPermissionMode({ platform: 'claude', draftId: 'x', cwd: tmp, mode: 'confirm' })
+    const p = await svc.setPermissionMode({ platform: 'claude', draftId: 'x', cwd: tmp, mode: 'default' })
     expect(p.ok).toBe(false)
     const e = await svc.setReasoningEffort({ platform: 'claude', draftId: 'x', cwd: tmp, effort: 'high' })
     expect(e.ok).toBe(false)

@@ -108,7 +108,7 @@ export class HttpTransport implements AppClient {
   configDiff: AppClient['configDiff'] = { read: ni }
   certs: AppClient['certs'] = { list: ni, save: ni, delete: ni, check: ni, setConfig: ni, discover: ni }
   external: AppClient['external'] = {
-    platforms: ni, diagnose: ni, listSessions: ni, getSession: ni, refresh: ni, refreshModels: ni,
+    platforms: ni, diagnose: ni, listSessions: ni, getSession: ni, refresh: ni, renameSession: ni, setArchived: ni, deleteSessions: ni, refreshModels: ni,
     saveConfig: ni, clearCache: ni, setModel: ni, setPermissionMode: ni, setReasoningEffort: ni,
     getUsage: ni, send: ni, cancel: ni, respondInteraction: ni, openInteractive: ni,
   }

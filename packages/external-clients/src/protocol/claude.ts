@@ -3,33 +3,74 @@
 import type { ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import type {
-  ExecMode,
   ExternalControlResult,
   ExternalControlState,
   ExternalInteraction,
   ExternalInteractionQuestion,
   ExternalInteractionResponse,
   ExternalModelOption,
-  ExternalPermissionMapping,
+  ExternalPermissionMode,
   ExternalQuotaInfo,
   ExternalQuotaWindow,
   ExternalSessionUsage,
   ExternalTimelineItem,
 } from '@lingshell/shared'
 import { killChildTree, spawnCli } from '../cliExec.js'
-import { asRecord, asString, parseJson, stringifyToolResult } from '../adapters/common.js'
+import {
+  asRecord,
+  asString,
+  claudeTaskUsage,
+  formatClaudeSubagentResult,
+  formatClaudeTaskNotificationResult,
+  isClaudeSubagentTool,
+  isClaudeTaskNotification,
+  normalizeClaudeSubagentInput,
+  parseClaudeTaskNotification,
+  parseJson,
+  stringifyToolResult,
+  type ClaudeTaskNotification,
+} from '../adapters/common.js'
 import type { CliProbeResult, HostOptions, LiveEvent, LiveHost, LiveTarget } from './types.js'
 
-export const CLAUDE_PERMISSIONS: ExternalPermissionMapping[] = [
-  { mode: 'preview', cliMode: 'plan', supported: true },
-  { mode: 'confirm', cliMode: 'default', supported: true },
-  { mode: 'auto', cliMode: 'acceptEdits', supported: true },
+export const CLAUDE_PERMISSIONS: ExternalPermissionMode[] = [
   {
-    mode: 'trust',
-    cliMode: 'bypassPermissions',
+    id: 'default',
+    label: 'default',
+    description: '每次调用前询问权限（手动确认）',
+    isDefault: true,
+    supported: true,
+  },
+  {
+    id: 'acceptEdits',
+    label: 'acceptEdits',
+    description: '自动接受文件编辑，其余操作仍按权限规则确认',
+    supported: true,
+  },
+  {
+    id: 'plan',
+    label: 'plan',
+    description: '规划模式：只做分析与只读操作，不执行修改',
+    supported: true,
+  },
+  {
+    id: 'bypassPermissions',
+    label: 'bypassPermissions',
+    description: '跳过全部权限确认（高风险）',
     supported: true,
     needsRiskAck: true,
     reason: '会跳过全部权限确认，CLI 可直接执行任意命令 / 删除文件',
+  },
+  {
+    id: 'auto',
+    label: 'auto',
+    description: '由 Claude 自动判断是否允许调用',
+    supported: true,
+  },
+  {
+    id: 'dontAsk',
+    label: 'dontAsk',
+    description: '不询问：未获授权的操作直接拒绝',
+    supported: true,
   },
 ]
 
@@ -302,20 +343,31 @@ function parseClaudeResultUsage(raw: unknown): ExternalSessionUsage | undefined 
       }
     }
   }
+  const lastUsage = asRecord(j.usage)
+  if (lastUsage) {
+    const input = numOf(lastUsage.input_tokens)
+    const output = numOf(lastUsage.output_tokens)
+    const cacheRead = numOf(lastUsage.cache_read_input_tokens)
+    const cacheWrite = numOf(lastUsage.cache_creation_input_tokens)
+    const details = asRecord(lastUsage.output_tokens_details)
+    const thinking = numOf(details?.thinking_tokens) ?? numOf(lastUsage.thinking_tokens)
+    if (input !== undefined) session.lastInputTokens = input
+    if (output !== undefined) session.lastOutputTokens = output
+    if (cacheRead !== undefined) session.lastCacheReadTokens = cacheRead
+    if (cacheWrite !== undefined) session.lastCacheWriteTokens = cacheWrite
+    if (thinking !== undefined) session.lastThinkingTokens = thinking
+  }
+  const duration = numOf(j.duration_ms) ?? numOf(j.durationMs)
+  if (duration !== undefined) session.lastDurationMs = duration
   if (!Object.keys(session).length) return undefined
   session.updatedAt = Date.now()
   return session
 }
 
-function normalizeMode(mode: string | undefined): string | undefined {
+/** CLI 早期把 default 报成 manual；统一成原生 mode id */
+function normalizeClaudeMode(mode: string | undefined): string | undefined {
   if (!mode) return undefined
   return mode === 'manual' ? 'default' : mode
-}
-
-function modeFromCli(cliMode: string | undefined, fallback: ExecMode): ExecMode {
-  const effective = normalizeMode(cliMode)
-  const hit = CLAUDE_PERMISSIONS.find((p) => p.cliMode === effective)
-  return hit?.mode ?? fallback
 }
 
 function parseClaudeQuestions(raw: unknown): ExternalInteractionQuestion[] {
@@ -384,7 +436,11 @@ interface ActiveRun {
   cancelled: boolean
   textSeen: boolean
   toolNames: Map<string, string>
-  streamMsgId?: string
+  subagentCalls: Set<string>
+  toolItems: Map<string, ExternalTimelineItem>
+  /** 子代理调用对应的 tool_result 条目（异步启动后收到完成通知时要同步更新） */
+  subagentResults: Map<string, ExternalTimelineItem>
+  streamMsgIds: Map<string, string>
   streamSeq: number
   resultSeq: number
 }
@@ -487,6 +543,7 @@ class ClaudeHost implements LiveHost {
       '--input-format', 'stream-json',
       '--permission-prompt-tool=stdio',
       '--include-partial-messages',
+      '--forward-subagent-text',
       '--allow-dangerously-skip-permissions',
     ]
     if (sess.sessionId) args.push('--resume', sess.sessionId)
@@ -521,11 +578,9 @@ class ClaudeHost implements LiveHost {
       sess.resolvedModels = parsed.resolved
       const curMode = asString(asRecord(res)?.current_permission_mode)
       if (curMode) {
-        const effective = normalizeMode(curMode) ?? curMode
         sess.control = {
           ...sess.control,
-          permissionMode: modeFromCli(effective, 'confirm'),
-          cliPermissionMode: effective,
+          permissionMode: normalizeClaudeMode(curMode) ?? curMode,
         }
       }
       this.emitControl(sess)
@@ -694,9 +749,7 @@ class ClaudeHost implements LiveHost {
         if (run && sid) run.emit({ type: 'meta', sessionId: sid, ...(cwd ? { cwd } : {}), ...(model ? { model } : {}) })
         const next: ExternalControlState = { ...sess.control }
         if (permissionMode) {
-          const effective = normalizeMode(permissionMode) ?? permissionMode
-          next.permissionMode = modeFromCli(effective, next.permissionMode ?? 'confirm')
-          next.cliPermissionMode = effective
+          next.permissionMode = normalizeClaudeMode(permissionMode) ?? permissionMode
         }
         if (model && !next.model) next.model = this.modelIdFor(sess, model) ?? model
         sess.control = next
@@ -704,53 +757,78 @@ class ClaudeHost implements LiveHost {
       } else if (sub === 'status') {
         const permissionMode = asString(j.permissionMode) ?? asString(j.permission_mode)
         if (permissionMode) {
-          const effective = normalizeMode(permissionMode) ?? permissionMode
           sess.control = {
             ...sess.control,
-            permissionMode: modeFromCli(effective, sess.control.permissionMode ?? 'confirm'),
-            cliPermissionMode: effective,
+            permissionMode: normalizeClaudeMode(permissionMode) ?? permissionMode,
           }
           this.emitControl(sess)
         }
+      } else if (sub === 'task_started' || sub === 'task_updated' || sub === 'task_notification') {
+        const run = sess.active
+        if (run && !run.cancelled) this.handleSubagentTaskEvent(run, sub, j)
       }
       return
     }
     const run = sess.active
     if (!run || run.cancelled) return
+    const parentId = asString(j.parent_tool_use_id) || undefined
     if (type === 'stream_event') {
-      this.handleStreamEvent(run, asRecord(j.event))
+      this.handleStreamEvent(run, asRecord(j.event), parentId)
       return
     }
     if (type === 'assistant') {
       const msg = asRecord(j.message)
-      const mid = asString(msg?.id) ?? run.streamMsgId ?? `m${run.streamSeq}`
+      const streamKey = parentId ?? ''
+      const mid = asString(msg?.id) ?? run.streamMsgIds.get(streamKey) ?? `m${run.streamSeq}`
+      const prefix = parentId ? `claude:sub:${parentId}:` : 'claude:'
       const content = msg?.content
       if (Array.isArray(content)) {
         content.forEach((raw, i) => {
           const blk = asRecord(raw)
           if (!blk) return
-          const itemId = `claude:${mid}:${i}`
+          const itemId = `${prefix}${mid}:${i}`
           if (blk.type === 'text' && typeof blk.text === 'string' && blk.text.trim()) {
-            run.textSeen = true
-            run.emit({ type: 'item', runId: run.runId, item: { id: itemId, kind: 'assistant', text: blk.text } })
-          } else if (blk.type === 'thinking' && typeof blk.thinking === 'string' && blk.thinking.trim()) {
-            run.emit({ type: 'item', runId: run.runId, item: { id: itemId, kind: 'thinking', text: blk.thinking } })
-          } else if (blk.type === 'tool_use') {
-            const callId = asString(blk.id) ?? itemId
-            const name = asString(blk.name)
-            if (name) run.toolNames.set(callId, name)
+            if (!parentId) run.textSeen = true
             run.emit({
               type: 'item',
               runId: run.runId,
               item: {
-                id: `claude:tool:${callId}`,
-                kind: 'tool_call',
-                ...(name ? { name } : {}),
-                callId,
-                input: blk.input,
-                status: 'in_progress',
+                id: itemId,
+                kind: 'assistant',
+                text: blk.text,
+                ...(parentId ? { parentId } : {}),
               },
             })
+          } else if (blk.type === 'thinking' && typeof blk.thinking === 'string' && blk.thinking.trim()) {
+            run.emit({
+              type: 'item',
+              runId: run.runId,
+              item: {
+                id: itemId,
+                kind: 'thinking',
+                text: blk.thinking,
+                ...(parentId ? { parentId } : {}),
+              },
+            })
+          } else if (blk.type === 'tool_use') {
+            const callId = asString(blk.id) ?? itemId
+            const rawName = asString(blk.name)
+            if (rawName) run.toolNames.set(callId, rawName)
+            const subagent = isClaudeSubagentTool(rawName)
+            if (subagent) run.subagentCalls.add(callId)
+            const name = subagent ? 'spawn_subagent' : rawName
+            const input = subagent ? normalizeClaudeSubagentInput(blk.input) : blk.input
+            const item: ExternalTimelineItem = {
+              id: `claude:tool:${callId}`,
+              kind: 'tool_call',
+              ...(name ? { name } : {}),
+              callId,
+              input,
+              status: 'in_progress',
+              ...(parentId ? { parentId } : {}),
+            }
+            run.toolItems.set(item.id, item)
+            run.emit({ type: 'item', runId: run.runId, item })
           }
         })
       }
@@ -759,21 +837,48 @@ class ClaudeHost implements LiveHost {
     if (type === 'user') {
       const msg = asRecord(j.message)
       const content = msg?.content ?? j.content
+      const notificationText = typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content.map((raw) => {
+              const blk = asRecord(raw)
+              return blk?.type === 'text' && typeof blk.text === 'string' ? blk.text : ''
+            }).filter(Boolean).join('\n')
+          : ''
+      if (notificationText && isClaudeTaskNotification(j, notificationText)) {
+        this.applyClaudeTaskNotification(run, parseClaudeTaskNotification(notificationText))
+        return
+      }
       if (!Array.isArray(content)) return
       for (const raw of content) {
         const blk = asRecord(raw)
         if (!blk || blk.type !== 'tool_result') continue
         const callId = asString(blk.tool_use_id)
-        const name = callId ? run.toolNames.get(callId) : undefined
+        const rawName = callId ? run.toolNames.get(callId) : undefined
+        const subagent = !!callId && run.subagentCalls.has(callId)
+        const name = subagent ? 'spawn_subagent' : rawName
+        const toolUseResult = j.tool_use_result ?? j.toolUseResult
+        const rawStatus = asString(asRecord(toolUseResult)?.status)
+        const asyncLaunch = subagent && (rawStatus === 'async_launched' || asRecord(toolUseResult)?.isAsync === true)
+        const output = subagent
+          ? formatClaudeSubagentResult({
+              toolUseResult,
+              content: blk.content ?? blk.output,
+              isError: blk.is_error === true,
+              callId,
+            })
+          : stringifyToolResult(blk.content ?? blk.output)
         const item: ExternalTimelineItem = {
           id: `claude:result:${++run.resultSeq}`,
           kind: 'tool_result',
           ...(name ? { name } : {}),
           ...(callId ? { callId } : {}),
-          output: stringifyToolResult(blk.content ?? blk.output),
-          status: blk.is_error === true ? 'failed' : 'completed',
+          ...(parentId ? { parentId } : {}),
+          output,
+          status: blk.is_error === true ? 'failed' : asyncLaunch ? 'in_progress' : 'completed',
         }
         run.emit({ type: 'item', runId: run.runId, item })
+        if (subagent && callId) run.subagentResults.set(callId, item)
       }
       return
     }
@@ -803,26 +908,95 @@ class ClaudeHost implements LiveHost {
     }
   }
 
-  private handleStreamEvent(run: ActiveRun, event: Record<string, unknown> | undefined): void {
+  private handleSubagentTaskEvent(run: ActiveRun, sub: string, j: Record<string, unknown>): void {
+    const callId = asString(j.tool_use_id)
+    if (!callId) return
+    const itemId = `claude:tool:${callId}`
+    const existing = run.toolItems.get(itemId)
+    if (sub === 'task_started') {
+      if (existing) return
+      const description = asString(j.description)
+      const subagentType = asString(j.subagent_type)
+      const prompt = asString(j.prompt)
+      const item: ExternalTimelineItem = {
+        id: itemId,
+        kind: 'tool_call',
+        name: 'spawn_subagent',
+        callId,
+        input: normalizeClaudeSubagentInput({ description, prompt, subagent_type: subagentType }),
+        status: 'in_progress',
+      }
+      run.toolItems.set(itemId, item)
+      run.emit({ type: 'item', runId: run.runId, item })
+      return
+    }
+    if (sub !== 'task_notification') return
+    const usage = claudeTaskUsage(j.usage)
+    const summary = asString(j.summary)
+    const result = asString(j.result)
+    const agentId = asString(j.agent_id) ?? asString(j.agentId)
+    this.applyClaudeTaskNotification(run, {
+      ...(agentId ? { taskId: agentId } : {}),
+      toolUseId: callId,
+      ...(asString(j.status) ? { status: asString(j.status) } : {}),
+      ...(summary ? { summary } : {}),
+      ...(result ? { result } : {}),
+      usage,
+    })
+  }
+
+  private applyClaudeTaskNotification(run: ActiveRun, n: ClaudeTaskNotification): void {
+    const callId = n.toolUseId
+    if (!callId) return
+    const failed = n.status === 'failed' || n.status === 'error' || n.status === 'errored'
+    const status = failed ? 'failed' as const : 'completed' as const
+    const output = formatClaudeTaskNotificationResult(n, callId)
+    const itemId = `claude:tool:${callId}`
+    const existing = run.toolItems.get(itemId)
+    const item: ExternalTimelineItem = {
+      ...(existing ?? {
+        id: itemId,
+        kind: 'tool_call' as const,
+        name: 'spawn_subagent',
+        callId,
+        input: { title: n.summary ?? 'Agent', task: '' },
+        status: 'in_progress' as const,
+      }),
+      output,
+      status,
+    }
+    run.toolItems.set(itemId, item)
+    run.emit({ type: 'item', runId: run.runId, item })
+    const resultItem = run.subagentResults.get(callId)
+    if (resultItem) {
+      const next = { ...resultItem, output, status }
+      run.subagentResults.set(callId, next)
+      run.emit({ type: 'item', runId: run.runId, item: next })
+    }
+  }
+
+  private handleStreamEvent(run: ActiveRun, event: Record<string, unknown> | undefined, parentId?: string): void {
     if (!event) return
     const et = asString(event.type)
+    const streamKey = parentId ?? ''
     if (et === 'message_start') {
       const msg = asRecord(event.message)
       const mid = asString(msg?.id)
-      if (mid) run.streamMsgId = mid
+      if (mid) run.streamMsgIds.set(streamKey, mid)
       return
     }
     if (et === 'content_block_delta') {
       const delta = asRecord(event.delta)
       const text = asString(delta?.text) ?? asString(delta?.thinking)
       if (!delta || !text) return
-      const mid = run.streamMsgId ?? `m${run.streamSeq}`
-      const itemId = `claude:${mid}:${idOf(event.index) ?? '0'}`
+      const mid = run.streamMsgIds.get(streamKey) ?? `m${run.streamSeq}`
+      const prefix = parentId ? `claude:sub:${parentId}:` : 'claude:'
+      const itemId = `${prefix}${mid}:${idOf(event.index) ?? '0'}`
       if (delta.type === 'thinking_delta') {
-        run.emit({ type: 'delta', runId: run.runId, itemId, kind: 'thinking', text })
+        run.emit({ type: 'delta', runId: run.runId, itemId, kind: 'thinking', text, ...(parentId ? { parentId } : {}) })
       } else if (delta.type === 'text_delta') {
-        run.textSeen = true
-        run.emit({ type: 'delta', runId: run.runId, itemId, kind: 'assistant', text })
+        if (!parentId) run.textSeen = true
+        run.emit({ type: 'delta', runId: run.runId, itemId, kind: 'assistant', text, ...(parentId ? { parentId } : {}) })
       }
     }
   }
@@ -1058,20 +1232,17 @@ class ClaudeHost implements LiveHost {
 
   async setPermissionMode(
     target: LiveTarget,
-    mode: ExecMode,
-    mapping: ExternalPermissionMapping,
+    mode: string,
+    mapping: ExternalPermissionMode,
   ): Promise<ExternalControlResult> {
     const sess = this.ensureSession(target)
     try {
       if (!mapping.supported) return { ok: false, state: sess.control, error: mapping.reason ?? '当前模式不支持' }
+      const native = normalizeClaudeMode(mode) ?? mode
       await this.ensureStarted(sess)
-      const res = await this.controlRequest(sess, { subtype: 'set_permission_mode', mode: mapping.cliMode })
-      const effective = normalizeMode(asString(asRecord(res)?.mode) ?? mapping.cliMode) ?? mapping.cliMode
-      sess.control = {
-        ...sess.control,
-        permissionMode: modeFromCli(effective, mode),
-        cliPermissionMode: effective,
-      }
+      const res = await this.controlRequest(sess, { subtype: 'set_permission_mode', mode: native })
+      const effective = normalizeClaudeMode(asString(asRecord(res)?.mode) ?? native) ?? native
+      sess.control = { ...sess.control, permissionMode: effective }
       this.emitControl(sess)
       return { ok: true, state: sess.control }
     } catch (e) {
@@ -1142,6 +1313,10 @@ class ClaudeHost implements LiveHost {
       cancelled: false,
       textSeen: false,
       toolNames: new Map(),
+      subagentCalls: new Set(),
+      toolItems: new Map(),
+      subagentResults: new Map(),
+      streamMsgIds: new Map(),
       streamSeq: 0,
       resultSeq: 0,
     }

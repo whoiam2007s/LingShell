@@ -157,6 +157,7 @@ docker.openTerminal → docker:openTerminal
 docker.stats → docker:stats
 external.cancel → external:cancel
 external.clearCache → external:clearCache
+external.deleteSessions → external:deleteSessions
 external.diagnose → external:diagnose
 external.getSession → external:getSession
 external.getUsage → external:getUsage
@@ -165,9 +166,11 @@ external.openInteractive → external:openInteractive
 external.platforms → external:platforms
 external.refresh → external:refresh
 external.refreshModels → external:refreshModels
+external.renameSession → external:renameSession
 external.respondInteraction → external:respondInteraction
 external.saveConfig → external:saveConfig
 external.send → external:send
+external.setArchived → external:setArchived
 external.setModel → external:setModel
 external.setPermissionMode → external:setPermissionMode
 external.setReasoningEffort → external:setReasoningEffort

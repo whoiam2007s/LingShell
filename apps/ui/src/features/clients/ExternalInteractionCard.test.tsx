@@ -41,9 +41,9 @@ describe('ExternalInteractionCard', () => {
     const { container } = render(
       <ExternalInteractionCard interaction={base({ kind: 'question', title: '需要回答', options: undefined })} onRespond={onRespond} />,
     )
-    const textarea = container.querySelector('[data-interaction-text]') as HTMLTextAreaElement | null
-    expect(textarea).not.toBeNull()
-    fireEvent.change(textarea!, { target: { value: '补充回答' } })
+    const input = container.querySelector('[data-interaction-kind="question"] [data-ask-other]') as HTMLInputElement | null
+    expect(input).not.toBeNull()
+    fireEvent.change(input!, { target: { value: '补充回答' } })
     fireEvent.click(container.querySelector('[data-interaction-submit]')!)
     await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1))
     expect(onRespond.mock.calls[0][0]).toMatchObject({ answers: ['补充回答'], text: '补充回答' })
@@ -82,8 +82,8 @@ describe('ExternalInteractionCard', () => {
         onRespond={onRespond}
       />,
     )
-    fireEvent.click(container.querySelector('[data-interaction-q-option="env:staging"]')!)
-    fireEvent.change(container.querySelector('[data-interaction-q-text="note"]')!, { target: { value: '先发测试环境' } })
+    fireEvent.click(container.querySelector('[data-interaction-question="env"] [role="radio"]')!)
+    fireEvent.change(container.querySelector('[data-interaction-question="note"] [data-ask-other]')!, { target: { value: '先发测试环境' } })
     fireEvent.click(container.querySelector('[data-interaction-submit]')!)
     await waitFor(() => expect(onRespond).toHaveBeenCalledTimes(1))
     expect(onRespond.mock.calls[0][0]).toMatchObject({

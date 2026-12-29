@@ -9,6 +9,7 @@ import type {
 } from '@lingshell/shared'
 import { client } from '../../client/index.js'
 import type { SelectedSkill } from '../chat/index.js'
+import type { RunState } from '../../lib/sessionStates.js'
 
 export interface LiveInteraction extends ExternalInteraction {
   resolved?: boolean
@@ -95,10 +96,12 @@ export function applyRunEventToView(prev: ExternalRunView | undefined, ev: Exter
   }
   if (ev.type === 'delta') {
     const prevItem = base.items.find((x) => x.id === ev.itemId)
+    const parentId = ev.parentId ?? prevItem?.parentId
     const item: ExternalTimelineItem = {
       id: ev.itemId,
       kind: ev.kind,
       text: `${prevItem?.text ?? ''}${ev.text}`,
+      ...(parentId ? { parentId } : {}),
     }
     return { ...base, items: upsertItem(base, item) }
   }
@@ -218,4 +221,25 @@ export function useExternalRuns(platform?: ExternalPlatformId): ExternalRunView[
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
   const list = Object.values(snap).filter((r) => !platform || r.platform === platform)
   return list.sort((a, b) => b.startedAt - a.startedAt)
+}
+
+function runStateOfStatus(status: ExternalRunStatus): RunState | undefined {
+  if (status === 'starting' || status === 'running') return 'running'
+  if (status === 'waiting_interaction') return 'awaiting'
+  if (status === 'failed') return 'failed'
+  return undefined
+}
+
+/** 每个会话取最新一次运行，按原生会话状态口径给左下角列表画状态点 */
+export function useExternalRunStates(platform?: ExternalPlatformId): (sessionId: string) => RunState | undefined {
+  const runs = useExternalRuns(platform)
+  const latest = new Map<string, ExternalRunView>()
+  for (const run of runs) {
+    const sid = run.sessionId ?? (run.targetKey?.startsWith('s:') ? run.targetKey.slice(2) : undefined)
+    if (sid && !latest.has(sid)) latest.set(sid, run)
+  }
+  return (sessionId) => {
+    const run = latest.get(sessionId)
+    return run ? runStateOfStatus(run.status) : undefined
+  }
 }

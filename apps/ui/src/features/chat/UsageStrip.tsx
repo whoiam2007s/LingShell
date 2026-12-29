@@ -20,6 +20,8 @@ export interface UsageStripProps {
   compacting?: boolean
   note?: 'ok' | 'fail'
   onCompact?: () => void
+  /** 没有原生压缩能力时（外部 CLI），点圆环可以改为查看用量详情 */
+  onCtxClick?: () => void
 }
 
 /** 大数字按 G / M / K 折算，不做成清一色 K */
@@ -35,7 +37,7 @@ const rate = (n: number) => (n >= 100 ? String(Math.round(n)) : n.toFixed(1))
  * 输入框底部的性能指标，只放数字与单位：`94.1 tok/s · 92.5% · 12.3K · ◔20%`。
  * 每一项的含义放各自 tooltip；圆环是唯一可点的（压缩上下文，会先弹确认）。
  */
-export function UsageStrip({ tokPerSec, stats, totals, costText, cacheRate, ctxTokens, window: win, compactAt, pct, compacting, note, onCompact }: UsageStripProps) {
+export function UsageStrip({ tokPerSec, stats, totals, costText, cacheRate, ctxTokens, window: win, compactAt, pct, compacting, note, onCompact, onCtxClick }: UsageStripProps) {
   // 缓存命中只按「上一次调用」算：没有调用记录就是 --，不拿会话累计冒充
   const hitRate = stats && cacheRate !== undefined ? (cacheRate * 100).toFixed(1) : undefined
   const totalTokens = totals ? totals.input + totals.cacheRead + totals.output : undefined
@@ -59,7 +61,7 @@ export function UsageStrip({ tokPerSec, stats, totals, costText, cacheRate, ctxT
   )
   const tipTotal = totals
     ? line(
-      tr('请求：{n} 次', { n: totals.requests }),
+      totals.requests ? tr('请求：{n} 次', { n: totals.requests }) : undefined,
       tr('输入：{n}', { n: fmtCount(totals.input + totals.cacheRead) }),
       tr('缓存命中：{n}', { n: fmtCount(totals.cacheRead) }),
       tr('未命中：{n}', { n: fmtCount(totals.input) }),
@@ -72,8 +74,10 @@ export function UsageStrip({ tokPerSec, stats, totals, costText, cacheRate, ctxT
     ? [
       win ? tr('上下文：{used} / {window}（{pct}%）', { used: fmtCount(ctxTokens ?? 0), window: fmtCount(win), pct }) : tr('上下文：{used}（未设上限）', { used: fmtCount(ctxTokens ?? 0) }),
       compactAt ? tr('自动压缩阈值：{at}（{pct}%）', { at: fmtCount(compactAt), pct: win ? Math.round((compactAt / win) * 100) : 0 }) : '',
+      !onCompact && onCtxClick ? tr('点击查看用量') : '',
     ].filter(Boolean).join('\n')
     : ''
+  const onCtx = onCompact ?? onCtxClick
 
   return (
     <div className="flex shrink-0 items-center gap-1.5 text-[11px] tabular-nums text-[var(--color-text-muted)]" data-usage-strip>
@@ -84,7 +88,7 @@ export function UsageStrip({ tokPerSec, stats, totals, costText, cacheRate, ctxT
       <span data-usage-total title={tipTotal} className="hidden md:inline">{totalTokens !== undefined ? fmtCount(totalTokens) : '--'}</span>
       {pct !== undefined && <span className="text-[var(--color-border-default)]">·</span>}
       {pct !== undefined && (
-        <button type="button" data-ctx-ring onClick={onCompact} disabled={compacting}
+        <button type="button" data-ctx-ring onClick={onCtx} disabled={compacting || !onCtx}
           title={tipCtx} aria-label={tipCtx}
           className="flex items-center gap-1 rounded px-0.5 transition-colors hover:text-[var(--color-text-secondary)] disabled:opacity-60">
           <svg viewBox="0 0 16 16" className="h-3.5 w-3.5 -rotate-90" aria-hidden>

@@ -106,6 +106,7 @@ function AppShell() {
   }, [source])
   const [externalSelected, setExternalSelected] = useState<Record<string, string | null>>({})
   const [externalNewSeq, setExternalNewSeq] = useState<Record<string, number>>({})
+  const [externalNewCwd, setExternalNewCwd] = useState<Record<string, string | undefined>>({})
   const [sessions, setSessions] = useState<SessionMeta[]>([])
   // 项目：会话归组 + 共享记忆（项目只是管理单元，会话各自的工作目录独立）。
   // activeProjectId 只决定「新建会话默认落在哪个项目」，会话切换时跟着当前会话走。
@@ -707,7 +708,7 @@ function AppShell() {
                 active={source === p.id}
                 sessionId={externalSelected[p.id] ?? null}
                 newChatSeq={externalNewSeq[p.id] ?? 0}
-                defaultCwd={activeWorkDir}
+                defaultCwd={externalNewCwd[p.id] ?? activeWorkDir}
                 onSessionCreated={(sid) => setExternalSelected((m) => ({ ...m, [p.id]: sid }))}
                 onPlatformsChanged={() => { void loadPlatforms() }}
                 onOpenSettings={(tab) => openSettingsAt(tab ?? 'clients')}
@@ -754,8 +755,12 @@ function AppShell() {
                             platform={p.id}
                             info={p}
                             activeId={externalSelected[p.id] ?? null}
-                            onOpenSession={(s) => setExternalSelected((m) => ({ ...m, [p.id]: s.id }))}
-                            onNewChat={() => {
+                            onOpenSession={(s) => {
+                              setExternalNewCwd((m) => { if (!(p.id in m)) return m; const n = { ...m }; delete n[p.id]; return n })
+                              setExternalSelected((m) => ({ ...m, [p.id]: s.id }))
+                            }}
+                            onNewChat={(cwd) => {
+                              setExternalNewCwd((m) => ({ ...m, [p.id]: cwd }))
                               setExternalSelected((m) => ({ ...m, [p.id]: null }))
                               setExternalNewSeq((m) => ({ ...m, [p.id]: (m[p.id] ?? 0) + 1 }))
                             }}

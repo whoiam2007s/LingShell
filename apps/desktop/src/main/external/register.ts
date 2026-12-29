@@ -181,6 +181,16 @@ export function registerExternalIpc(
       throw new Error(tr('当前会话已在终端中打开，请先在终端中操作'))
     }
   }
+  const parseSessionIds = (v: unknown): string[] => {
+    if (!Array.isArray(v) || v.length === 0 || v.length > 500) throw new Error(tr('非法的请求'))
+    const out: string[] = []
+    for (const item of v) {
+      if (typeof item !== 'string' || !item.trim()) throw new Error(tr('非法的会话 id'))
+      const id = item.trim()
+      if (!out.includes(id)) out.push(id)
+    }
+    return out
+  }
 
   ipcMain.handle('external:platforms', (_e, force) => service.platforms(force === true))
 
@@ -205,6 +215,27 @@ export function registerExternalIpc(
     service.getSession(str(platform, tr('arg|平台')), str(id, tr('arg|会话'))))
 
   ipcMain.handle('external:refresh', (_e, platform) => service.refresh(str(platform, tr('arg|平台'))))
+
+  ipcMain.handle('external:renameSession', async (_e, platform, id, title) => {
+    const p = str(platform, tr('arg|平台'))
+    const sid = str(id, tr('arg|会话'))
+    if (typeof title !== 'string' || !title.trim() || title.trim().length > 200) throw new Error(tr('非法的请求'))
+    await service.renameSession(p, sid, title.trim())
+  })
+
+  ipcMain.handle('external:setArchived', async (_e, platform, ids, archived) => {
+    const p = str(platform, tr('arg|平台'))
+    await service.setArchived(p, parseSessionIds(ids), archived === true)
+  })
+
+  ipcMain.handle('external:deleteSessions', async (_e, platform, ids) => {
+    const p = str(platform, tr('arg|平台'))
+    const list = parseSessionIds(ids)
+    for (const id of list) {
+      if (liveLink(p, id)) throw new Error(tr('当前会话已在终端中打开，请先在终端中操作'))
+    }
+    await service.deleteSessions(p, list)
+  })
 
   ipcMain.handle('external:refreshModels', (_e, platform) => service.refreshModels(str(platform, tr('arg|平台'))))
 

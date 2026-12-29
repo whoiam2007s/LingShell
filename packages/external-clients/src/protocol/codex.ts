@@ -3,14 +3,13 @@
 import type { ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import type {
-  ExecMode,
   ExternalControlResult,
   ExternalControlState,
   ExternalInteraction,
   ExternalInteractionQuestion,
   ExternalInteractionResponse,
   ExternalModelOption,
-  ExternalPermissionMapping,
+  ExternalPermissionMode,
   ExternalQuotaCredits,
   ExternalQuotaInfo,
   ExternalQuotaWindow,
@@ -21,38 +20,32 @@ import { killChildTree, spawnCli } from '../cliExec.js'
 import { asRecord, asString, parseJson, stringifyToolResult, textOfContent } from '../adapters/common.js'
 import type { CliProbeResult, HostOptions, LiveEvent, LiveHost, LiveTarget } from './types.js'
 
-export const CODEX_PERMISSIONS: ExternalPermissionMapping[] = [
-  {
-    mode: 'preview',
-    cliMode: 'read-only / never',
-    sandbox: 'read-only',
-    approvalPolicy: 'never',
+const CODEX_SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'] as const
+const CODEX_APPROVALS = ['untrusted', 'on-request', 'never'] as const
+
+function codexModeId(sandbox: string, approvalPolicy: string): string {
+  return `${sandbox} / ${approvalPolicy}`
+}
+
+/** Codex 原生沙箱 × 审批策略组合，直接使用原生字段值，不做二次映射 */
+export const CODEX_PERMISSIONS: ExternalPermissionMode[] = CODEX_SANDBOXES.flatMap((sandbox) =>
+  CODEX_APPROVALS.map((approvalPolicy) => ({
+    id: codexModeId(sandbox, approvalPolicy),
+    label: codexModeId(sandbox, approvalPolicy),
+    sandbox,
+    approvalPolicy,
     supported: true,
-  },
-  {
-    mode: 'confirm',
-    cliMode: 'read-only / untrusted',
-    sandbox: 'read-only',
-    approvalPolicy: 'untrusted',
-    supported: true,
-  },
-  {
-    mode: 'auto',
-    cliMode: 'workspace-write / on-request',
-    sandbox: 'workspace-write',
-    approvalPolicy: 'on-request',
-    supported: true,
-  },
-  {
-    mode: 'trust',
-    cliMode: 'danger-full-access / never',
-    sandbox: 'danger-full-access',
-    approvalPolicy: 'never',
-    supported: true,
-    needsRiskAck: true,
-    reason: '会关闭沙箱与确认，CLI 可直接读写任意目录并执行任意命令',
-  },
-]
+    ...(sandbox === 'read-only' && approvalPolicy === 'untrusted' ? { isDefault: true } : {}),
+    ...(sandbox === 'danger-full-access' || approvalPolicy === 'never'
+      ? {
+          needsRiskAck: true,
+          reason: sandbox === 'danger-full-access'
+            ? '会关闭沙箱，CLI 可直接读写任意目录并执行任意命令'
+            : '审批策略为 never，CLI 不会弹权限确认（未授权操作可能被直接拒绝）',
+        }
+      : {}),
+  })),
+)
 
 const ALL_CAPS: CliProbeResult['capabilities'] = {
   send: true,
@@ -103,14 +96,7 @@ function sandboxPolicyOf(sandbox: string): Record<string, unknown> {
   return { type: 'readOnly' }
 }
 
-function modeFromConfig(approvalPolicy: string | undefined, sandbox: string | undefined, fallback: ExecMode): ExecMode {
-  if (sandbox === 'danger-full-access') return 'trust'
-  if (approvalPolicy === 'never' && sandbox === 'read-only') return 'preview'
-  if (approvalPolicy === 'untrusted' && sandbox === 'read-only') return 'confirm'
-  if (approvalPolicy === 'on-request' && sandbox === 'workspace-write') return 'auto'
-  const hit = CODEX_PERMISSIONS.find((p) => p.approvalPolicy === approvalPolicy && p.sandbox === sandbox)
-  return hit?.mode ?? fallback
-}
+
 
 function parseCodexModels(raw: unknown): ExternalModelOption[] {
   const data = Array.isArray(raw) ? raw : (asRecord(raw)?.data as unknown[])
@@ -262,7 +248,7 @@ function parseCodexTokenUsage(raw: unknown): ExternalSessionUsage | undefined {
   const l = mapBreakdown(last)
   const session: ExternalSessionUsage = {}
   if (t) {
-    session.inputTokens = t.input
+    session.inputTokens = Math.max(0, t.input - t.cached - t.cacheWrite)
     session.outputTokens = t.output
     session.cacheReadTokens = t.cached
     session.cacheWriteTokens = t.cacheWrite
@@ -274,6 +260,11 @@ function parseCodexTokenUsage(raw: unknown): ExternalSessionUsage | undefined {
   const used = l?.totalTokens ?? (l ? l.input + l.cached + l.cacheWrite + l.output : undefined)
   if (used !== undefined) {
     session.contextUsedTokens = used
+    session.lastInputTokens = Math.max(0, (l?.input ?? 0) - (l?.cached ?? 0) - (l?.cacheWrite ?? 0))
+    session.lastOutputTokens = l?.output ?? 0
+    session.lastCacheReadTokens = l?.cached ?? 0
+    if (l?.cacheWrite) session.lastCacheWriteTokens = l.cacheWrite
+    if (l?.reasoning) session.lastThinkingTokens = l.reasoning
     if (max !== undefined) {
       session.contextRemainingTokens = Math.max(0, max - used)
       if (max > 0) session.contextUsedPercent = pctOf((used / max) * 100)
@@ -384,7 +375,7 @@ interface CodexThread {
   reasoningEffort?: string
   approvalPolicy: string
   sandbox: string
-  mode: ExecMode
+  modeId: string
   control: ExternalControlState
   active?: CodexRun
   interactions: Map<string, PendingInteraction>
@@ -392,6 +383,179 @@ interface CodexThread {
   overridePermission?: boolean
   overrideEffort?: string
   startSeq: number
+}
+
+/** 把 Codex 线程条目（实时通知与历史 event_msg）映射成外部时间线条目 */
+export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'started' | 'completed'): ExternalTimelineItem | undefined {
+  const id = asString(raw.id) ?? `item_${Date.now()}`
+  const rawType = asString(raw.type) ?? 'tool'
+  const type = rawType ? `${rawType.charAt(0).toLowerCase()}${rawType.slice(1)}` : 'tool'
+  const statusRaw = asString(raw.status)
+  const status: ExternalTimelineItem['status'] =
+    stage === 'started'
+      ? 'in_progress'
+      : statusRaw === 'failed' || statusRaw === 'declined' || statusRaw === 'interrupted'
+        ? 'failed'
+        : statusRaw === 'inProgress'
+          ? 'in_progress'
+          : 'completed'
+  const base = { id: `codex:${id}`, callId: id, status }
+  if (type === 'userMessage') return undefined
+  if (type === 'agentMessage') {
+    const text = asString(raw.text) ?? textOfContent(raw.content)
+    if (!text.trim()) return undefined
+    return { id: `codex:${id}`, kind: 'assistant', text }
+  }
+  if (type === 'reasoning') {
+    const text = textOfContent(raw.content) || textOfContent(raw.summary) || asString(raw.text) || ''
+    if (!text.trim()) return undefined
+    return { id: `codex:${id}`, kind: 'thinking', text }
+  }
+  if (type === 'plan') {
+    const text = asString(raw.text) ?? ''
+    return text.trim() ? { id: `codex:${id}`, kind: 'assistant', text } : undefined
+  }
+  if (type === 'commandExecution') {
+    const command = typeof raw.command === 'string' ? raw.command : raw.command
+    const input: Record<string, unknown> = { command }
+    if (asString(raw.cwd)) input.cwd = raw.cwd
+    const output = asString(raw.aggregatedOutput)
+    return {
+      ...base,
+      kind: 'tool_call',
+      name: 'Bash',
+      input,
+      ...(output ? { output } : {}),
+    }
+  }
+  if (type === 'fileChange') {
+    return {
+      ...base,
+      kind: 'tool_call',
+      name: 'Edit',
+      input: { changes: raw.changes ?? [] },
+    }
+  }
+  if (type === 'mcpToolCall') {
+    const server = asString(raw.server) ?? 'mcp'
+    const tool = asString(raw.tool) ?? 'tool'
+    const output = raw.error !== undefined
+      ? stringifyToolResult(raw.error)
+      : raw.result !== undefined ? stringifyToolResult(raw.result) : undefined
+    return {
+      ...base,
+      kind: 'tool_call',
+      name: `mcp__${server}__${tool}`,
+      input: raw.arguments,
+      ...(output ? { output } : {}),
+    }
+  }
+  if (type === 'webSearch') {
+    return {
+      ...base,
+      kind: 'tool_call',
+      name: 'WebSearch',
+      input: { query: raw.query ?? '' },
+    }
+  }
+  if (type === 'collabAgentToolCall') {
+    const tool = asString(raw.tool) ?? 'spawnAgent'
+    const prompt = asString(raw.prompt) ?? ''
+    const receiversRaw = Array.isArray(raw.receiverThreadIds)
+      ? raw.receiverThreadIds
+      : Array.isArray(raw.receiver_thread_ids) ? raw.receiver_thread_ids : []
+    const receivers = receiversRaw.map((x) => asString(x)).filter((x): x is string => !!x)
+    const states = asRecord(raw.agentsStates) ?? asRecord(raw.agents_states) ?? {}
+    const entries = Object.entries(states).map(([threadId, val]) => {
+      const st = asRecord(val)
+      return { threadId, status: asString(st?.status), message: asString(st?.message) }
+    })
+    const messages = entries.map((e) => e.message).filter((x): x is string => !!x?.trim())
+    const allDone = entries.length > 0 && entries.every((e) =>
+      e.status === 'completed' || e.status === 'errored' || e.status === 'interrupted'
+      || e.status === 'shutdown' || e.status === 'notFound')
+    const failed = entries.some((e) => e.status === 'errored' || e.status === 'interrupted')
+    const model = asString(raw.model)
+    const reasoningEffort = asString(raw.reasoningEffort) ?? asString(raw.reasoning_effort)
+    const spawnLike = tool === 'spawnAgent' || tool === 'followupTask' || tool === 'resumeAgent'
+      || tool === 'sendInput' || tool === 'sendMessage'
+    if (spawnLike) {
+      const firstLine = prompt.trim().split('\n')[0] ?? ''
+      const title = (firstLine || tool).trim().slice(0, 120)
+      const output = allDone || messages.length
+        ? JSON.stringify({
+            subagentId: receivers[0] ?? id,
+            status: failed ? 'failed' : allDone ? 'done' : 'done',
+            summary: messages.join('\n') || (failed ? '子代理执行失败' : '子代理已完成'),
+            elapsedMs: 0,
+          })
+        : undefined
+      return {
+        ...base,
+        kind: 'tool_call',
+        name: 'spawn_subagent',
+        input: {
+          title,
+          task: prompt,
+          collab_tool: tool,
+          ...(receivers.length ? { receiver_thread_ids: receivers } : {}),
+          ...(model ? { model } : {}),
+          ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+        },
+        ...(output ? { output } : {}),
+      }
+    }
+    return {
+      ...base,
+      kind: 'subagent',
+      name: tool,
+      text: prompt || messages.join('\n') || tool,
+    }
+  }
+  if (type === 'subAgentActivity') {
+    const kind = asString(raw.kind) ?? 'started'
+    const model = asString(raw.model)
+    const effort = asString(raw.reasoningEffort) ?? asString(raw.reasoning_effort)
+    const agentPath = asString(raw.agentPath) ?? asString(raw.agent_path) ?? asString(raw.agentThreadId) ?? asString(raw.agent_thread_id) ?? 'subagent'
+    const actStatus: ExternalTimelineItem['status'] =
+      kind === 'completed' ? 'completed'
+        : kind === 'interrupted' ? 'failed'
+          : 'in_progress'
+    return {
+      id: `codex:${id}`,
+      callId: id,
+      kind: 'subagent',
+      name: agentPath,
+      text: [kind, model, effort].filter(Boolean).join(' · '),
+      status: actStatus,
+    }
+  }
+  if (type === 'error') {
+    const text = asString(raw.message) ?? asString(asRecord(raw.error)?.message) ?? 'Codex 返回错误'
+    return { id: `codex:${id}`, kind: 'system', text }
+  }
+  if (type === 'functionCallOutput') {
+    return {
+      ...base,
+      kind: 'tool_result',
+      ...(asString(raw.name) ? { name: asString(raw.name) } : {}),
+      output: stringifyToolResult(raw.output),
+    }
+  }
+  if (stage === 'started') {
+    return {
+      ...base,
+      kind: 'tool_call',
+      name: type || 'tool',
+      input: raw,
+    }
+  }
+  return {
+    ...base,
+    kind: 'tool_call',
+    name: type || 'tool',
+    input: raw,
+  }
 }
 
 export function createCodexHost(opts: HostOptions): LiveHost {
@@ -429,9 +593,10 @@ class CodexHost implements LiveHost {
   private ensureThread(target: LiveTarget): CodexThread {
     const found = this.findThread(target)
     if (found) return found
-    const mapping = CODEX_PERMISSIONS.find((p) => p.mode === 'confirm') ?? CODEX_PERMISSIONS[0]
-    const sandbox = mapping.sandbox ?? 'read-only'
-    const approvalPolicy = mapping.approvalPolicy ?? 'untrusted'
+    const mode = CODEX_PERMISSIONS.find((p) => p.isDefault) ?? CODEX_PERMISSIONS[0]
+    const sandbox = mode.sandbox ?? 'read-only'
+    const approvalPolicy = mode.approvalPolicy ?? 'untrusted'
+    const modeId = codexModeId(sandbox, approvalPolicy)
     const thread: CodexThread = {
       key: targetKey(target),
       cwd: target.cwd,
@@ -441,11 +606,8 @@ class CodexHost implements LiveHost {
       loaded: false,
       approvalPolicy,
       sandbox,
-      mode: 'confirm',
-      control: {
-        permissionMode: 'confirm',
-        ...(mapping.cliMode ? { cliPermissionMode: mapping.cliMode } : {}),
-      },
+      modeId,
+      control: { permissionMode: modeId },
       interactions: new Map(),
       startSeq: 0,
     }
@@ -492,14 +654,12 @@ class CodexHost implements LiveHost {
     if (approval) thread.approvalPolicy = approval
     const sandbox = normalizeSandbox(r.sandbox)
     if (sandbox) thread.sandbox = sandbox
-    thread.mode = modeFromConfig(thread.approvalPolicy, thread.sandbox, thread.mode)
-    const mapping = CODEX_PERMISSIONS.find((p) => p.mode === thread.mode)
+    thread.modeId = codexModeId(thread.sandbox, thread.approvalPolicy)
     thread.control = {
       ...thread.control,
       ...(thread.model ? { model: thread.model } : {}),
       ...(thread.reasoningEffort ? { reasoningEffort: thread.reasoningEffort } : {}),
-      permissionMode: thread.mode,
-      ...(mapping ? { cliPermissionMode: mapping.cliMode } : {}),
+      permissionMode: thread.modeId,
     }
     thread.loaded = true
   }
@@ -716,27 +876,22 @@ class CodexHost implements LiveHost {
 
   async setPermissionMode(
     target: LiveTarget,
-    mode: ExecMode,
-    mapping: ExternalPermissionMapping,
+    mode: string,
+    mapping: ExternalPermissionMode,
   ): Promise<ExternalControlResult> {
     const thread = this.ensureThread(target)
     if (!mapping.supported) return { ok: false, state: thread.control, error: mapping.reason ?? '当前模式不支持' }
     if (thread.active) {
       return { ok: false, state: thread.control, error: '当前会话正在运行中，请先停止再切换执行模式' }
     }
-    const preset = CODEX_PERMISSIONS.find((p) => p.mode === mode)
-    const sandbox = mapping.sandbox ?? preset?.sandbox ?? 'read-only'
-    const approvalPolicy = mapping.approvalPolicy ?? preset?.approvalPolicy ?? 'never'
+    const sandbox = mapping.sandbox ?? 'read-only'
+    const approvalPolicy = mapping.approvalPolicy ?? 'untrusted'
     try {
       await this.ensureProcess()
       thread.approvalPolicy = approvalPolicy
       thread.sandbox = sandbox
-      thread.mode = mode
-      thread.control = {
-        ...thread.control,
-        permissionMode: mode,
-        ...(mapping.cliMode ? { cliPermissionMode: mapping.cliMode } : {}),
-      }
+      thread.modeId = mode
+      thread.control = { ...thread.control, permissionMode: thread.modeId }
       if (!thread.threadId || !thread.hasTurns) {
         thread.overridePermission = false
         await this.startThread(thread)
@@ -833,102 +988,7 @@ class CodexHost implements LiveHost {
   }
 
   private itemToTimeline(raw: Record<string, unknown>, stage: 'started' | 'completed'): ExternalTimelineItem | undefined {
-    const id = asString(raw.id) ?? `item_${Date.now()}`
-    const type = asString(raw.type) ?? 'tool'
-    const statusRaw = asString(raw.status)
-    const status: ExternalTimelineItem['status'] =
-      stage === 'started'
-        ? 'in_progress'
-        : statusRaw === 'failed' || statusRaw === 'declined'
-          ? 'failed'
-          : statusRaw === 'inProgress'
-            ? 'in_progress'
-            : 'completed'
-    const base = { id: `codex:${id}`, callId: id, status }
-    if (type === 'userMessage') return undefined
-    if (type === 'agentMessage') {
-      const text = asString(raw.text) ?? textOfContent(raw.content)
-      if (!text.trim()) return undefined
-      return { id: `codex:${id}`, kind: 'assistant', text }
-    }
-    if (type === 'reasoning') {
-      const text = textOfContent(raw.content) || textOfContent(raw.summary) || asString(raw.text) || ''
-      if (!text.trim()) return undefined
-      return { id: `codex:${id}`, kind: 'thinking', text }
-    }
-    if (type === 'plan') {
-      const text = asString(raw.text) ?? ''
-      return text.trim() ? { id: `codex:${id}`, kind: 'assistant', text } : undefined
-    }
-    if (type === 'commandExecution') {
-      const command = typeof raw.command === 'string' ? raw.command : raw.command
-      const input: Record<string, unknown> = { command }
-      if (asString(raw.cwd)) input.cwd = raw.cwd
-      const output = asString(raw.aggregatedOutput)
-      return {
-        ...base,
-        kind: 'tool_call',
-        name: 'Bash',
-        input,
-        ...(output ? { output } : {}),
-      }
-    }
-    if (type === 'fileChange') {
-      return {
-        ...base,
-        kind: 'tool_call',
-        name: 'Edit',
-        input: { changes: raw.changes ?? [] },
-      }
-    }
-    if (type === 'mcpToolCall') {
-      const server = asString(raw.server) ?? 'mcp'
-      const tool = asString(raw.tool) ?? 'tool'
-      const output = raw.error !== undefined
-        ? stringifyToolResult(raw.error)
-        : raw.result !== undefined ? stringifyToolResult(raw.result) : undefined
-      return {
-        ...base,
-        kind: 'tool_call',
-        name: `mcp__${server}__${tool}`,
-        input: raw.arguments,
-        ...(output ? { output } : {}),
-      }
-    }
-    if (type === 'webSearch') {
-      return {
-        ...base,
-        kind: 'tool_call',
-        name: 'WebSearch',
-        input: { query: raw.query ?? '' },
-      }
-    }
-    if (type === 'error') {
-      const text = asString(raw.message) ?? asString(asRecord(raw.error)?.message) ?? 'Codex 返回错误'
-      return { id: `codex:${id}`, kind: 'system', text }
-    }
-    if (type === 'functionCallOutput') {
-      return {
-        ...base,
-        kind: 'tool_result',
-        ...(asString(raw.name) ? { name: asString(raw.name) } : {}),
-        output: stringifyToolResult(raw.output),
-      }
-    }
-    if (stage === 'started') {
-      return {
-        ...base,
-        kind: 'tool_call',
-        name: type || 'tool',
-        input: raw,
-      }
-    }
-    return {
-      ...base,
-      kind: 'tool_call',
-      name: type || 'tool',
-      input: raw,
-    }
+    return codexItemToTimeline(raw, stage)
   }
 
   private handleNotification(method: string, params: Record<string, unknown>): void {
@@ -1036,14 +1096,12 @@ class CodexHost implements LiveHost {
       if (effort) thread.reasoningEffort = effort
       if (approval) thread.approvalPolicy = approval
       if (sandbox) thread.sandbox = sandbox
-      thread.mode = modeFromConfig(thread.approvalPolicy, thread.sandbox, thread.mode)
-      const mapping = CODEX_PERMISSIONS.find((p) => p.mode === thread.mode)
+      thread.modeId = codexModeId(thread.sandbox, thread.approvalPolicy)
       thread.control = {
         ...thread.control,
         ...(thread.model ? { model: thread.model } : {}),
         ...(thread.reasoningEffort ? { reasoningEffort: thread.reasoningEffort } : {}),
-        permissionMode: thread.mode,
-        ...(mapping ? { cliPermissionMode: mapping.cliMode } : {}),
+        permissionMode: thread.modeId,
       }
       this.emitControl(thread)
     }

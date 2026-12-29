@@ -1259,4 +1259,5 @@ export const chat: Record<string, string> = {
   '坐标': 'Pos',
   '色值': 'Color',
   '颜色值已复制 {value}': 'Copied color value {value}',
+  '点击查看用量': 'Click to view usage',
 }
