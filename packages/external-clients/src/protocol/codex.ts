@@ -17,7 +17,7 @@ import type {
   ExternalTimelineItem,
 } from '@lingshell/shared'
 import { killChildTree, spawnCli } from '../cliExec.js'
-import { asRecord, asString, parseJson, stringifyToolResult, textOfContent } from '../adapters/common.js'
+import { asRecord, asString, parseJson, stringifyToolResult } from '../adapters/common.js'
 import type { CliProbeResult, HostOptions, LiveEvent, LiveHost, LiveTarget } from './types.js'
 
 const CODEX_SANDBOXES = ['read-only', 'workspace-write', 'danger-full-access'] as const
@@ -69,6 +69,14 @@ const NO_CAPS: CliProbeResult['capabilities'] = {
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
+}
+
+/** 官方子代理路径形如 /root/toolchain；界面显示去掉 /root/ 前缀的相对名 */
+export function codexSubagentDisplayName(value: string | undefined, fallback = 'subagent'): string {
+  const raw = value?.trim() ?? ''
+  if (!raw) return fallback
+  const stripped = raw.startsWith('/root/') ? raw.slice('/root/'.length) : raw.replace(/^\/+/, '')
+  return stripped || fallback
 }
 
 function targetKey(target: LiveTarget): string {
@@ -385,29 +393,358 @@ interface CodexThread {
   startSeq: number
 }
 
+function textList(raw: unknown): string {
+  if (typeof raw === 'string') return raw
+  if (Array.isArray(raw)) {
+    return raw
+      .map((x) => {
+        if (typeof x === 'string') return x
+        const r = asRecord(x)
+        if (!r) return ''
+        return asString(r.text) ?? asString(r.content) ?? asString(r.thinking) ?? ''
+      })
+      .filter(Boolean)
+      .join('\n')
+  }
+  const r = asRecord(raw)
+  if (!r) return ''
+  return asString(r.text) ?? asString(r.content) ?? ''
+}
+
+function strOf(raw: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const v = asString(raw[key])
+    if (v !== undefined && v !== '') return v
+  }
+  return undefined
+}
+
+function numOfField(raw: Record<string, unknown>, ...keys: string[]): number | undefined {
+  for (const key of keys) {
+    const v = raw[key]
+    if (typeof v === 'number' && Number.isFinite(v)) return v
+  }
+  return undefined
+}
+
+function pathText(raw: Record<string, unknown>): string | undefined {
+  const direct = strOf(raw, 'path', 'pathUri', 'path_uri')
+  if (direct) return direct
+  const p = asRecord(raw.path)
+  if (p) {
+    const inner = strOf(p, 'path', 'uri')
+    if (inner) return inner
+  }
+  return undefined
+}
+
+/** 官方 strip_user_message_prefix：去掉模型上下文前缀，只保留真正的用户请求 */
+export function stripCodexUserMessagePrefix(text: string): string {
+  const marker = '## My request for Codex:'
+  const idx = text.indexOf(marker)
+  return (idx >= 0 ? text.slice(idx + marker.length) : text).trim()
+}
+
+/** 提取 Codex 用户输入内容（文本 + 图片/音频/技能/提及占位，兼容 snake_case / camelCase / 旧格式） */
+export function codexUserContentText(content: unknown): string {
+  if (typeof content === 'string') return content
+  const list = Array.isArray(content)
+    ? content
+    : (content === undefined || content === null ? [] : [content])
+  const parts: string[] = []
+  for (const entry of list) {
+    if (typeof entry === 'string') {
+      if (entry) parts.push(entry)
+      continue
+    }
+    const r = asRecord(entry)
+    if (!r) continue
+    const t = (asString(r.type) ?? '').toLowerCase()
+    if (t === 'image' || t === 'input_image' || t === 'local_image') {
+      const p = t === 'local_image' ? pathText(r) : undefined
+      parts.push(p ? `[图片: ${p}]` : '[图片]')
+      continue
+    }
+    if (t === 'audio' || t === 'input_audio' || t === 'local_audio') {
+      const p = t === 'local_audio' ? pathText(r) : undefined
+      parts.push(p ? `[音频: ${p}]` : '[音频]')
+      continue
+    }
+    if (t === 'skill') {
+      const name = asString(r.name)
+      parts.push(name ? `[技能: ${name}]` : '[技能]')
+      continue
+    }
+    if (t === 'mention') {
+      const name = asString(r.name)
+      parts.push(name ? `[提及: ${name}]` : '[提及]')
+      continue
+    }
+    const text = strOf(r, 'text', 'content', 'thinking')
+    if (text !== undefined) {
+      if (text) parts.push(text)
+      continue
+    }
+    const p = pathText(r)
+    if (p) parts.push(`[附件: ${p}]`)
+  }
+  return parts.join('\n')
+}
+
+/** 工具输出 / FunctionCallOutput 内容转成可展示文本；图片不把 base64 塞进界面 */
+export function codexStringifyOutput(output: unknown): string {
+  if (output === undefined || output === null) return ''
+  if (typeof output === 'string') return output
+  if (Array.isArray(output)) {
+    const parts: string[] = []
+    for (const entry of output) {
+      if (typeof entry === 'string') {
+        if (entry) parts.push(entry)
+        continue
+      }
+      const r = asRecord(entry)
+      if (!r) continue
+      const t = (asString(r.type) ?? '').toLowerCase()
+      if (t.includes('image')) {
+        const p = t.includes('local') ? pathText(r) : undefined
+        parts.push(p ? `[图片: ${p}]` : '[图片]')
+        continue
+      }
+      if (t.includes('audio')) {
+        const p = t.includes('local') ? pathText(r) : undefined
+        parts.push(p ? `[音频: ${p}]` : '[音频]')
+        continue
+      }
+      const text = strOf(r, 'text', 'content', 'output')
+      if (text !== undefined) {
+        if (text) parts.push(text)
+        continue
+      }
+      parts.push(stringifyToolResult(r))
+    }
+    return parts.join('\n')
+  }
+  const r = asRecord(output)
+  if (r) {
+    if (r.body !== undefined) return codexStringifyOutput(r.body)
+    if (Array.isArray(r.contentItems)) return codexStringifyOutput(r.contentItems)
+    if (Array.isArray(r.content_items)) return codexStringifyOutput(r.content_items)
+    if (typeof r.content === 'string') return r.content
+    if (r.content && typeof r.content === 'object') return codexStringifyOutput(r.content)
+    const text = strOf(r, 'text', 'output')
+    if (text !== undefined) return text
+  }
+  try {
+    return JSON.stringify(output)
+  } catch {
+    return String(output)
+  }
+}
+
+function decodeXmlText(s: string): string {
+  return s.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|amp|quot|apos);/gi, (_, ent: string) => {
+    const e = ent.toLowerCase()
+    if (e === 'lt') return '<'
+    if (e === 'gt') return '>'
+    if (e === 'amp') return '&'
+    if (e === 'quot') return '"'
+    if (e === 'apos') return "'"
+    if (e.startsWith('#x')) return String.fromCodePoint(Number.parseInt(e.slice(2), 16))
+    if (e.startsWith('#')) return String.fromCodePoint(Number.parseInt(e.slice(1), 10))
+    return ent
+  })
+}
+
+/** 旧版 rollout 把 hook prompt 作为用户 XML 文本保存，转成可读片段 */
+export function parseHookPromptXml(text: string): string | undefined {
+  if (!/<hook_prompt\b/i.test(text)) return undefined
+  const chunks: string[] = []
+  const re = /<hook_prompt\b[^>]*>([\s\S]*?)<\/hook_prompt>/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(text))) {
+    const t = decodeXmlText(m[1]).trim()
+    if (t) chunks.push(t)
+  }
+  return chunks.length ? chunks.join('\n') : undefined
+}
+
+function hookPromptText(raw: Record<string, unknown>): string {
+  const fragments = raw.fragments
+  if (Array.isArray(fragments)) {
+    return fragments
+      .map((f) => typeof f === 'string'
+        ? f
+        : (textList(f) || strOf(asRecord(f) ?? {}, 'text') || ''))
+      .filter(Boolean)
+      .join('\n')
+  }
+  if (typeof fragments === 'string') return fragments
+  return strOf(raw, 'text') ?? ''
+}
+
+/** 按 Codex 官方 render_review_output_text 规则格式化审查结果 */
+export function codexReviewText(raw: Record<string, unknown>): string {
+  const direct = strOf(raw, 'review')
+  if (direct) return direct
+  const out = asRecord(raw.reviewOutput) ?? asRecord(raw.review_output)
+  if (out) {
+    const explanation = (strOf(out, 'overallExplanation', 'overall_explanation') ?? '').trim()
+    const findingsRaw = Array.isArray(out.findings) ? out.findings : []
+    const findings = findingsRaw.map((entry) => {
+      const f = asRecord(entry) ?? {}
+      const codeLoc = asRecord(f.codeLocation) ?? asRecord(f.code_location) ?? {}
+      const range = asRecord(codeLoc.lineRange) ?? asRecord(codeLoc.line_range)
+      const start = numOfField(range ?? {}, 'start')
+      const end = numOfField(range ?? {}, 'end')
+      const filePath = strOf(codeLoc, 'absoluteFilePath', 'absolute_file_path', 'path')
+      const location = filePath
+        ? `${filePath}${start !== undefined ? `:${start}-${end ?? start}` : ''}`
+        : ''
+      return {
+        title: strOf(f, 'title') ?? '',
+        body: strOf(f, 'body') ?? '',
+        location,
+      }
+    })
+    const sections: string[] = []
+    if (explanation) sections.push(explanation)
+    if (findings.length) {
+      const lines: string[] = [
+        findings.length > 1 ? 'Full review comments:' : 'Review comment:',
+      ]
+      for (const f of findings) {
+        lines.push('')
+        lines.push(`- ${f.title}${f.location ? ` — ${f.location}` : ''}`)
+        for (const bodyLine of f.body.split('\n')) lines.push(`  ${bodyLine}`)
+      }
+      sections.push(lines.join('\n'))
+    }
+    return sections.join('\n\n').trim() || 'Reviewer failed to output a response.'
+  }
+  const hint = strOf(raw, 'userFacingHint', 'user_facing_hint', 'hint', 'text')
+  if (hint) return hint
+  const reviewObj = asRecord(raw.review)
+  if (reviewObj) return codexReviewText({ review_output: reviewObj })
+  return ''
+}
+
+function reviewEnteredText(raw: Record<string, unknown>): string {
+  const hint = strOf(raw, 'review', 'userFacingHint', 'user_facing_hint', 'text')
+  if (hint) return hint
+  const target = raw.target
+  if (typeof target === 'string' && target.trim()) return target
+  const tr = asRecord(target)
+  if (tr) {
+    const desc = strOf(tr, 'description', 'url', 'title', 'path', 'branch', 'commit')
+    if (desc) return desc
+    const kind = strOf(tr, 'type', 'kind')
+    if (kind) return `Review: ${kind}`
+  }
+  return 'Review requested.'
+}
+
+function webSearchFields(raw: Record<string, unknown>): {
+  query: string
+  action: unknown
+  results: unknown
+} {
+  const action = raw.action
+  const actionRecord = asRecord(action)
+  const query =
+    strOf(raw, 'query')
+    ?? strOf(actionRecord ?? {}, 'query')
+    ?? (() => {
+      const queries = actionRecord?.queries
+      if (Array.isArray(queries)) {
+        const list = queries.filter((x): x is string => typeof x === 'string')
+        return list.join('\n')
+      }
+      return undefined
+    })()
+    ?? strOf(actionRecord ?? {}, 'url', 'pattern')
+    ?? ''
+  return { query, action, results: raw.results }
+}
+
+function imageGenerationOutput(raw: Record<string, unknown>): {
+  revisedPrompt?: string
+  savedPath?: string
+  fileId?: string
+  failure?: unknown
+  result?: string
+} {
+  const revisedPrompt = strOf(raw, 'revisedPrompt', 'revised_prompt')
+  let savedPath = strOf(raw, 'savedPath', 'saved_path', 'savedPathDisplay', 'saved_path_display')
+  if (!savedPath) {
+    const pathUri = raw.savedPathUri ?? raw.saved_path_uri
+    if (typeof pathUri === 'string') savedPath = pathUri
+    else {
+      const uriRecord = asRecord(pathUri)
+      savedPath = strOf(uriRecord ?? {}, 'path', 'uri')
+    }
+  }
+  const fileId = strOf(raw, 'fileId', 'file_id')
+  const failure = raw.failure
+  const inlineResult = asString(raw.result)
+  const result = inlineResult
+    ? (inlineResult.startsWith('data:') || inlineResult.length > 4000 ? '[image]' : inlineResult)
+    : undefined
+  return {
+    ...(revisedPrompt ? { revisedPrompt } : {}),
+    ...(savedPath ? { savedPath } : {}),
+    ...(fileId ? { fileId } : {}),
+    ...(failure !== undefined && failure !== null ? { failure } : {}),
+    ...(result ? { result } : {}),
+  }
+}
+
+function isDeliveredPromptOutput(raw: Record<string, unknown>): boolean {
+  if (raw.isSteer === true || raw.is_steer === true) return true
+  const kind = (asString(raw.kind) ?? '').toLowerCase()
+  if (kind === 'delegation' || kind === 'automation') return true
+  if (kind && kind !== 'toolresult' && kind !== 'tool_result') return false
+  const ns = (strOf(raw, 'namespace') ?? '').toLowerCase()
+  const name = (strOf(raw, 'name') ?? '').toLowerCase()
+  if (!['codex_app', 'codex_tui'].includes(ns)) return false
+  return ['create_thread', 'send_message_to_thread', 'automation_run', 'automation_update']
+    .includes(name)
+}
+
+
 /** 把 Codex 线程条目（实时通知与历史 event_msg）映射成外部时间线条目 */
 export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'started' | 'completed'): ExternalTimelineItem | undefined {
   const id = asString(raw.id) ?? `item_${Date.now()}`
   const rawType = asString(raw.type) ?? 'tool'
   const type = rawType ? `${rawType.charAt(0).toLowerCase()}${rawType.slice(1)}` : 'tool'
   const statusRaw = asString(raw.status)
+  const normalizedStatus = statusRaw
+    ? statusRaw.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`).toLowerCase()
+    : ''
+  const failed = normalizedStatus === 'failed' || normalizedStatus === 'declined'
+    || normalizedStatus === 'interrupted' || raw.success === false
+    || (raw.error !== undefined && raw.error !== null)
+  const inProgress = !failed
+    && (stage === 'started' || normalizedStatus === 'in_progress')
   const status: ExternalTimelineItem['status'] =
-    stage === 'started'
-      ? 'in_progress'
-      : statusRaw === 'failed' || statusRaw === 'declined' || statusRaw === 'interrupted'
-        ? 'failed'
-        : statusRaw === 'inProgress'
-          ? 'in_progress'
-          : 'completed'
-  const base = { id: `codex:${id}`, callId: id, status }
+    failed ? 'failed' : inProgress ? 'in_progress' : 'completed'
+  const base: { id: string; callId: string; status: ExternalTimelineItem['status'] } = {
+    id: `codex:${id}`,
+    callId: id,
+    status,
+  }
   if (type === 'userMessage') return undefined
   if (type === 'agentMessage') {
-    const text = asString(raw.text) ?? textOfContent(raw.content)
+    const text = asString(raw.text) ?? codexUserContentText(raw.content)
     if (!text.trim()) return undefined
     return { id: `codex:${id}`, kind: 'assistant', text }
   }
   if (type === 'reasoning') {
-    const text = textOfContent(raw.content) || textOfContent(raw.summary) || asString(raw.text) || ''
+    const summary = textList(raw.summary ?? raw.summary_text)
+    const content = textList(raw.content ?? raw.raw_content)
+    const parts = [summary, content]
+      .map((s) => s.trim())
+      .filter((s, i, a) => !!s && a.indexOf(s) === i)
+    const text = parts.join('\n') || asString(raw.text) || ''
     if (!text.trim()) return undefined
     return { id: `codex:${id}`, kind: 'thinking', text }
   }
@@ -416,12 +753,28 @@ export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'starte
     return text.trim() ? { id: `codex:${id}`, kind: 'assistant', text } : undefined
   }
   if (type === 'commandExecution') {
-    const command = typeof raw.command === 'string' ? raw.command : raw.command
+    const rawCommand = raw.command ?? raw.cmd ?? ''
+    const command = Array.isArray(rawCommand)
+      ? rawCommand.map((x) => typeof x === 'string' ? x : stringifyToolResult(x)).join(' ')
+      : rawCommand
     const input: Record<string, unknown> = { command }
-    if (asString(raw.cwd)) input.cwd = raw.cwd
-    const output = asString(raw.aggregatedOutput)
+    const cwd = strOf(raw, 'cwd')
+      ?? strOf(asRecord(raw.cwd) ?? {}, 'path', 'uri')
+      ?? pathText(raw)
+    if (cwd) input.cwd = cwd
+    const output = strOf(
+      raw,
+      'aggregatedOutput', 'aggregated_output',
+      'formattedOutput', 'formatted_output',
+    ) ?? [strOf(raw, 'stdout'), strOf(raw, 'stderr')].filter(Boolean).join('\n')
+    const exitCode = numOfField(raw, 'exitCode', 'exit_code')
+    const itemStatus: ExternalTimelineItem['status'] =
+      base.status === 'failed' || (statusRaw === undefined && exitCode !== undefined && exitCode !== 0)
+        ? 'failed'
+        : base.status
     return {
       ...base,
+      status: itemStatus,
       kind: 'tool_call',
       name: 'Bash',
       input,
@@ -429,21 +782,46 @@ export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'starte
     }
   }
   if (type === 'fileChange') {
+    const output = [strOf(raw, 'stdout'), strOf(raw, 'stderr')].filter(Boolean).join('\n')
     return {
       ...base,
       kind: 'tool_call',
       name: 'Edit',
       input: { changes: raw.changes ?? [] },
+      ...(output ? { output } : {}),
     }
   }
   if (type === 'mcpToolCall') {
     const server = asString(raw.server) ?? 'mcp'
     const tool = asString(raw.tool) ?? 'tool'
-    const output = raw.error !== undefined
-      ? stringifyToolResult(raw.error)
-      : raw.result !== undefined ? stringifyToolResult(raw.result) : undefined
+    let output = ''
+    if (raw.error !== undefined && raw.error !== null) {
+      if (typeof raw.error === 'string') output = raw.error
+      else {
+        const err = asRecord(raw.error)
+        output = strOf(err ?? {}, 'message') ?? stringifyToolResult(raw.error)
+      }
+    } else if (raw.result !== undefined && raw.result !== null) {
+      const result = asRecord(raw.result)
+      if (result) {
+        const contentText = codexStringifyOutput(result.content)
+        if (contentText) output = contentText
+        else if (result.structuredContent !== undefined) {
+          output = codexStringifyOutput(result.structuredContent)
+        } else if (result.structured_content !== undefined) {
+          output = codexStringifyOutput(result.structured_content)
+        } else {
+          output = codexStringifyOutput(result)
+        }
+      } else {
+        output = codexStringifyOutput(raw.result)
+      }
+    }
+    const resultRecord = asRecord(raw.result)
+    const resultFailed = resultRecord?.isError === true || resultRecord?.is_error === true
     return {
       ...base,
+      status: resultFailed ? 'failed' : base.status,
       kind: 'tool_call',
       name: `mcp__${server}__${tool}`,
       input: raw.arguments,
@@ -451,15 +829,42 @@ export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'starte
     }
   }
   if (type === 'webSearch') {
+    const fields = webSearchFields(raw)
+    const output = fields.results !== undefined && fields.results !== null
+      ? codexStringifyOutput(fields.results)
+      : ''
     return {
       ...base,
       kind: 'tool_call',
       name: 'WebSearch',
-      input: { query: raw.query ?? '' },
+      input: {
+        query: fields.query,
+        ...(fields.action !== undefined ? { action: fields.action } : {}),
+      },
+      ...(output ? { output } : {}),
+    }
+  }
+  if (type === 'imageGeneration') {
+    const gen = imageGenerationOutput(raw)
+    const prompt = strOf(raw, 'prompt') ?? gen.revisedPrompt ?? ''
+    const failedGen = raw.failure !== undefined && raw.failure !== null
+      || (() => {
+        const st = normalizedStatus
+        return !!st && !['completed', 'success', 'succeeded', 'in_progress', 'generating'].includes(st)
+      })()
+    const output = Object.keys(gen).length ? JSON.stringify(gen) : ''
+    return {
+      ...base,
+      status: failedGen ? 'failed' : base.status,
+      kind: 'tool_call',
+      name: 'ImageGeneration',
+      input: { prompt },
+      ...(output ? { output } : {}),
     }
   }
   if (type === 'collabAgentToolCall') {
-    const tool = asString(raw.tool) ?? 'spawnAgent'
+    const rawTool = asString(raw.tool) ?? 'spawnAgent'
+    const toolKey = rawTool.replace(/_/g, '').toLowerCase()
     const prompt = asString(raw.prompt) ?? ''
     const receiversRaw = Array.isArray(raw.receiverThreadIds)
       ? raw.receiverThreadIds
@@ -468,36 +873,53 @@ export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'starte
     const states = asRecord(raw.agentsStates) ?? asRecord(raw.agents_states) ?? {}
     const entries = Object.entries(states).map(([threadId, val]) => {
       const st = asRecord(val)
-      return { threadId, status: asString(st?.status), message: asString(st?.message) }
+      let statusValue = asString(st?.status) ?? asString(val) ?? ''
+      let message = asString(st?.message)
+      if (!statusValue && st) {
+        for (const [k, v] of Object.entries(st)) {
+          const nk = k.replace(/_/g, '').toLowerCase()
+          if (['pendinginit', 'running', 'completed', 'errored', 'interrupted', 'shutdown', 'notfound'].includes(nk)) {
+            statusValue = k
+            if (!message) message = asString(v) ?? asString(asRecord(v)?.message)
+            break
+          }
+        }
+      }
+      return {
+        threadId,
+        status: statusValue.replace(/_/g, '').toLowerCase(),
+        message,
+      }
     })
     const messages = entries.map((e) => e.message).filter((x): x is string => !!x?.trim())
-    const allDone = entries.length > 0 && entries.every((e) =>
-      e.status === 'completed' || e.status === 'errored' || e.status === 'interrupted'
-      || e.status === 'shutdown' || e.status === 'notFound')
-    const failed = entries.some((e) => e.status === 'errored' || e.status === 'interrupted')
+    const doneStatuses = new Set(['completed', 'errored', 'interrupted', 'shutdown', 'notfound'])
+    const allDone = entries.length > 0 && entries.every((e) => doneStatuses.has(e.status))
+    const failedCollab = entries.some((e) => ['errored', 'interrupted', 'notfound'].includes(e.status))
     const model = asString(raw.model)
     const reasoningEffort = asString(raw.reasoningEffort) ?? asString(raw.reasoning_effort)
-    const spawnLike = tool === 'spawnAgent' || tool === 'followupTask' || tool === 'resumeAgent'
-      || tool === 'sendInput' || tool === 'sendMessage'
-    if (spawnLike) {
+    const itemStatus: ExternalTimelineItem['status'] = failedCollab ? 'failed' : base.status
+    // 只有真正的 spawnAgent 才创建子代理卡片；send_message / wait / closeAgent 等
+    // 是普通的协作工具调用，不能重复算成新子代理。
+    if (toolKey === 'spawnagent') {
       const firstLine = prompt.trim().split('\n')[0] ?? ''
-      const title = (firstLine || tool).trim().slice(0, 120)
+      const title = (firstLine || rawTool).trim().slice(0, 120)
       const output = allDone || messages.length
         ? JSON.stringify({
             subagentId: receivers[0] ?? id,
-            status: failed ? 'failed' : allDone ? 'done' : 'done',
-            summary: messages.join('\n') || (failed ? '子代理执行失败' : '子代理已完成'),
+            status: failedCollab ? 'failed' : 'done',
+            summary: messages.join('\n') || (failedCollab ? '子代理执行失败' : '子代理已完成'),
             elapsedMs: 0,
           })
         : undefined
       return {
         ...base,
+        status: itemStatus,
         kind: 'tool_call',
         name: 'spawn_subagent',
         input: {
           title,
           task: prompt,
-          collab_tool: tool,
+          collab_tool: rawTool,
           ...(receivers.length ? { receiver_thread_ids: receivers } : {}),
           ...(model ? { model } : {}),
           ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
@@ -505,28 +927,48 @@ export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'starte
         ...(output ? { output } : {}),
       }
     }
+    const output = messages.length
+      ? messages.join('\n')
+      : (Object.keys(states).length ? JSON.stringify(states) : undefined)
     return {
       ...base,
-      kind: 'subagent',
-      name: tool,
-      text: prompt || messages.join('\n') || tool,
+      status: itemStatus,
+      kind: 'tool_call',
+      name: rawTool,
+      input: {
+        ...(prompt ? { prompt } : {}),
+        ...(receivers.length ? { receiver_thread_ids: receivers } : {}),
+        ...(Object.keys(states).length ? { agents_states: states } : {}),
+        ...(model ? { model } : {}),
+        ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
+      },
+      ...(output ? { output } : {}),
     }
   }
   if (type === 'subAgentActivity') {
     const kind = asString(raw.kind) ?? 'started'
+    // 交互事件不是子代理生命周期变化，也不代表新子代理
+    if (kind === 'interacted') return undefined
     const model = asString(raw.model)
     const effort = asString(raw.reasoningEffort) ?? asString(raw.reasoning_effort)
-    const agentPath = asString(raw.agentPath) ?? asString(raw.agent_path) ?? asString(raw.agentThreadId) ?? asString(raw.agent_thread_id) ?? 'subagent'
+    const agentPath = asString(raw.agentPath) ?? asString(raw.agent_path)
+      ?? asString(raw.agentThreadId) ?? asString(raw.agent_thread_id)
+    const agentThreadId = asString(raw.agentThreadId) ?? asString(raw.agent_thread_id)
+    const displayName = codexSubagentDisplayName(agentPath ?? agentThreadId)
     const actStatus: ExternalTimelineItem['status'] =
       kind === 'completed' ? 'completed'
         : kind === 'interrupted' ? 'failed'
           : 'in_progress'
+    const stateLabel = kind === 'completed' ? '已完成'
+      : kind === 'interrupted' ? '已中断'
+        : kind === 'started' ? '运行中' : ''
+    const text = [stateLabel, model, effort].filter(Boolean).join(' · ')
     return {
       id: `codex:${id}`,
       callId: id,
       kind: 'subagent',
-      name: agentPath,
-      text: [kind, model, effort].filter(Boolean).join(' · '),
+      name: displayName,
+      ...(text ? { text } : {}),
       status: actStatus,
     }
   }
@@ -534,19 +976,87 @@ export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'starte
     const text = asString(raw.message) ?? asString(asRecord(raw.error)?.message) ?? 'Codex 返回错误'
     return { id: `codex:${id}`, kind: 'system', text }
   }
+  if (type === 'hookPrompt') {
+    const text = hookPromptText(raw)
+    if (!text.trim()) return undefined
+    return { id: `codex:${id}`, kind: 'system', text }
+  }
   if (type === 'functionCallOutput') {
+    const output = codexStringifyOutput(raw.output)
+    if (isDeliveredPromptOutput(raw) && output.trim()) {
+      return { id: `codex:${id}`, kind: 'user', text: output }
+    }
+    const name = strOf(raw, 'name')
+    const callId = strOf(raw, 'callId', 'call_id') ?? base.callId
     return {
       ...base,
+      callId,
       kind: 'tool_result',
-      ...(asString(raw.name) ? { name: asString(raw.name) } : {}),
-      output: stringifyToolResult(raw.output),
+      ...(name ? { name } : {}),
+      output,
     }
   }
-  if (stage === 'started') {
+  if (type === 'dynamicToolCall') {
+    const ns = strOf(raw, 'namespace')
+    const tool = strOf(raw, 'tool') ?? 'tool'
+    const content = raw.contentItems ?? raw.content_items
+    const errorText = raw.error !== undefined && raw.error !== null
+      ? codexStringifyOutput(raw.error)
+      : ''
+    const output = errorText || codexStringifyOutput(content)
     return {
       ...base,
       kind: 'tool_call',
-      name: type || 'tool',
+      name: ns ? `${ns}__${tool}` : tool,
+      input: raw.arguments,
+      ...(output ? { output } : {}),
+    }
+  }
+  if (type === 'imageView') {
+    const path = pathText(raw)
+    const environmentId = strOf(raw, 'environmentId', 'environment_id')
+    return {
+      ...base,
+      kind: 'tool_call',
+      name: 'ViewImage',
+      input: {
+        ...(path ? { path } : {}),
+        ...(environmentId ? { environment_id: environmentId } : {}),
+      },
+    }
+  }
+  if (type === 'enteredReviewMode') {
+    return { id: `codex:${id}`, kind: 'system', text: reviewEnteredText(raw) }
+  }
+  if (type === 'exitedReviewMode') {
+    const text = codexReviewText(raw) || 'Reviewer failed to output a response.'
+    return { id: `codex:${id}`, kind: 'assistant', text }
+  }
+  if (type === 'contextCompaction') {
+    return { id: `codex:${id}`, kind: 'summary', text: '上下文已压缩' }
+  }
+  if (type === 'sleep') {
+    const durationMs = numOfField(raw, 'durationMs', 'duration_ms')
+    const text = durationMs !== undefined
+      ? `等待 ${Number.isInteger(durationMs / 1000) ? durationMs / 1000 : (durationMs / 1000).toFixed(1)} 秒`
+      : '等待'
+    return { id: `codex:${id}`, kind: 'system', text }
+  }
+  if (type === 'extension') {
+    const kind = (strOf(raw, 'kind') ?? '').toLowerCase()
+    if (kind === 'clock.sleep' || kind === 'sleep') {
+      return codexItemToTimeline({ ...raw, type: 'sleep' }, stage)
+    }
+    if (kind === 'web.search' || kind === 'websearch') {
+      return codexItemToTimeline({ ...raw, type: 'webSearch' }, stage)
+    }
+    if (kind === 'image_gen.generation' || kind === 'imagegeneration' || kind === 'image_generation') {
+      return codexItemToTimeline({ ...raw, type: 'imageGeneration' }, stage)
+    }
+    return {
+      ...base,
+      kind: 'tool_call',
+      name: `Extension: ${strOf(raw, 'kind') ?? 'unknown'}`,
       input: raw,
     }
   }
@@ -557,6 +1067,7 @@ export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'starte
     input: raw,
   }
 }
+
 
 export function createCodexHost(opts: HostOptions): LiveHost {
   return new CodexHost(opts)

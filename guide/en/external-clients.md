@@ -24,6 +24,7 @@ External sessions reuse the LingShell composer: `@` references (files / folders 
 - When the CLI asks for permission, asks a question, or asks for plan approval, an interaction card appears in the session window. Question cards reuse the native LingShell question UI (multiple questions, multi-select, and free text); while waiting, concurrent sends are blocked and stopping cancels the run (unhandled interactions are treated as denied / cancelled, never auto-approved).
 - Permissions, questions, and plans are handled entirely in the UI through native `control_request` / JSON-RPC server requests — no need to launch the CLI in a terminal.
 - Subagent progress, status, and results are shown in the top-right "Subagents" dropdown (the same interaction as native sessions) instead of being expanded inline in the timeline; Claude background-subagent `<task-notification>` completion messages are folded into the matching subagent result and never shown as user message bubbles. Async-launched subagents show as running until their completion notification arrives.
+- Codex subagent rollouts are not listed as separate sessions on the left; they are grouped under the parent session's subagent view. Inherited parent context and Codex-injected context messages are filtered out so only real conversation is shown, and `.jsonl.zst` compressed rollouts plus forked / continued session prefixes are supported.
 - External session rows in the left list show running / awaiting / failed state dots, consistent with native sessions.
 
 ## Models and execution modes

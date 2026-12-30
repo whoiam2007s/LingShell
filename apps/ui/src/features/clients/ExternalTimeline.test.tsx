@@ -108,6 +108,55 @@ describe('ExternalTimeline 原生时间线', () => {
     expect(badge.container.textContent).toContain('agent-a1')
   })
 
+  it('挂在 spawn_subagent 调用下的 Codex 生命周期事件不重复生成子代理卡片', () => {
+    const items: ExternalTimelineItem[] = [
+      {
+        id: 'call_spawn', kind: 'tool_call', name: 'spawn_subagent', callId: 'call_spawn',
+        input: { title: 'toolchain', task: '检查日志' }, status: 'completed',
+      },
+      {
+        id: 'sub:1', kind: 'subagent', name: 'toolchain', text: '运行中 · gpt-5',
+        status: 'in_progress', parentId: 'call_spawn',
+      },
+      {
+        id: 'sub:2', kind: 'subagent', name: 'toolchain', text: '已完成 · gpt-5',
+        status: 'completed', parentId: 'call_spawn',
+      },
+      {
+        id: 'call_msg', kind: 'tool_call', name: 'send_message', callId: 'call_msg',
+        input: { target: '/root/toolchain', message: '继续查' }, status: 'completed',
+      },
+    ]
+    const subs = deriveExternalSubagents(items)
+    expect(subs).toHaveLength(1)
+    expect(subs[0]).toMatchObject({
+      subagentId: 'call_spawn', title: 'toolchain', task: '检查日志', status: 'done',
+    })
+    expect(subs[0].steps ?? []).toHaveLength(0)
+
+    const failedItems: ExternalTimelineItem[] = [
+      items[0],
+      {
+        id: 'sub:fail', kind: 'subagent', name: 'toolchain', text: '已中断',
+        status: 'failed', parentId: 'call_spawn',
+      },
+    ]
+    expect(deriveExternalSubagents(failedItems)[0]?.status).toBe('failed')
+
+    const withReportItems: ExternalTimelineItem[] = [
+      ...items,
+      {
+        id: 'report:1', kind: 'assistant', text: '日志检查完毕', parentId: 'call_spawn',
+      },
+    ]
+    const withReport = deriveExternalSubagents(withReportItems)[0]
+    expect(withReport?.summary).toBe('日志检查完毕')
+    expect(withReport?.steps?.map((s) => s.label)).toEqual(['日志检查完毕'])
+
+    const runningOnly = deriveExternalSubagents([items[0], items[1]])[0]
+    expect(runningOnly?.status).toBe('running')
+  })
+
   it('后台子代理 task-notification 不显示为用户气泡，异步启动时徽标保持运行中', () => {
     const runningOutput = JSON.stringify({ subagentId: 'agent_async', status: 'running', summary: '正在后台运行', elapsedMs: 0 })
     const items: ExternalTimelineItem[] = [
