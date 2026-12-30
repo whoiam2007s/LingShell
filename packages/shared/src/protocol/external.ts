@@ -99,6 +99,12 @@ export interface ExternalSessionSummary {
   model?: string
   resumable: boolean
   preview?: string
+  /** 客户端自动派生的子代理 / 内部线程（如 Codex subagent rollout）：不放进顶层会话列表 */
+  isSubagent?: boolean
+  /** 子代理线程的父线程 id */
+  parentId?: string
+  /** 子代理在父线程里的路径（如 /root/toolchain） */
+  agentPath?: string
   /** 已归档：只存灵壳本地状态，不修改客户端会话文件 */
   archived?: boolean
 }

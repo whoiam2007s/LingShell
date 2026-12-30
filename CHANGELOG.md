@@ -2,6 +2,18 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)。版本号在 `apps/desktop/package.json` 与根 `package.json` 中同步维护。
 
+## [0.4.0-beta.4] - 2026-12-30
+
+0.4.0 第四个测试版：彻底修正 Codex 会话读取、会话列表与子代理识别，补齐压缩 rollout 与上下文过滤，外部会话时间线完整展示真实对话。
+
+修复：
+
+- **Codex 会话列表不再出现重复子代理会话**：按 `session_meta.source` / `thread_spawn` / `agent_path` 识别子代理和内部线程，不再把子代理 rollout 当作顶层会话（修复大量「未命名会话」）；父会话仍可正确解析，用户主动 fork 的会话保持显示。
+- **Codex 子代理识别与归并**：`spawn_agent` 统一归一为 `spawn_subagent`，只按真实派生调用生成子代理卡片；`send_message` / `followup_task` / `interacted` 与旧版协作工具事件不再重复算子代理；Started / Completed / Interrupted 生命周期关联同一子代理并正确更新运行中 / 完成 / 失败状态；跨代理消息报告归入对应子代理的摘要与执行步骤，不再混入主对话气泡。
+- **Codex 消息与标题展示修复**：合并去重 `event_msg` / `item_completed` / `response_item` 镜像，补全跨代理消息、子代理活动、hook prompt、动态工具调用、命令数组等解析；按 `subagent_history_start_ordinal`、`history_base` 与 lineage 拼接过滤继承的父上下文；按 Codex 官方规则过滤注入的上下文消息并剥离 `## My request for Codex:` 前缀，修正会话标题与正文。
+- **Codex rollout 读取**：支持 `.jsonl.zst` 压缩 rollout 透明解压、按解压后字节偏移读取历史前缀与分叉续写会话；索引缓存版本升级并自动重建旧摘要缓存。
+- **文档与帮助**：同步更新 README、中英文外部客户端手册与应用内帮助中的 Codex 子代理会话与上下文说明。
+
 ## [0.4.0-beta.3] - 2026-12-30
 
 0.4.0 第三个测试版：外部客户端界面与交互统一复用灵壳原生组件，执行模式改为直接使用客户端原生模式，并修复后台子代理通知显示在对话时间线的问题。

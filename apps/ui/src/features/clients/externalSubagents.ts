@@ -112,19 +112,29 @@ export function deriveExternalSubagents(
       .map((k) => stepOf(k, startedAt))
       .filter((s): s is NonNullable<typeof s> => !!s)
     const rawStatus = asText(parsed.status)
-    const failed = result?.status === 'failed' || item.status === 'failed'
+    const lifecycleKids = kids.filter((k) => k.kind === 'subagent')
+    const lifecycleFailed = lifecycleKids.some((k) => k.status === 'failed')
+    const lifecycleDone = lifecycleKids.some((k) => k.status === 'completed')
+    const lifecycleRunning = lifecycleKids.some((k) => k.status === 'in_progress')
+    const failed = result?.status === 'failed' || item.status === 'failed' || lifecycleFailed
       || rawStatus === 'failed' || rawStatus === 'error' || rawStatus === 'errored'
     const blocked = rawStatus === 'blocked'
     const markRunning = rawStatus === 'running' || rawStatus === 'async_launched'
       || rawStatus === 'in_progress' || rawStatus === 'pending' || result?.status === 'in_progress'
-    const done = !!rawStatus || !!result || !!item.output || item.status === 'completed'
+      || (lifecycleRunning && !lifecycleDone)
+    const done = !!rawStatus || !!result || !!item.output || item.status === 'completed' || lifecycleDone
     const status: SubagentView['status'] = failed
       ? 'failed'
       : blocked ? 'blocked' : markRunning ? 'running' : done ? 'done' : opts.live ? 'running' : 'done'
     const elapsedRaw = parsed.elapsedMs
     const elapsedMs = status !== 'running' && typeof elapsedRaw === 'number' && Number.isFinite(elapsedRaw)
       ? elapsedRaw : undefined
-    const summary = isJson ? rawSummary : (rawSummary ?? result?.output ?? item.output)
+    const agentReports = kids
+      .filter((k) => k.kind === 'assistant')
+      .map((k) => asText(k.text))
+      .filter((x): x is string => !!x)
+    const summary = rawSummary ?? agentReports[agentReports.length - 1]
+      ?? (isJson ? undefined : (result?.output ?? item.output))
     const step = steps[steps.length - 1]
     out.set(sid, {
       subagentId: sid,
@@ -140,10 +150,11 @@ export function deriveExternalSubagents(
     })
   }
 
-  // 只有生命周期事件（Codex subAgentActivity 等）的子代理；同名事件合并成一条
+  // 只有生命周期事件（Codex subAgentActivity 等）的子代理；同名事件合并成一条。
+  // 已经挂在 spawn_subagent 调用下面的生命周期条目（parentId）只用于更新状态，不再另起卡片。
   const seenSubEvents = new Set<string>()
   for (const item of items) {
-    if (item.kind !== 'subagent') continue
+    if (item.kind !== 'subagent' || item.parentId) continue
     if (seenSubEvents.has(item.id)) continue
     seenSubEvents.add(item.id)
     const key = item.name || item.id

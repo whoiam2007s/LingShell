@@ -503,7 +503,10 @@ export class ExternalClientsService {
     if (!targets.length) return
     const state = await this.ensureSessionState()
     for (const summary of targets) {
-      await rm(summary.sourcePath, { force: true })
+      const paths = await idx.sourcePaths(summary.id)
+      for (const p of paths.length ? paths : [summary.sourcePath]) {
+        await rm(p, { force: true })
+      }
       const key = `${platform}:${summary.id}`
       state.delete(key)
       this.titleOverrides?.delete(key)

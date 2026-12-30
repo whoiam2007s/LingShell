@@ -8,8 +8,8 @@ import type {
   ExternalSessionQuery,
   ExternalSessionSummary,
 } from '@lingshell/shared'
-import type { ExternalAdapter } from './adapters/types.js'
-import { findJsonlFiles, isDirectory, readJsonFile, writeJsonAtomic } from './fsUtil.js'
+import type { ExternalAdapter, ExternalSessionFileInfo } from './adapters/types.js'
+import { findJsonlFiles, isDirectory, readJsonFile, stripJsonlExt, writeJsonAtomic } from './fsUtil.js'
 
 interface CacheEntry {
   size: number
@@ -18,8 +18,14 @@ interface CacheEntry {
 }
 
 interface CacheFile {
-  version: 1
+  version: 4
   entries: Record<string, CacheEntry>
+}
+
+interface SessionGroup {
+  summary: ExternalSessionSummary
+  files: ExternalSessionFileInfo[]
+  signature: string
 }
 
 export interface SessionIndexOptions {
@@ -52,9 +58,10 @@ export class ExternalSessionIndex {
   private cacheFile: string
   private onChanged?: SessionIndexOptions['onChanged']
   private cache = new Map<string, CacheEntry>()
+  private groups = new Map<string, SessionGroup>()
   private cacheLoaded = false
   private cacheDirty = false
-  private detailCache = new Map<string, { size: number; mtimeMs: number; bytes: number; detail: ExternalSessionDetail }>()
+  private detailCache = new Map<string, { signature: string; bytes: number; detail: ExternalSessionDetail }>()
   private detailBytes = 0
   private watchers: FSWatcher[] = []
   private watchTimer?: ReturnType<typeof setTimeout>
@@ -71,6 +78,7 @@ export class ExternalSessionIndex {
     if (this.dataDir === dataDir) return
     this.dataDir = dataDir
     this.cache.clear()
+    this.groups.clear()
     this.cacheLoaded = false
     this.detailCache.clear()
     this.detailBytes = 0
@@ -81,7 +89,7 @@ export class ExternalSessionIndex {
     if (this.cacheLoaded) return
     this.cacheLoaded = true
     const loaded = await readJsonFile<CacheFile>(this.cacheFile)
-    if (!loaded || loaded.version !== 1 || !loaded.entries) return
+    if (!loaded || loaded.version !== 4 || !loaded.entries) return
     for (const [p, e] of Object.entries(loaded.entries)) {
       if (e && typeof e.size === 'number' && typeof e.mtimeMs === 'number' && e.summary) {
         this.cache.set(p, e)
@@ -94,7 +102,7 @@ export class ExternalSessionIndex {
     this.cacheDirty = false
     const entries: Record<string, CacheEntry> = {}
     for (const [p, e] of this.cache) entries[p] = e
-    const data: CacheFile = { version: 1, entries }
+    const data: CacheFile = { version: 4, entries }
     try {
       await writeJsonAtomic(this.cacheFile, data)
     } catch {
@@ -122,7 +130,7 @@ export class ExternalSessionIndex {
       const old = this.cache.get(file)
       if (old && old.size === st.size && old.mtimeMs === st.mtimeMs) continue
       try {
-        const fileId = basename(file).replace(/\.jsonl$/i, '')
+        const fileId = stripJsonlExt(basename(file))
         const parsed = await this.adapter.readSummary(file, fileId, st.mtimeMs, st.birthtimeMs)
         const summary: ExternalSessionSummary = {
           platform: this.platform,
@@ -135,6 +143,9 @@ export class ExternalSessionIndex {
           ...(parsed.model ? { model: parsed.model } : {}),
           resumable: true,
           ...(parsed.preview ? { preview: parsed.preview } : {}),
+          ...(parsed.isSubagent ? { isSubagent: true } : {}),
+          ...(parsed.parentId ? { parentId: parsed.parentId } : {}),
+          ...(parsed.agentPath ? { agentPath: parsed.agentPath } : {}),
         }
         this.cache.set(file, { size: st.size, mtimeMs: st.mtimeMs, summary })
         changed = true
@@ -152,15 +163,63 @@ export class ExternalSessionIndex {
       this.cacheDirty = true
       await this.saveCacheIfDirty()
     }
-    const out = [...this.cache.values()].map((e) => e.summary)
+    this.rebuildGroups()
+    const out = [...this.groups.values()].map((g) => g.summary)
     out.sort((a, b) => b.updatedAt - a.updatedAt || b.title.localeCompare(a.title))
     return out
+  }
+
+  /** 同一逻辑会话可能由多个物理 rollout 文件组成（Codex 分页 / 回退续写），按 id 合并成一条 */
+  private rebuildGroups(): void {
+    const byId = new Map<string, { file: string; entry: CacheEntry }[]>()
+    for (const [file, entry] of this.cache) {
+      const id = entry.summary.id || file
+      const list = byId.get(id)
+      if (list) list.push({ file, entry })
+      else byId.set(id, [{ file, entry }])
+    }
+    const groups = new Map<string, SessionGroup>()
+    for (const [id, list] of byId) {
+      list.sort((a, b) =>
+        a.entry.summary.updatedAt - b.entry.summary.updatedAt || a.file.localeCompare(b.file))
+      const files: ExternalSessionFileInfo[] = list.map(({ file, entry }) => ({
+        path: file,
+        size: entry.size,
+        mtimeMs: entry.mtimeMs,
+        summary: entry.summary,
+      }))
+      const primary = files[files.length - 1]
+      let summary = primary.summary
+      if (files.length > 1 && this.adapter.mergeGroupSummary) {
+        try {
+          summary = this.adapter.mergeGroupSummary(files)
+        } catch {
+          summary = primary.summary
+        }
+      }
+      const updatedAt = Math.max(...files.map((f) => f.summary.updatedAt))
+      const createdAt = files
+        .map((f) => f.summary.createdAt)
+        .filter((x): x is number => typeof x === 'number')
+      summary = {
+        ...summary,
+        platform: this.platform,
+        id,
+        sourcePath: primary.path,
+        updatedAt,
+        ...(createdAt.length ? { createdAt: Math.min(...createdAt) } : {}),
+        resumable: true,
+      }
+      const signature = files.map((f) => `${f.path}:${f.size}:${f.mtimeMs}`).join('|')
+      groups.set(id, { summary, files, signature })
+    }
+    this.groups = groups
   }
 
   async list(query?: ExternalSessionQuery): Promise<ExternalSessionSummary[]> {
     this.startWatcher()
     const all = await this.scan()
-    let out = all
+    let out = all.filter((s) => !s.isSubagent)
     if (query?.cwd) out = out.filter((s) => s.cwd === query.cwd)
     if (query?.query?.trim()) {
       const q = query.query.trim().toLowerCase()
@@ -185,34 +244,66 @@ export class ExternalSessionIndex {
     this.detailCache.clear()
     this.detailBytes = 0
     this.onChanged?.(this.platform, 'refresh')
-    return all
+    return all.filter((s) => !s.isSubagent)
   }
 
   async resolve(id: string): Promise<ExternalSessionSummary | undefined> {
     const all = await this.scan()
-    return all.find((s) => s.id === id) ??
-      [...this.cache.values()].map((e) => e.summary).find((s) => basename(s.sourcePath).replace(/\.jsonl$/i, '') === id)
+    const exact = all.find((s) => s.id === id)
+    if (exact) return exact
+    for (const g of this.groups.values()) {
+      if (g.files.some((f) => stripJsonlExt(basename(f.path)) === id)) return g.summary
+    }
+    return undefined
+  }
+
+  async sourcePaths(id: string): Promise<string[]> {
+    await this.scan()
+    let group = this.groups.get(id)
+    if (!group) {
+      const summary = await this.resolve(id)
+      if (!summary) return []
+      group = this.groups.get(summary.id)
+      if (!group) return [summary.sourcePath]
+    }
+    return group.files.map((f) => f.path)
   }
 
   async getDetail(id: string): Promise<ExternalSessionDetail> {
     const summary = await this.resolve(id)
     if (!summary) throw new Error(`找不到外部会话：${id}`)
+    const group = this.groups.get(summary.id)
+    const files = group?.files ?? [{
+      path: summary.sourcePath,
+      size: 0,
+      mtimeMs: summary.updatedAt,
+      summary,
+    }]
+    const cacheKey = `${this.platform}:${summary.id}`
+    const signature = group?.signature ?? summary.sourcePath
+    const hit = this.detailCache.get(cacheKey)
+    if (hit && hit.signature === signature) {
+      // 更新 LRU 顺序
+      this.detailCache.delete(cacheKey)
+      this.detailCache.set(cacheKey, hit)
+      return hit.detail
+    }
     let st
     try {
       st = await stat(summary.sourcePath)
     } catch {
       throw new Error(`会话文件不存在：${summary.sourcePath}`)
     }
-    const cacheKey = `${this.platform}:${summary.sourcePath}`
-    const hit = this.detailCache.get(cacheKey)
-    if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) {
-      // 更新 LRU 顺序
-      this.detailCache.delete(cacheKey)
-      this.detailCache.set(cacheKey, hit)
-      return hit.detail
-    }
-    const parsed = await this.adapter.parseDetail(summary.sourcePath)
-    const large = st.size > 50 * 1024 * 1024
+    const allFiles: ExternalSessionFileInfo[] = [...this.cache.entries()].map(([path, entry]) => ({
+      path, size: entry.size, mtimeMs: entry.mtimeMs, summary: entry.summary,
+    }))
+    const parsed = files.length > 1 && this.adapter.parseGroupDetail
+      ? await this.adapter.parseGroupDetail(files, allFiles)
+      : await this.adapter.parseDetail(summary.sourcePath, allFiles)
+    const totalBytes = files.length > 1
+      ? files.reduce((sum, f) => sum + f.size, 0)
+      : st.size
+    const large = totalBytes > 50 * 1024 * 1024
     const detail: ExternalSessionDetail = {
       platform: this.platform,
       id: summary.id,
@@ -227,12 +318,12 @@ export class ExternalSessionIndex {
       ...(large ? { large: true } : {}),
       ...(parsed.usage ? { usage: parsed.usage } : {}),
     }
-    const approxBytes = st.size
+    const approxBytes = totalBytes
     if (hit) {
       this.detailCache.delete(cacheKey)
       this.detailBytes -= hit.bytes
     }
-    this.detailCache.set(cacheKey, { size: st.size, mtimeMs: st.mtimeMs, bytes: approxBytes, detail })
+    this.detailCache.set(cacheKey, { signature, bytes: approxBytes, detail })
     this.detailBytes += approxBytes
     while (this.detailCache.size > DETAIL_LRU_MAX_ENTRIES || this.detailBytes > DETAIL_LRU_MAX_BYTES) {
       const oldest = this.detailCache.keys().next().value as string | undefined
@@ -282,6 +373,7 @@ export class ExternalSessionIndex {
 
   async clear(options?: { deleteDisk?: boolean }): Promise<void> {
     this.cache.clear()
+    this.groups.clear()
     this.cacheDirty = false
     this.cacheLoaded = true
     this.detailCache.clear()
