@@ -490,8 +490,20 @@ class ClaudeHost implements LiveHost {
 
   private ensureSession(target: LiveTarget): ClaudeSession {
     const existing = this.findSession(target)
-    if (existing && !existing.closed && existing.child && existing.child.exitCode === null) return existing
-    if (existing) this.dropSession(existing)
+    let inheritedControl: ExternalControlState | undefined
+    let inheritedModels: ExternalModelOption[] | undefined
+    let inheritedResolved: Map<string, string> | undefined
+    if (existing && !existing.closed && existing.child && existing.child.exitCode === null) {
+      // 同一会话进程的 cwd 不能在运行时改变；草稿在首轮前切目录后必须换一个进程。
+      // 有运行中的回合时不打断，交给 send 的“正在运行”保护。
+      if (existing.cwd === target.cwd || existing.active) return existing
+      inheritedControl = { ...existing.control }
+      inheritedModels = existing.models
+      inheritedResolved = existing.resolvedModels
+      this.dropSession(existing)
+    } else if (existing) {
+      this.dropSession(existing)
+    }
     const key = targetKey(target)
     const sess: ClaudeSession = {
       key,
@@ -500,9 +512,9 @@ class ClaudeHost implements LiveHost {
       reqSeq: 0,
       pending: new Map(),
       interactions: new Map(),
-      control: {},
-      models: [],
-      resolvedModels: new Map(),
+      control: inheritedControl ?? {},
+      models: inheritedModels ?? [],
+      resolvedModels: inheritedResolved ?? new Map(),
       stderr: '',
       closed: false,
     }
@@ -537,6 +549,7 @@ class ClaudeHost implements LiveHost {
 
   private ensureStarted(sess: ClaudeSession): Promise<void> {
     if (sess.ready) return sess.ready
+    const restoreControl = !!(sess.control.model || sess.control.permissionMode || sess.control.reasoningEffort)
     const args = [
       '--output-format', 'stream-json',
       '--verbose',
@@ -572,15 +585,37 @@ class ClaudeHost implements LiveHost {
       if (sess.closed) return
       this.failSession(sess, `Claude CLI 已退出（${code ?? signal ?? '未知'}）${sess.stderr.trim() ? `：${sess.stderr.trim().slice(-500)}` : ''}`)
     })
-    sess.ready = this.controlRequest(sess, { subtype: 'initialize', hooks: {} }).then((res) => {
+    sess.ready = this.controlRequest(sess, { subtype: 'initialize', hooks: {} }).then(async (res) => {
       const parsed = parseClaudeModels(asRecord(res)?.models)
       sess.models = parsed.models
-      sess.resolvedModels = parsed.resolved
+      if (!sess.resolvedModels.size) sess.resolvedModels = parsed.resolved
       const curMode = asString(asRecord(res)?.current_permission_mode)
-      if (curMode) {
+      if (curMode && !sess.control.permissionMode) {
         sess.control = {
           ...sess.control,
           permissionMode: normalizeClaudeMode(curMode) ?? curMode,
+        }
+      }
+      // 因工作目录变化而重建的进程要恢复之前选好的模型 / 权限 / 思考等级
+      if (restoreControl && !sess.closed && (sess.control.model || sess.control.permissionMode || sess.control.reasoningEffort)) {
+        try {
+          if (sess.control.model) {
+            const r = await this.controlRequest(sess, { subtype: 'set_model', model: sess.control.model })
+            const resolved = asString(asRecord(r)?.model)
+            if (resolved) sess.resolvedModels.set(sess.control.model, resolved)
+          }
+          if (sess.control.permissionMode) {
+            const mode = normalizeClaudeMode(sess.control.permissionMode) ?? sess.control.permissionMode
+            await this.controlRequest(sess, { subtype: 'set_permission_mode', mode })
+          }
+          if (sess.control.reasoningEffort) {
+            await this.controlRequest(sess, {
+              subtype: 'apply_flag_settings',
+              settings: { effortLevel: sess.control.reasoningEffort },
+            })
+          }
+        } catch {
+          /* 恢复控制项失败时保留 CLI 初始化状态，不阻塞本轮发送 */
         }
       }
       this.emitControl(sess)

@@ -29,6 +29,16 @@ function baseName(p?: string): string {
   return p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p
 }
 
+/** 按工作目录分组时的规范化键：Windows 路径大小写、分隔符、末尾斜杠统一 */
+export function cwdGroupKey(cwd?: string): string {
+  const p = (cwd ?? '').trim()
+  if (!p) return ''
+  if (/^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('\\\\')) {
+    return p.replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase()
+  }
+  return p.replace(/\/+$/, '') || '/'
+}
+
 export function ExternalSessionList({ platform, info, activeId, onOpenSession, onNewChat, onOpenSettings }: {
   platform: ExternalPlatformId
   info?: ExternalPlatformInfo
@@ -143,18 +153,34 @@ export function ExternalSessionList({ platform, info, activeId, onOpenSession, o
 
   const groups = useMemo(() => {
     const map = new Map<string, ExternalSessionSummary[]>()
+    const cwds = new Map<string, string>()
     for (const s of sessions) {
       if (s.archived) continue
-      const key = s.cwd || ''
+      const key = cwdGroupKey(s.cwd)
       const arr = map.get(key)
-      if (arr) arr.push(s); else map.set(key, [s])
+      if (arr) arr.push(s)
+      else {
+        map.set(key, [s])
+        if (s.cwd) cwds.set(key, s.cwd)
+      }
     }
-    return [...map.entries()].map(([cwd, items]) => ({
-      cwd,
-      key: cwd || '@none',
+    const list = [...map.entries()].map(([key, items]) => ({
+      cwd: cwds.get(key) ?? '',
+      key: key || '@none',
       items: items.sort((a, b) => b.updatedAt - a.updatedAt),
       latest: Math.max(...items.map((i) => i.updatedAt)),
     })).sort((a, b) => b.latest - a.latest)
+    // 不同绝对路径但同名目录（如 D:\a\app 与 D:\b\app）显示完整路径，避免看起来像重复项目
+    const nameCounts = new Map<string, number>()
+    for (const g of list) {
+      const name = baseName(g.cwd) || tr('未记录工作目录')
+      nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1)
+    }
+    return list.map((g) => {
+      const base = baseName(g.cwd) || tr('未记录工作目录')
+      const duplicated = (nameCounts.get(base) ?? 0) > 1
+      return { ...g, label: duplicated && g.cwd ? g.cwd : base }
+    })
   }, [sessions])
 
   const archivedSessions = useMemo(
@@ -328,12 +354,12 @@ export function ExternalSessionList({ platform, info, activeId, onOpenSession, o
     )
   }
 
-  const projectRow = (g: { cwd: string; key: string; items: ExternalSessionSummary[] }) => {
+  const projectRow = (g: { cwd: string; key: string; label: string; items: ExternalSessionSummary[] }) => {
     const key = groupCollapseKey(g.key)
     const open = q ? true : !(collapsed[key] ?? false)
     const menuOpen = groupMenu?.key === g.key
     return (
-      <div key={g.key}>
+      <div key={g.key} data-external-group={g.key}>
         <div className="group flex items-center gap-1 rounded-md px-2 py-1 text-[12px] hover:bg-[var(--color-bg-hover)]">
           <button onClick={() => toggleCollapsed(key)} title={open ? tr('收起') : tr('展开')} aria-expanded={open}
             className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--color-text-muted)] hover:bg-[var(--color-bg-hover)]">
@@ -341,7 +367,7 @@ export function ExternalSessionList({ platform, info, activeId, onOpenSession, o
           </button>
           <button onClick={() => toggleCollapsed(key)} title={g.cwd || undefined} className="flex min-w-0 flex-1 items-center gap-1.5 text-left">
             <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--color-accent)]" />
-            <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text-primary)]">{baseName(g.cwd) || tr('未记录工作目录')}</span>
+            <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--color-text-primary)]">{g.label}</span>
             <span className="shrink-0 tabular-nums text-[10.5px] text-[var(--color-text-muted)]">{g.items.length}</span>
           </button>
           <button onClick={(e) => { e.stopPropagation(); onNewChat(g.cwd || undefined) }} title={tr('在这个工作目录里新建对话')}

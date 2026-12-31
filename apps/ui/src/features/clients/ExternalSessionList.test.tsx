@@ -133,6 +133,28 @@ describe('ExternalSessionList', () => {
     expect(container.textContent).not.toContain('旧会话')
   })
 
+  it('同一工作目录的路径大小写 / 分隔符 / 末尾斜杠差异合并为一个项目组', async () => {
+    const now = Date.now()
+    listSessions.mockResolvedValue([
+      session('w1', 'Win 一', 'C:\\Repo\\App', { updatedAt: now }),
+      session('w2', 'Win 二', 'c:/repo/app/', { updatedAt: now - 1000 }),
+      session('w3', 'Other 一', 'D:\\Other\\App', { updatedAt: now - 2000 }),
+    ])
+    const { container } = render(
+      <ExternalSessionList platform="codex" activeId={null} onOpenSession={() => {}} onNewChat={() => {}} onOpenSettings={() => {}} />,
+    )
+    await waitFor(() => expect(container.querySelector('[data-external-session="w1"]')).not.toBeNull())
+    const groups = [...container.querySelectorAll('[data-external-group]')]
+    expect(groups).toHaveLength(2)
+    const merged = groups.find((g) => g.querySelector('[data-external-session="w1"]'))
+    expect(merged?.querySelectorAll('[data-external-session]')).toHaveLength(2)
+    expect(merged?.textContent).toContain('Win 一')
+    expect(merged?.textContent).toContain('Win 二')
+    // 不同绝对路径但同名的目录展示完整路径，避免看着像重复项目
+    expect(container.textContent).toContain('C:\\Repo\\App')
+    expect(container.textContent).toContain('D:\\Other\\App')
+  })
+
   it('支持行内重命名会话', async () => {
     listSessions.mockResolvedValue([
       session('a1', 'Alpha 对话', '/work/alpha'),

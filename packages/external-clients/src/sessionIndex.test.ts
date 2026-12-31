@@ -535,4 +535,54 @@ describe('外部会话索引', () => {
       idx.dispose()
     }
   })
+
+  it('Claude 子代理 JSONL 不参与索引，不会覆盖父会话内容', async () => {
+    const dataDir = join(tmp, 'claude')
+    const projDir = join(dataDir, 'projects', '-fixture-proj')
+    const subDir = join(projDir, 'sess_parent', 'subagents')
+    mkdirSync(subDir, { recursive: true })
+    const parentFile = join(projDir, 'sess_parent.jsonl')
+    const subFile = join(subDir, 'agent-a1.jsonl')
+    const old = new Date('2026-03-05T01:00:00.000Z')
+    const recent = new Date('2026-03-05T02:00:00.000Z')
+    writeFileSync(parentFile, [
+      {
+        type: 'user', sessionId: 'sess_parent', cwd: '/fixture/proj',
+        uuid: 'u1', timestamp: old.toISOString(),
+        message: { role: 'user', content: '父会话问题' },
+      },
+      {
+        type: 'assistant', sessionId: 'sess_parent', cwd: '/fixture/proj',
+        uuid: 'a1', timestamp: old.toISOString(),
+        message: { role: 'assistant', content: [{ type: 'text', text: '父会话回答' }] },
+      },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n')
+    writeFileSync(subFile, [
+      {
+        type: 'user', isSidechain: true, agentId: 'a1',
+        sessionId: 'sess_parent', cwd: '/fixture/proj',
+        uuid: 'su1', timestamp: recent.toISOString(),
+        message: { role: 'user', content: '子代理内部内容' },
+      },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n')
+    utimesSync(parentFile, old, old)
+    utimesSync(subFile, recent, recent)
+
+    const idx = new ExternalSessionIndex({
+      platform: 'claude', adapter: claudeAdapter, dataDir,
+      cacheFile: join(tmp, 'cache', 'claude-subagent.json'),
+    })
+    try {
+      const list = await idx.list()
+      expect(list.map((s) => s.id)).toEqual(['sess_parent'])
+      expect(list[0]).toMatchObject({ title: '父会话问题' })
+      expect(await idx.sourcePaths('sess_parent')).toEqual([parentFile])
+      const detail = await idx.getDetail('sess_parent')
+      expect(detail.items.some((x) => x.text === '父会话问题')).toBe(true)
+      expect(detail.items.some((x) => x.text === '父会话回答')).toBe(true)
+      expect(detail.items.some((x) => x.text === '子代理内部内容')).toBe(false)
+    } finally {
+      idx.dispose()
+    }
+  })
 })

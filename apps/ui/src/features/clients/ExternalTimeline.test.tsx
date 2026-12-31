@@ -157,6 +157,31 @@ describe('ExternalTimeline 原生时间线', () => {
     expect(runningOnly?.status).toBe('running')
   })
 
+  it('Codex 生命周期条目 callId 与 parentId 相同时不会递归崩溃', () => {
+    const items: ExternalTimelineItem[] = [
+      {
+        id: 'call_spawn', kind: 'tool_call', name: 'spawn_subagent', callId: 'call_spawn',
+        input: { title: 'toolchain', task: '检查日志' }, status: 'completed',
+      },
+      {
+        id: 'codex:call_spawn', kind: 'subagent', name: 'toolchain', text: '运行中',
+        status: 'in_progress', callId: 'call_spawn', parentId: 'call_spawn',
+      },
+      {
+        id: 'codex:sub:done', kind: 'subagent', name: 'toolchain', text: '已完成',
+        status: 'completed', callId: 'sub:done', parentId: 'call_spawn',
+      },
+      { id: 'report:1', kind: 'assistant', text: '日志检查完毕', callId: 'call_spawn', parentId: 'call_spawn' },
+    ]
+    const { container } = render(<ExternalTimeline items={items} cwd="/fixture/proj" />)
+    expect(container.querySelectorAll('[data-timeline-kind="tool_call"]')).toHaveLength(1)
+    expect(container.textContent).toContain('spawn_subagent')
+    expect(container.textContent).not.toContain('日志检查完毕')
+    const subs = deriveExternalSubagents(items)
+    expect(subs).toHaveLength(1)
+    expect(subs[0]).toMatchObject({ subagentId: 'call_spawn', status: 'done', summary: '日志检查完毕' })
+  })
+
   it('后台子代理 task-notification 不显示为用户气泡，异步启动时徽标保持运行中', () => {
     const runningOutput = JSON.stringify({ subagentId: 'agent_async', status: 'running', summary: '正在后台运行', elapsedMs: 0 })
     const items: ExternalTimelineItem[] = [

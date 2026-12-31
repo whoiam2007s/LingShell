@@ -66,7 +66,10 @@ export function ExternalChatPanel({
   onPlatformsChanged: () => void
   onOpenSettings: (tab?: SettingsTab) => void
 }) {
-  const [detail, setDetail] = useState<ExternalSessionDetail | null>(null)
+  const [detailRaw, setDetail] = useState<ExternalSessionDetail | null>(null)
+  // 切换会话的渲染帧里 detail 可能还属于上一个会话；只认当前 sessionId 的详情，
+  // 避免用旧 cwd 去取用量 / 控制 / 发送。
+  const detail = !sessionId ? detailRaw : (detailRaw?.id === sessionId ? detailRaw : null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState('')
   const [detailFetchedAt, setDetailFetchedAt] = useState(0)
@@ -193,7 +196,7 @@ export function ExternalChatPanel({
     draftId,
     cwd: effectiveCwd,
     detailUsage: detail?.usage,
-    enabled: active && !!info,
+    enabled: active && !!info && (!sessionId || !!detail),
   })
   useEffect(() => { setUsageOpen(false) }, [platform, sessionId, draftId])
 
@@ -397,7 +400,7 @@ export function ExternalChatPanel({
   })
 
   const pickModel = async (id: string) => {
-    if (!info || controlBusy || activeRun) return
+    if (!info || controlBusy || activeRun || (sessionId && !detail)) return
     const prev = control
     setPendingModel(id); setControlBusy('model'); setPanelError('')
     try {
@@ -413,7 +416,7 @@ export function ExternalChatPanel({
   }
 
   const pickEffort = async (effort: string) => {
-    if (!info || controlBusy || activeRun) return
+    if (!info || controlBusy || activeRun || (sessionId && !detail)) return
     const prev = control
     setPendingEffort(effort); setControlBusy('effort'); setPanelError('')
     try {
@@ -429,7 +432,7 @@ export function ExternalChatPanel({
   }
 
   const applyMode = async (mode: string, riskAck: boolean) => {
-    if (!info || controlBusy || activeRun) return
+    if (!info || controlBusy || activeRun || (sessionId && !detail)) return
     const prev = control
     setControlBusy('mode'); setPanelError('')
     try {
@@ -447,7 +450,7 @@ export function ExternalChatPanel({
   }
 
   const pickMode = (mode: string) => {
-    if (!info || controlBusy || activeRun) return
+    if (!info || controlBusy || activeRun || (sessionId && !detail)) return
     const m = info.permissions.find((p) => p.id === mode)
     if (!m || !m.supported || !info.capabilities.setPermissionMode) return
     if (m.needsRiskAck) { setRiskMode(mode); return }
@@ -563,12 +566,14 @@ export function ExternalChatPanel({
   const curEffort = control.reasoningEffort ?? curModelOption?.defaultReasoningEffort
   const modelDisabledReason = info && !info.capabilities.setModel
     ? tr('当前 CLI 协议不支持直接切换模型')
-    : activeRun ? tr('运行中不能切换模型')
-      : controlBusy === 'model' || controlBusy === 'effort' ? tr('正在切换…') : undefined
+    : sessionId && !detail ? tr('正在加载会话…')
+      : activeRun ? tr('运行中不能切换模型')
+        : controlBusy === 'model' || controlBusy === 'effort' ? tr('正在切换…') : undefined
   const effortDisabledReason = info && !info.capabilities.setReasoningEffort
     ? tr('当前 CLI 协议不支持直接切换思考等级')
-    : activeRun ? tr('运行中不能切换思考等级')
-      : controlBusy === 'effort' || controlBusy === 'model' ? tr('正在切换…') : undefined
+    : sessionId && !detail ? tr('正在加载会话…')
+      : activeRun ? tr('运行中不能切换思考等级')
+        : controlBusy === 'effort' || controlBusy === 'model' ? tr('正在切换…') : undefined
 
   const menus = (
     <div className="flex shrink-0">
@@ -758,7 +763,7 @@ export function ExternalChatPanel({
             <ExternalModeChip
               modes={permissionModes}
               mode={currentMode}
-              disabled={!!activeRun || controlBusy === 'mode'}
+              disabled={!!activeRun || controlBusy === 'mode' || (!!sessionId && !detail)}
               canSwitch={!!info?.capabilities.setPermissionMode}
               onPick={pickMode}
             />
