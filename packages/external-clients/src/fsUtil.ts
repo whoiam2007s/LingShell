@@ -139,7 +139,7 @@ export async function* readJsonlLines(
 /** 递归收集指定根目录下的 *.jsonl / *.jsonl.zst 文件（跳过符号链接，限制深度；同名时优先明文） */
 export async function findJsonlFiles(
   roots: string[],
-  opts?: { maxDepth?: number; maxFiles?: number },
+  opts?: { maxDepth?: number; maxFiles?: number; excludeDir?: (name: string, fullPath: string) => boolean },
 ): Promise<string[]> {
   const maxDepth = opts?.maxDepth ?? 6
   const maxFiles = opts?.maxFiles ?? 5000
@@ -157,7 +157,10 @@ export async function findJsonlFiles(
       if (out.length >= maxFiles) return
       const full = join(dir, e.name)
       if (e.isSymbolicLink()) continue
-      if (e.isDirectory()) await walk(full, depth + 1)
+      if (e.isDirectory()) {
+        if (opts?.excludeDir?.(e.name, full)) continue
+        await walk(full, depth + 1)
+      }
       else if (e.isFile() && /\.jsonl(?:\.zst)?$/i.test(e.name) && !seen.has(full)) {
         seen.add(full)
         out.push(full)

@@ -1,5 +1,6 @@
 // 外部会话时间线：用灵壳原生消息 / 思考 / 工具组件渲染，工具结果按 callId 合并回工具卡
 // 子代理内部过程不内联展开，统一放到标题栏右上角「子代理」下拉（与原生一致）
+import { useMemo } from 'react'
 import { FileText, Info } from 'lucide-react'
 import { tr, type ExternalTimelineItem } from '@lingshell/shared'
 import {
@@ -98,23 +99,23 @@ function pairRows(items: ExternalTimelineItem[]): Row[] {
     else grouped.set(it.parentId, [it])
   }
   const attached = new Set<string>()
-  const attach = (rows: Row[]) => {
-    const byCall = new Map<string, Row>()
-    for (const row of rows) {
-      if (row.item.kind === 'tool_call' && row.item.callId) byCall.set(row.item.callId, row)
-    }
+  const attach = (rows: Row[], ancestors: Set<string>) => {
     for (const row of rows) {
       const key = row.item.callId
-      if (!row.item.parentId && !key) continue
-      const childItems = key ? grouped.get(key) : undefined
+      if (!key || attached.has(key) || ancestors.has(key)) continue
+      const childItems = grouped.get(key)
       if (!childItems?.length) continue
-      if (key) attached.add(key)
+      attached.add(key)
       const childRows = pairRowsSingle(childItems)
       row.children = [...(row.children ?? []), ...childRows]
-      attach(childRows)
+      // 子条目的 callId 可能与父 callId 相同（如 Codex subAgentActivity started），
+      // 也可能互相引用成环；用已挂载集合截断，避免无限递归导致整窗白/黑屏。
+      const nextAncestors = new Set(ancestors)
+      nextAncestors.add(key)
+      attach(childRows, nextAncestors)
     }
   }
-  attach(root)
+  attach(root, new Set())
   for (const [parentId, childItems] of grouped) {
     if (attached.has(parentId)) continue
     root.push(...pairRowsSingle(childItems))
@@ -216,20 +217,23 @@ export function ExternalTimeline({ items, cwd, live = false }: {
   cwd?: string
   live?: boolean
 }) {
-  const rows = pairRows(items)
-  const blocks: ({ type: 'user'; row: Row } | { type: 'ai'; rows: Row[] } | { type: 'system'; row: Row })[] = []
-  for (const row of rows) {
-    if (row.item.kind === 'subagent' || isTaskNotificationUser(row.item)) continue
-    if (row.item.kind === 'user') {
-      blocks.push({ type: 'user', row })
-    } else if (row.item.kind === 'system' || row.item.kind === 'summary') {
-      blocks.push({ type: 'system', row })
-    } else {
-      const last = blocks[blocks.length - 1]
-      if (last && last.type === 'ai') last.rows.push(row)
-      else blocks.push({ type: 'ai', rows: [row] })
+  const rows = useMemo(() => pairRows(items), [items])
+  const blocks = useMemo(() => {
+    const next: ({ type: 'user'; row: Row } | { type: 'ai'; rows: Row[] } | { type: 'system'; row: Row })[] = []
+    for (const row of rows) {
+      if (row.item.kind === 'subagent' || isTaskNotificationUser(row.item)) continue
+      if (row.item.kind === 'user') {
+        next.push({ type: 'user', row })
+      } else if (row.item.kind === 'system' || row.item.kind === 'summary') {
+        next.push({ type: 'system', row })
+      } else {
+        const last = next[next.length - 1]
+        if (last && last.type === 'ai') last.rows.push(row)
+        else next.push({ type: 'ai', rows: [row] })
+      }
     }
-  }
+    return next
+  }, [rows])
   return (
     <ChatWorkDirContext.Provider value={cwd}>
       <div data-external-timeline className="space-y-0.5">

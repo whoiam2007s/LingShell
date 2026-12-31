@@ -9,6 +9,7 @@ import { codexAdapter } from './codex.js'
 import { codexItemToTimeline, codexUserContentText } from '../protocol/codex.js'
 
 const fixture = (p: string) => fileURLToPath(new URL(`../../fixtures/${p}`, import.meta.url))
+type GroupFiles = Parameters<NonNullable<typeof codexAdapter.parseGroupDetail>>[0]
 
 describe('Claude Code 适配器', () => {
   it('有界读头部生成摘要（跳过消息正文）', async () => {
@@ -1666,6 +1667,7 @@ describe('Codex 消息与工具完整性', () => {
       expect(spawnCalls).toHaveLength(1)
       expect(spawnCalls[0]).toMatchObject({
         callId: 'call_spawn_1',
+        status: 'completed',
         input: { title: 'toolchain', task: '检查日志', task_name: 'toolchain', agent_type: 'worker' },
       })
       const sendCall = d.items.find((x) => x.kind === 'tool_call' && x.callId === 'call_msg_1')
@@ -1680,6 +1682,7 @@ describe('Codex 消息与工具完整性', () => {
       const life = d.items.filter((x) => x.kind === 'subagent')
       expect(life).toHaveLength(2)
       expect(life.every((x) => x.parentId === 'call_spawn_1')).toBe(true)
+      expect(life.every((x) => x.callId === undefined)).toBe(true)
       expect(life.map((x) => x.name)).toEqual(['toolchain', 'toolchain'])
       expect(life.map((x) => x.status)).toEqual(['in_progress', 'completed'])
       expect(life[1]?.text).toContain('已完成')
@@ -1692,6 +1695,171 @@ describe('Codex 消息与工具完整性', () => {
       expect(reports.every((x) => x.parentId === 'call_spawn_1')).toBe(true)
       expect(d.items.some((x) =>
         x.kind === 'user' && (x.text === '日志检查完毕' || x.text === '旧格式汇报'))).toBe(false)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('投递提示的 raw function_call_output 不产生孤立工具输出，工具名回退 name/namespace', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lingshell-codex-deliver-'))
+    try {
+      const file = join(dir, 'rollout-2026-03-07T00-00-00-thread_deliver.jsonl')
+      const records = [
+        { timestamp: '2026-03-07T00:00:00.000Z', type: 'session_meta', payload: { id: 'thread_deliver', cwd: '/fixture' } },
+        {
+          timestamp: '2026-03-07T00:00:01.000Z', type: 'event_msg',
+          payload: {
+            type: 'item_completed',
+            item: {
+              type: 'FunctionCallOutput', id: 'fco_1', name: 'send_message_to_thread',
+              namespace: 'codex_app', kind: 'delegation', output: '委派给子代理的提示',
+            },
+          },
+        },
+        {
+          timestamp: '2026-03-07T00:00:02.000Z', type: 'response_item',
+          payload: { type: 'function_call_output', call_id: 'call_deliver', output: '委派给子代理的提示' },
+        },
+        {
+          timestamp: '2026-03-07T00:00:03.000Z', type: 'response_item',
+          payload: {
+            type: 'function_call_output', call_id: 'call_orphan',
+            name: 'read_file', namespace: 'codex_app', output: '文件内容',
+          },
+        },
+      ]
+      writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n')
+      const d = await codexAdapter.parseDetail(file)
+      expect(d.items.filter((x) => x.kind === 'user' && x.text === '委派给子代理的提示')).toHaveLength(1)
+      expect(d.items.some((x) => x.kind === 'tool_result' && x.output === '委派给子代理的提示')).toBe(false)
+      expect(d.items.find((x) => x.kind === 'tool_result' && x.callId === 'call_orphan'))
+        .toMatchObject({ name: 'codex_app__read_file', output: '文件内容' })
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('AgentMessage 只有 message 字段时摘要与详情仍能显示', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lingshell-codex-message-'))
+    try {
+      const file = join(dir, 'rollout-2026-03-06T03-00-00-thread_msg_field.jsonl')
+      const records = [
+        { timestamp: '2026-03-06T03:00:00.000Z', type: 'session_meta', payload: { id: 'thread_msg_field' } },
+        {
+          timestamp: '2026-03-06T03:00:01.000Z', type: 'event_msg',
+          payload: { type: 'item_completed', item: { type: 'AgentMessage', id: 'am1', message: '旧格式回答' } },
+        },
+      ]
+      writeFileSync(file, records.map((r) => JSON.stringify(r)).join('\n') + '\n')
+      const summary = await codexAdapter.readSummary(file, 'thread_msg_field', 100, 0)
+      expect(summary.preview).toBe('旧格式回答')
+      const d = await codexAdapter.parseDetail(file)
+      expect(d.items.find((x) => x.kind === 'assistant' && x.text === '旧格式回答')).toBeTruthy()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('子代理线程自身分页续写仍拼接前几页（不并入父线程对话）', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lingshell-codex-subcont-'))
+    try {
+      const rootId = '11111111-1111-5111-8111-111111111111'
+      const childId = '22222222-2222-5222-8222-222222222222'
+      const contRolloutId = '33333333-3333-5333-8333-333333333333'
+      const baseFile = join(dir, `rollout-2026-03-05T01-00-00-${childId}.jsonl`)
+      const contFile = join(dir, `rollout-2026-03-05T02-00-00-${childId}_${contRolloutId}.jsonl`)
+      const source = { subagent: { thread_spawn: { parent_thread_id: rootId, depth: 1, agent_path: '/root/worker' } } }
+      writeFileSync(baseFile, [
+        {
+          timestamp: '2026-03-05T01:00:00.000Z', type: 'session_meta',
+          payload: { id: childId, cwd: '/fixture', source, subagent_history_start_ordinal: 1 },
+        },
+        {
+          timestamp: '2026-03-05T01:00:01.000Z', ordinal: 1, type: 'response_item',
+          payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '子代理第一页' }] },
+        },
+      ].map((r) => JSON.stringify(r)).join('\n') + '\n')
+      writeFileSync(contFile, [
+        {
+          timestamp: '2026-03-05T02:00:00.000Z', type: 'session_meta',
+          payload: {
+            id: childId, cwd: '/fixture', source, subagent_history_start_ordinal: 1,
+            history_base: { thread_id: childId, end_ordinal_exclusive: 2 },
+          },
+        },
+        {
+          timestamp: '2026-03-05T02:00:01.000Z', ordinal: 3, type: 'response_item',
+          payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '子代理第二页' }] },
+        },
+      ].map((r) => JSON.stringify(r)).join('\n') + '\n')
+      // 故意让父页 mtime 更新：仍须按 history_base 引用关系选中续页为叶子
+      const old = new Date('2026-03-05T01:00:00.000Z')
+      const recent = new Date('2026-03-05T02:00:00.000Z')
+      utimesSync(baseFile, recent, recent)
+      utimesSync(contFile, old, old)
+      const baseSummary = await codexAdapter.readSummary(baseFile, childId, recent.getTime(), 0)
+      const contSummary = await codexAdapter.readSummary(contFile, childId, old.getTime(), 0)
+      const files = [
+        { path: baseFile, size: 0, mtimeMs: recent.getTime(), summary: baseSummary },
+        { path: contFile, size: 0, mtimeMs: old.getTime(), summary: contSummary },
+      ]
+      const d = await codexAdapter.parseGroupDetail!(files as unknown as GroupFiles, files as unknown as GroupFiles)
+      expect(d.items.filter((x) => x.kind === 'user').map((x) => x.text)).toEqual(['子代理第一页', '子代理第二页'])
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('attached fork 缺少 forked_from_ordinal_exclusive 时按官方回退规则隐藏父前缀', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'lingshell-codex-forkcut-'))
+    try {
+      const parentThreadId = '44444444-4444-5444-8444-444444444444'
+      const childId = '55555555-5555-5555-8555-555555555555'
+      const parentFile = join(dir, `rollout-2026-03-06T00-00-00-${parentThreadId}_parent_rollout_uuid.jsonl`)
+      const childFile = join(dir, `rollout-2026-03-06T01-00-00-${childId}.jsonl`)
+      writeFileSync(parentFile, [
+        {
+          timestamp: '2026-03-06T00:00:00.000Z', ordinal: 0, type: 'session_meta',
+          payload: { id: parentThreadId, cwd: '/fixture' },
+        },
+        {
+          timestamp: '2026-03-06T00:00:01.000Z', ordinal: 1, type: 'response_item',
+          payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '父线程旧内容' }] },
+        },
+      ].map((r) => JSON.stringify(r)).join('\n') + '\n')
+      writeFileSync(childFile, [
+        {
+          timestamp: '2026-03-06T01:00:00.000Z', ordinal: 0, type: 'session_meta',
+          payload: {
+            id: childId, cwd: '/fixture', attached_thread: true, forked_from_id: parentThreadId,
+            history_base: { thread_id: 'parent_rollout_uuid', end_ordinal_exclusive: 2 },
+          },
+        },
+        {
+          timestamp: '2026-03-06T01:00:00.500Z', ordinal: 1, type: 'response_item',
+          payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '父线程旧内容' }] },
+        },
+        {
+          timestamp: '2026-03-06T01:00:01.000Z', ordinal: 2, type: 'event_msg',
+          payload: { type: 'turn_aborted' },
+        },
+        {
+          timestamp: '2026-03-06T01:00:02.000Z', ordinal: 3, type: 'response_item',
+          payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '子线程自己的问题' }] },
+        },
+      ].map((r) => JSON.stringify(r)).join('\n') + '\n')
+      const old = new Date('2026-03-06T00:00:00.000Z')
+      const recent = new Date('2026-03-06T01:00:00.000Z')
+      utimesSync(parentFile, old, old)
+      utimesSync(childFile, recent, recent)
+      const parentSummary = await codexAdapter.readSummary(parentFile, parentThreadId, old.getTime(), 0)
+      const childSummary = await codexAdapter.readSummary(childFile, childId, recent.getTime(), 0)
+      const files = [
+        { path: parentFile, size: 0, mtimeMs: old.getTime(), summary: parentSummary },
+        { path: childFile, size: 0, mtimeMs: recent.getTime(), summary: childSummary },
+      ]
+      const d = await codexAdapter.parseGroupDetail!(files as unknown as GroupFiles, files as unknown as GroupFiles)
+      expect(d.items.filter((x) => x.kind === 'user').map((x) => x.text)).toEqual(['子线程自己的问题'])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

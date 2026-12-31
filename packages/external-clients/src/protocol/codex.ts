@@ -391,6 +391,8 @@ interface CodexThread {
   overridePermission?: boolean
   overrideEffort?: string
   startSeq: number
+  /** 已取消 / 已被新回合取代的 turnId，迟到的 started / completed 通知必须忽略 */
+  staleTurnIds: Set<string>
 }
 
 function textList(raw: unknown): string {
@@ -698,7 +700,7 @@ function imageGenerationOutput(raw: Record<string, unknown>): {
   }
 }
 
-function isDeliveredPromptOutput(raw: Record<string, unknown>): boolean {
+export function isDeliveredPromptOutput(raw: Record<string, unknown>): boolean {
   if (raw.isSteer === true || raw.is_steer === true) return true
   const kind = (asString(raw.kind) ?? '').toLowerCase()
   if (kind === 'delegation' || kind === 'automation') return true
@@ -734,7 +736,8 @@ export function codexItemToTimeline(raw: Record<string, unknown>, stage: 'starte
   }
   if (type === 'userMessage') return undefined
   if (type === 'agentMessage') {
-    const text = asString(raw.text) ?? codexUserContentText(raw.content)
+    const text = [asString(raw.text), codexUserContentText(raw.content), asString(raw.message)]
+      .find((text) => !!text?.trim()) ?? ''
     if (!text.trim()) return undefined
     return { id: `codex:${id}`, kind: 'assistant', text }
   }
@@ -1103,7 +1106,15 @@ class CodexHost implements LiveHost {
 
   private ensureThread(target: LiveTarget): CodexThread {
     const found = this.findThread(target)
-    if (found) return found
+    if (found) {
+      // 草稿在首轮对话前可能已因切模型 / 权限创建过空线程；工作目录改了之后
+      // 需要丢弃旧的 thread/start 结果，按新 cwd 重新建空线程（保留模型 / 权限选择）。
+      if (found.cwd !== target.cwd && !found.hasTurns && !found.active) {
+        found.cwd = target.cwd
+        found.loaded = false
+      }
+      return found
+    }
     const mode = CODEX_PERMISSIONS.find((p) => p.isDefault) ?? CODEX_PERMISSIONS[0]
     const sandbox = mode.sandbox ?? 'read-only'
     const approvalPolicy = mode.approvalPolicy ?? 'untrusted'
@@ -1121,6 +1132,7 @@ class CodexHost implements LiveHost {
       control: { permissionMode: modeId },
       interactions: new Map(),
       startSeq: 0,
+      staleTurnIds: new Set(),
     }
     this.threads.set(thread.key, thread)
     return thread
@@ -1556,10 +1568,19 @@ class CodexHost implements LiveHost {
       return
     }
     if (method === 'turn/started') {
-      if (!hit) return
+      const thread = (threadId ? this.findThreadById(threadId) : undefined) ?? hit?.thread
+      const run = thread?.active ?? hit?.run
+      if (!thread || !run) return
       const turn = asRecord(params.turn)
       const tid = asString(turn?.id)
-      if (tid) hit.run.turnId = tid
+      if (!tid) return
+      if (thread.staleTurnIds.has(tid)) return
+      // 新回合已经拿到 turnId 后，迟到的旧 turn/started 不能覆盖它
+      if (run.turnId && run.turnId !== tid) {
+        thread.staleTurnIds.add(tid)
+        return
+      }
+      run.turnId = tid
       return
     }
     if (method === 'turn/completed') {
@@ -1567,6 +1588,15 @@ class CodexHost implements LiveHost {
       const run = thread?.active
       if (!thread || !run || !threadId) return
       const turn = asRecord(params.turn)
+      const tid = asString(turn?.id)
+      // 旧回合取消 / 被新回合取代后，服务端仍可能补发它的完成通知；
+      // 必须按 turnId 过滤，不能把当前新回合误标成完成（或写坏 thread.active）。
+      if (tid && thread.staleTurnIds.has(tid)) return
+      if (tid && run.turnId && run.turnId !== tid) {
+        thread.staleTurnIds.add(tid)
+        return
+      }
+      if (tid) thread.staleTurnIds.add(tid)
       const status = asString(turn?.status) ?? 'completed'
       if (status === 'failed' || status === 'error') {
         const err = asRecord(turn?.error)
@@ -1580,7 +1610,7 @@ class CodexHost implements LiveHost {
       } else {
         run.emit({ type: 'completed', runId: run.runId, sessionId: thread.threadId })
       }
-      thread.active = undefined
+      if (thread.active === run) thread.active = undefined
       this.runs.delete(run.runId)
       return
     }
@@ -1789,14 +1819,39 @@ class CodexHost implements LiveHost {
       const res = await this.rpc('turn/start', params, 20000)
       const turn = asRecord(asRecord(res)?.turn)
       const tid = asString(turn?.id)
-      if (tid) run.turnId = tid
+      if (run.cancelled) {
+        // 取消发生在 turn/start 响应回来之前：补发中断，且不要碰可能已经开始的新回合
+        if (tid) {
+          thread.staleTurnIds.add(tid)
+          const thid = thread.threadId
+          if (thid) {
+            try {
+              await this.rpc('turn/interrupt', { threadId: thid, turnId: tid }, 5000)
+            } catch {
+              /* 回合可能已经退出；忽略即可 */
+            }
+          }
+        }
+        return
+      }
+      if (tid) {
+        if (thread.staleTurnIds.has(tid)) return
+        if (run.turnId && run.turnId !== tid) {
+          thread.staleTurnIds.add(tid)
+          return
+        }
+        run.turnId = tid
+      }
       thread.hasTurns = true
-      thread.overrideModel = undefined
-      thread.overridePermission = false
-      thread.overrideEffort = undefined
+      if (thread.active === run) {
+        thread.overrideModel = undefined
+        thread.overridePermission = false
+        thread.overrideEffort = undefined
+      }
     } catch (e) {
-      thread.active = undefined
+      if (thread.active === run) thread.active = undefined
       this.runs.delete(runId)
+      if (run.cancelled) return
       throw e
     }
   }
@@ -1857,7 +1912,8 @@ class CodexHost implements LiveHost {
     if (!hit) return
     const { thread, run } = hit
     run.cancelled = true
-    thread.active = undefined
+    if (run.turnId) thread.staleTurnIds.add(run.turnId)
+    if (thread.active === run) thread.active = undefined
     this.runs.delete(runId)
     for (const [id, pending] of [...thread.interactions.entries()]) {
       thread.interactions.delete(id)

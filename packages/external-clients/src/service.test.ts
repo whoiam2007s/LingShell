@@ -635,4 +635,31 @@ describe('ExternalClientsService', () => {
     const e = await svc.setReasoningEffort({ platform: 'claude', draftId: 'x', cwd: tmp, effort: 'high' })
     expect(e.ok).toBe(false)
   })
+
+  it('历史会话控制请求以索引中的真实 cwd 为准，忽略过期/错误 cwd', async () => {
+    const { service: svc, claudeData, logFile, tmp } = await setup()
+    const realCwd = join(tmp, 'real-project')
+    const wrongCwd = join(tmp, 'home')
+    mkdirSync(realCwd, { recursive: true })
+    const projDir = join(claudeData, 'projects', '-fixture-real')
+    mkdirSync(projDir, { recursive: true })
+    writeFileSync(join(projDir, 'sess_real_cwd.jsonl'), [
+      {
+        type: 'user', sessionId: 'sess_real_cwd', cwd: realCwd,
+        uuid: 'u1', timestamp: '2026-03-05T01:00:00.000Z',
+        message: { role: 'user', content: '真实目录会话' },
+      },
+    ].map((r) => JSON.stringify(r)).join('\n') + '\n')
+    await svc.listSessions('claude')
+    const r = await svc.setModel({
+      platform: 'claude', sessionId: 'sess_real_cwd', cwd: wrongCwd, model: 'fake-model-b',
+    })
+    expect(r.ok).toBe(true)
+    const invokes = readJsonl(logFile).filter((x) => x.kind === 'invoke' && x.platform === 'claude')
+    const sessionInvokes = invokes.filter((x) =>
+      Array.isArray(x.argv) && (x.argv as unknown[]).includes('--resume'))
+    expect(sessionInvokes.length).toBeGreaterThan(0)
+    expect(sessionInvokes.every((x) => String(x.cwd).toLowerCase() === realCwd.toLowerCase())).toBe(true)
+    expect(sessionInvokes.some((x) => String(x.cwd).toLowerCase() === wrongCwd.toLowerCase())).toBe(false)
+  })
 })

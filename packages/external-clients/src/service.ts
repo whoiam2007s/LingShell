@@ -604,15 +604,32 @@ export class ExternalClientsService {
     }
   }
 
-  private resolveTarget(platform: string, req: { sessionId?: string; draftId?: string; cwd?: string }): Promise<LiveTarget> {
-    return (async () => {
-      const cwd = req.cwd && (await isDirectory(req.cwd)) ? req.cwd : this.homeDir
-      return {
-        cwd,
-        ...(req.sessionId ? { sessionId: req.sessionId } : {}),
-        ...(req.draftId ? { draftId: req.draftId } : {}),
+  /** 历史会话始终以索引里的 cwd 为准，防止 UI 切换瞬间/旧详情把别的目录带进来 */
+  private async resolveRequestCwd(
+    platform: string,
+    req: { sessionId?: string; draftId?: string; cwd?: string },
+  ): Promise<string | undefined> {
+    if (req.sessionId) {
+      try {
+        const idx = await this.getIndex(platform)
+        const sum = await idx.resolve(req.sessionId)
+        if (sum?.cwd) return sum.cwd
+      } catch {
+        /* 索引暂时不可用时退回请求里的 cwd */
       }
-    })()
+    }
+    const cwd = req.cwd?.trim()
+    if (cwd && await isDirectory(cwd)) return cwd
+    return undefined
+  }
+
+  private async resolveTarget(platform: string, req: { sessionId?: string; draftId?: string; cwd?: string }): Promise<LiveTarget> {
+    const cwd = (await this.resolveRequestCwd(platform, req)) ?? this.homeDir
+    return {
+      cwd,
+      ...(req.sessionId ? { sessionId: req.sessionId } : {}),
+      ...(req.draftId ? { draftId: req.draftId } : {}),
+    }
   }
 
   private commitControlState(
@@ -755,7 +772,7 @@ export class ExternalClientsService {
         updatedAt: now,
       }
     }
-    const cwd = req.cwd && (await isDirectory(req.cwd)) ? req.cwd : this.homeDir
+    const cwd = (await this.resolveRequestCwd(platform, req)) ?? this.homeDir
     const target: LiveTarget = {
       cwd,
       ...(req.sessionId ? { sessionId: req.sessionId } : {}),
@@ -836,7 +853,7 @@ export class ExternalClientsService {
     if (sessionId) {
       const sum = await idx.resolve(sessionId)
       if (!sum) throw new Error(`找不到外部会话：${sessionId}`)
-      if (!cwd) cwd = sum.cwd
+      if (sum.cwd) cwd = sum.cwd
     }
     if (!cwd) cwd = this.homeDir
     if (!(await isDirectory(cwd))) throw new Error(`工作目录不存在：${cwd}`)

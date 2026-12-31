@@ -18,7 +18,7 @@ interface CacheEntry {
 }
 
 interface CacheFile {
-  version: 4
+  version: 5
   entries: Record<string, CacheEntry>
 }
 
@@ -64,7 +64,10 @@ export class ExternalSessionIndex {
   private detailCache = new Map<string, { signature: string; bytes: number; detail: ExternalSessionDetail }>()
   private detailBytes = 0
   private watchers: FSWatcher[] = []
+  private watchedRoots = new Set<string>()
+  private pendingWatchRoots = new Set<string>()
   private watchTimer?: ReturnType<typeof setTimeout>
+  private disposed = false
 
   constructor(opts: SessionIndexOptions) {
     this.platform = opts.platform
@@ -89,7 +92,7 @@ export class ExternalSessionIndex {
     if (this.cacheLoaded) return
     this.cacheLoaded = true
     const loaded = await readJsonFile<CacheFile>(this.cacheFile)
-    if (!loaded || loaded.version !== 4 || !loaded.entries) return
+    if (!loaded || loaded.version !== 5 || !loaded.entries) return
     for (const [p, e] of Object.entries(loaded.entries)) {
       if (e && typeof e.size === 'number' && typeof e.mtimeMs === 'number' && e.summary) {
         this.cache.set(p, e)
@@ -102,7 +105,7 @@ export class ExternalSessionIndex {
     this.cacheDirty = false
     const entries: Record<string, CacheEntry> = {}
     for (const [p, e] of this.cache) entries[p] = e
-    const data: CacheFile = { version: 4, entries }
+    const data: CacheFile = { version: 5, entries }
     try {
       await writeJsonAtomic(this.cacheFile, data)
     } catch {
@@ -114,7 +117,12 @@ export class ExternalSessionIndex {
   private async scan(): Promise<ExternalSessionSummary[]> {
     await this.ensureCache()
     const roots = rootsOf(this.platform, this.dataDir)
-    const files = await findJsonlFiles(roots)
+    // Claude Code 把子代理记录放在 <sessionId>/subagents/*.jsonl，属于父会话内部内容，
+    // 由父会话 parseDetail 主动读取，不能当独立会话参与索引/分组。
+    const files = await findJsonlFiles(
+      roots,
+      this.platform === 'claude' ? { excludeDir: (name) => name === 'subagents' } : undefined,
+    )
     const seen = new Set<string>()
     let changed = false
 
@@ -234,6 +242,7 @@ export class ExternalSessionIndex {
   }
 
   async refresh(): Promise<ExternalSessionSummary[]> {
+    this.startWatcher()
     for (const e of this.cache.values()) {
       // 标记失效，下次 scan 重新读头部
       e.size = -1
@@ -337,12 +346,17 @@ export class ExternalSessionIndex {
   }
 
   private startWatcher(): void {
-    if (this.watchers.length) return
-    const roots = rootsOf(this.platform, this.dataDir)
-    void (async () => {
-      for (const root of roots) {
-        if (!(await isDirectory(root))) continue
+    if (this.disposed) return
+    const roots = rootsOf(this.platform, this.dataDir).filter((r) =>
+      !this.watchedRoots.has(r) && !this.pendingWatchRoots.has(r))
+    for (const root of roots) {
+      this.pendingWatchRoots.add(root)
+      void (async () => {
         try {
+          if (this.disposed || this.watchedRoots.has(root)) return
+          if (!(await isDirectory(root))) return
+          if (this.disposed || this.watchedRoots.has(root)) return
+          if (!rootsOf(this.platform, this.dataDir).includes(root)) return
           const watcher = fsWatch(root, { recursive: true }, () => {
             if (this.watchTimer) clearTimeout(this.watchTimer)
             this.watchTimer = setTimeout(() => {
@@ -350,14 +364,21 @@ export class ExternalSessionIndex {
             }, 500)
             this.watchTimer.unref?.()
           })
-          watcher.on('error', () => this.closeWatcher())
+          watcher.on('error', () => {
+            this.watchedRoots.delete(root)
+            this.watchers = this.watchers.filter((w) => w !== watcher)
+            try { watcher.close() } catch { /* ignore */ }
+          })
           watcher.unref?.()
           this.watchers.push(watcher)
+          this.watchedRoots.add(root)
         } catch {
           // 平台不支持 recursive watch 时静默降级，手动刷新仍可用
+        } finally {
+          this.pendingWatchRoots.delete(root)
         }
-      }
-    })()
+      })()
+    }
   }
 
   private closeWatcher(): void {
@@ -369,6 +390,7 @@ export class ExternalSessionIndex {
       try { w.close() } catch { /* ignore */ }
     }
     this.watchers = []
+    this.watchedRoots.clear()
   }
 
   async clear(options?: { deleteDisk?: boolean }): Promise<void> {
@@ -384,6 +406,7 @@ export class ExternalSessionIndex {
   }
 
   dispose(): void {
+    this.disposed = true
     this.closeWatcher()
   }
 }

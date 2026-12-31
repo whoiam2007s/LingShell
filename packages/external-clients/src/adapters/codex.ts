@@ -14,6 +14,7 @@ import {
   codexSubagentDisplayName,
   codexUserContentText,
   createCodexHost,
+  isDeliveredPromptOutput,
   parseHookPromptXml,
   probeCodex,
   stripCodexUserMessagePrefix,
@@ -65,12 +66,14 @@ function reasoningText(p: Record<string, unknown>): string {
 }
 
 function itemText(item: Record<string, unknown>): string {
-  return asString(item.text) ?? codexUserContentText(item.content) ?? asString(item.message) ?? ''
+  return [asString(item.text), codexUserContentText(item.content), asString(item.message)]
+    .find((text) => !!text?.trim()) ?? ''
 }
 
 /** Codex 会在 user 消息流里注入上下文、指令与通知，不属于真实用户输入（对齐官方 contextual_user_message） */
 const SYNTHETIC_USER_PREFIXES = [
   '<environment_context>',
+  '<tools>',
   '<environments_instructions>',
   '<apps_instructions>',
   '<catalog_apps_instructions>',
@@ -484,8 +487,14 @@ async function readRolloutMeta(filePath: string): Promise<RolloutFileMeta> {
 function forkedFromCutoff(meta: RolloutFileMeta): number | undefined {
   if (meta.forkedFromOrdinalExclusive !== undefined) return meta.forkedFromOrdinalExclusive
   const base = meta.historyBase
-  if (!meta.forkedFromId || base?.threadId !== meta.forkedFromId) return undefined
-  return base.endOrdinalExclusive
+  if (!meta.forkedFromId || !base) return undefined
+  // 对齐官方：旧记录没有 forked_from_ordinal_exclusive 时，history_base 指向
+  // forked_from_id，或文件名里的 rollout_id 等于当前逻辑线程 id（回退后同线程续写）才算 fork。
+  if (base.threadId === meta.forkedFromId
+    || (meta.rolloutId !== undefined && meta.rolloutId === meta.id)) {
+    return base.endOrdinalExclusive
+  }
+  return undefined
 }
 
 function hidesParent(meta: RolloutFileMeta): boolean {
@@ -572,7 +581,9 @@ async function resolveLineage(
   // 同一 rollout 的明文 / .zst 同时存在时合并成一份
   const collapsed = new Map<string, RolloutFileMeta>()
   for (const m of primaryMetas) {
-    const key = m.rolloutId ?? m.path
+    // 同一物理文件（明文 / .zst）才合并；不能按 rolloutId 合并，
+    // 否则文件名没有 rollout 后缀的两份不同 rollout 会被误当成一份。
+    const key = m.path.replace(/\.zst$/i, '').toLowerCase()
     const exist = collapsed.get(key)
     if (!exist || (isZstdPath(exist.path) && !isZstdPath(m.path))) {
       collapsed.set(key, m)
@@ -580,13 +591,20 @@ async function resolveLineage(
   }
   const pool = [...collapsed.values()]
 
-  // 被其他文件 history_base.thread_id 引用的 rollout 不是叶子；活跃视图取最新叶子
-  const referenced = new Set<string>()
+  // 被其他文件 history_base.thread_id 引用的 rollout 不是叶子；活跃视图取最新叶子。
+  // 续写的 thread_id 可能指向逻辑线程 ID / fileThreadId 而不是上一页的 rolloutId。
+  const nonLeafPaths = new Set<string>()
   for (const m of pool) {
     const ref = m.historyBase?.threadId
-    if (ref && m.rolloutId && ref !== m.rolloutId) referenced.add(ref)
+    if (!ref) continue
+    for (const other of pool) {
+      if (other.path === m.path) continue
+      if (ref === other.rolloutId || ref === other.id || ref === other.fileThreadId) {
+        nonLeafPaths.add(other.path)
+      }
+    }
   }
-  const leaves = pool.filter((m) => !m.rolloutId || !referenced.has(m.rolloutId))
+  const leaves = pool.filter((m) => !nonLeafPaths.has(m.path))
   const activePool = leaves.length ? leaves : pool
   const active = [...activePool].sort((a, b) =>
     b.mtimeMs - a.mtimeMs
@@ -682,9 +700,15 @@ async function resolveLineage(
     // 只有普通用户 fork 才把父线程前缀并入当前视图。
     const isInheritedSubagent = current.isSubagent === true
       || current.subagentHistoryStartOrdinal !== undefined
-    if (base?.threadId && !isInheritedSubagent) {
+    if (base?.threadId) {
       const parent = await findParent(current, visited)
-      if (parent) {
+      // 子代理复制式 fork 引用父线程前缀只是继承上下文，不并入父线程对话；
+      // 但子代理线程自身分页续写（父子逻辑线程 id 相同）仍要拼接前几页。
+      const sameLogicalThread = !!parent && (
+        (!!current.id && parent.id === current.id)
+        || (!!current.fileThreadId && parent.fileThreadId === current.fileThreadId)
+      )
+      if (parent && (!isInheritedSubagent || sameLogicalThread)) {
         prefix = await walk(parent)
         if (prefix.length && (base.endOrdinalExclusive !== undefined || base.endByteOffset !== undefined)) {
           const last = prefix[prefix.length - 1]
@@ -956,7 +980,11 @@ async function parseDetailSegments(segments: Segment[]): Promise<ParsedDetail> {
     }
     let item = ts ? { ...mapped, ts } : mapped
     if (spawnCallId) {
-      item = { ...item, parentId: spawnCallId }
+      const attached: ExternalTimelineItem = { ...item, parentId: spawnCallId }
+      // started 的生命周期条目 id 就是 spawn call_id；挂成子行后不能再保留 callId，
+      // 否则会和父工具卡同 callId 形成自引用（界面配对时无限递归）。
+      delete attached.callId
+      item = attached
       registerAgentKey(agentThreadId, spawnCallId)
       registerAgentKey(agentPath, spawnCallId)
       const callEntry = toolCallByCallId.get(spawnCallId)
@@ -964,16 +992,18 @@ async function parseDetailSegments(segments: Segment[]): Promise<ParsedDetail> {
         if (kind === 'started') {
           const input = asRecord(callEntry.item.input) ?? {}
           const currentTitle = asString(input.title)
-          if (!currentTitle || currentTitle === 'spawn_agent' || currentTitle === 'spawn_subagent') {
-            replaceEntryItem(callEntry, {
-              ...callEntry.item,
-              input: { ...input, title: mapped.name },
-            })
-          }
+          const nextInput = !currentTitle || currentTitle === 'spawn_agent' || currentTitle === 'spawn_subagent'
+            ? { ...input, title: mapped.name }
+            : input
+          replaceEntryItem(callEntry, {
+            ...callEntry.item,
+            input: nextInput,
+            ...(callEntry.item.status !== 'failed' ? { status: 'in_progress' as const } : {}),
+          })
         }
         if (kind === 'interrupted' && callEntry.item.status !== 'failed') {
           replaceEntryItem(callEntry, { ...callEntry.item, status: 'failed' })
-        } else if (kind === 'completed' && callEntry.item.status === 'in_progress') {
+        } else if (kind === 'completed' && callEntry.item.status !== 'failed') {
           replaceEntryItem(callEntry, { ...callEntry.item, status: 'completed' })
         }
       }
@@ -1137,7 +1167,7 @@ async function parseDetailSegments(segments: Segment[]): Promise<ParsedDetail> {
           name: 'spawn_subagent',
           callId: baseId,
           input: spawnInput,
-          status: 'completed',
+          status: 'in_progress',
         }), 'response')
         registerSpawnCall(baseId, [taskNameRaw])
         return
@@ -1183,6 +1213,17 @@ async function parseDetailSegments(segments: Segment[]): Promise<ParsedDetail> {
     }
 
     if (pt === 'function_call_output' || pt === 'custom_tool_call_output' || pt === 'tool_search_output') {
+      // 委派 / 自动化提示投递在 V2 里也会以 raw function_call_output 镜像记录；
+      // 它属于用户消息，不是工具输出（item_completed 里已有权威条目时由镜像去重合并）。
+      const outputText = codexStringifyOutput(p.output ?? p.tools ?? p.execution)
+      if (isDeliveredPromptOutput(p) && outputText.trim()) {
+        addMessage('user', withTs({
+          id: `${baseId}:u`,
+          kind: 'user',
+          text: outputText,
+        }), 'response')
+        return
+      }
       const callEntry = toolCallByCallId.get(baseId)
       const isSpawnResult = callEntry?.item.name === 'spawn_subagent'
         || toolNames.get(baseId) === 'spawn_subagent'
@@ -1205,13 +1246,17 @@ async function parseDetailSegments(segments: Segment[]): Promise<ParsedDetail> {
           }
         }
       }
-      const name = toolNames.get(baseId) ?? (pt === 'tool_search_output' ? 'tool_search' : undefined)
+      const pName = asString(p.name)
+      const namespace = asString(p.namespace)
+      const fallbackName = pName ? (namespace ? `${namespace}__${pName}` : pName) : undefined
+      const name = toolNames.get(baseId) ?? fallbackName
+        ?? (pt === 'tool_search_output' ? 'tool_search' : undefined)
       addToolResult(withTs({
         id: `${baseId}:out`,
         kind: 'tool_result',
         ...(name ? { name } : {}),
         callId: baseId,
-        output: codexStringifyOutput(p.output ?? p.tools ?? p.execution),
+        output: outputText,
       }), 'response')
       return
     }
@@ -1707,6 +1752,20 @@ async function parseDetailSegments(segments: Segment[]): Promise<ParsedDetail> {
     ordered = ordered.filter((e) =>
       !((e.item.kind === 'tool_call' || e.item.kind === 'tool_result')
         && !!e.callId && batchedExec.has(e.callId)))
+  }
+  // 投递提示已被 item_completed 的 FunctionCallOutput 还原成用户消息时，
+  // 未带 kind/name 的 raw function_call_output 镜像会留下孤立的“工具输出”，一并过滤。
+  const userMessageTexts = new Set(
+    entries
+      .filter((e) => e.item.kind === 'user' && e.item.text?.trim())
+      .map((e) => e.item.text as string),
+  )
+  if (userMessageTexts.size) {
+    ordered = ordered.filter((e) =>
+      !(e.item.kind === 'tool_result'
+        && !!e.item.output
+        && userMessageTexts.has(e.item.output)
+        && !(e.callId && toolCallByCallId.has(e.callId))))
   }
 
   // 镜像消息 / 思考 / hook / 压缩标记去重：item > legacy > response
